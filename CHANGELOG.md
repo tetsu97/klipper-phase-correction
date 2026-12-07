@@ -6,7 +6,7 @@
   the motor's error now.** A heated-chamber series (TMC2240, motors up to
   87 °C) showed that heat does not move the motor's error, it shrinks it:
   about −0.13 %/°C, so a cold calibration overshoots when hot (−93 % →
-  −89 / −87 %). `TRIM` measures off/on at a few speeds (about 1 min, e.g.
+  −89 / −87 %). `TRIM` measures off/on at a few speeds (about 2 min, e.g.
   in `PRINT_START` after the heat soak) and fits one gain per motor; on
   that series x0.98 / x0.96 / x0.92, the hot residual back at the cold one.
   `GAIN=` sets it by hand or from a temperature macro, `RESET=1` ends it;

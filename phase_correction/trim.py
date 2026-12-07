@@ -99,7 +99,9 @@ class Trim(Verification):
         Verification.__init__(self, pc, gcmd)
         self.arms = ["off", "on"]
         self.luts = {}
-        self.repeats = gcmd.get_int("REPEATS", 1, minval=1, maxval=5)
+        # black2 cold: REPEATS=1 x0.97 (first run after a restart) / 1.078
+        # / 1.078, REPEATS=3 x1.073 / 1.082
+        self.repeats = gcmd.get_int("REPEATS", 2, minval=1, maxval=5)
         self.explicit = gcmd.get("SPEEDS", None) is not None
 
     def speeds_for(self, m, given, default_fe):

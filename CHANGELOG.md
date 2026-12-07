@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.1 (2026-12-07)
 
 * **Fix: `Timer too close` on CAN at 130-260 mm/s (link guard).** The fine
   step compression of corrected motors makes the host send 20-40x the stock

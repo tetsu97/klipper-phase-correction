@@ -179,11 +179,18 @@ correction:
   error within a pair is not measurable.
 
 The angle between the motors of such a pair changes when a driver starts
-again (a power cycle resets its microstep counter) or a motor moves on its
-own. Without [motors_sync](https://github.com/MRX8024/motors-sync) the
-angle after a power cycle is usually the same every time, but it can
-differ from the one of a session that was not power cycled (#7: 2
-microsteps at 32). At startup, at the end of every homing (still muted, so
+again (a power cycle resets its microstep counter), when a motor moves on
+its own, or when the MCU resets. An MCU reset happens on
+`FIRMWARE_RESTART` and on a `RESTART` after a config change (Klipper
+resets the MCU only when its configuration changed; a `RESTART` or a
+service restart with the same config keeps it running). On black2
+(TMC5160, 64 microsteps) each of two `FIRMWARE_RESTART`s made one of the
+two drivers count 2 microsteps backwards without any motion (MSCNT −8),
+a different driver each time; two plain `RESTART`s changed nothing. That
+matches #7, where the Y pair's angle alternated by 2 microsteps (at 32)
+between power-cycled and restarted sessions. Without
+[motors_sync](https://github.com/MRX8024/motors-sync) the angle after a
+power cycle is usually the same every time. At startup, at the end of every homing (still muted, so
 also before the first print after a power cycle) and while the printer
 stands still the plugin weighs a change against the tables: the part of the pair's correction it
 moves. Up to 20 % the correction stays on with a note (console, status

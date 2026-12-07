@@ -118,6 +118,9 @@ class PhaseCorrection:
         self.results_root = (None, None) if rel.startswith("..") \
             else ("config", rel)
         self.debug = config.getboolean("debug", False)
+        # colours of the report PNGs (light or dark page)
+        plots.THEME = config.getchoice(
+            "plot_theme", {t: t for t in plots.THEMES}, "light")
         # pop-up with the result after a calibration / verification
         # (action:prompt: Mainsail, Fluidd, KlipperScreen)
         self.end_prompt = config.getboolean("end_prompt", True)
@@ -1264,13 +1267,23 @@ class PhaseCorrection:
 
     cmd_PLOT_help = ("Draw the PNG of reports in the background: "
                      "[REPORT=calibration-...json] (default: the newest "
-                     "reports without a PNG)")
+                     "reports without a PNG) [THEME=light|dark] (default: "
+                     "plot_theme; with THEME and no REPORT the recent "
+                     "reports are redrawn)")
 
     def cmd_PLOT(self, gcmd):
         name = gcmd.get("REPORT", "").strip()
+        theme = gcmd.get("THEME", "").strip().lower() or None
+        if theme is not None and theme not in plots.THEMES:
+            raise gcmd.error("THEME must be %s" % " or ".join(plots.THEMES))
         try:
             if name:
-                todo = plots.plot_reports(self.results_dir, [name])
+                todo = plots.plot_reports(self.results_dir, [name], theme)
+            elif theme is not None:
+                # another theme: redraw the recent reports, PNG or not
+                todo = plots.plot_reports(self.results_dir, [
+                    os.path.basename(p) for p in
+                    plots.recent(self.results_dir, newest=20)], theme)
             else:
                 todo = plots.plot_reports(self.results_dir, [
                     os.path.basename(p) for p in

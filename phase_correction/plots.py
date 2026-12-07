@@ -88,6 +88,8 @@ def status():
 
 
 MAX_PROCS = 2
+THEMES = ("light", "dark")
+THEME = "light"             # [phase_correction] plot_theme
 
 
 def _nice():
@@ -98,7 +100,7 @@ def _nice():
         pass
 
 
-def _spawn(paths):
+def _spawn(paths, theme=None):
     """Start report.py for these JSON files.  A Klipper restart kills it
     (same service cgroup); plot_missing() renders those after the next
     start.  Reports being drawn now are skipped (a repeated PLOT or Draw
@@ -117,7 +119,8 @@ def _spawn(paths):
         mode = "w"
     try:
         with open(log_path, mode) as log:
-            proc = subprocess.Popen([sys.executable, SCRIPT] + list(paths),
+            proc = subprocess.Popen([sys.executable, SCRIPT, "--theme",
+                                     theme or THEME] + list(paths),
                                     stdout=subprocess.DEVNULL, stderr=log,
                                     close_fds=True, preexec_fn=_nice)
     except OSError:
@@ -136,6 +139,16 @@ def plot(path):
     matplotlib; status() says why)."""
     if _plotted(os.path.basename(path)) and matplotlib_status()[0]:
         _spawn([path])
+
+
+def recent(results_dir, newest=6):
+    """The newest reports with a PNG type (paths), PNG or not."""
+    try:
+        names = sorted((f for f in os.listdir(results_dir) if _plotted(f)),
+                       key=lambda f: f.split("-", 1)[-1])   # by session
+    except OSError:
+        return []
+    return [os.path.join(results_dir, f) for f in names[-newest:]]
 
 
 def missing(results_dir, newest=6):
@@ -159,10 +172,10 @@ def plot_missing(results_dir, newest=6):
     return todo
 
 
-def plot_reports(results_dir, names):
+def plot_reports(results_dir, names, theme=None):
     """PHASE_CORRECTION_PLOT: (re)draw these reports (bare file names in
-    results_dir) now.  Returns the paths started; ValueError with the
-    reason otherwise."""
+    results_dir) now, in theme (None: plot_theme).  Returns the paths
+    started; ValueError with the reason otherwise."""
     ok, why = matplotlib_status(refresh=True)
     if not ok:
         raise ValueError(why)
@@ -175,7 +188,7 @@ def plot_reports(results_dir, names):
         if not os.path.isfile(p):
             raise ValueError("%s: no such report in %s" % (n, results_dir))
         todo.append(p)
-    if todo and not _spawn(todo):
+    if todo and not _spawn(todo, theme):
         raise ValueError("could not start report.py (%s)" % (
             "%d drawings are running, try again shortly" % MAX_PROCS
             if len(_procs) >= MAX_PROCS else "see klippy.log"))

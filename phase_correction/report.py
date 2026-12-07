@@ -32,11 +32,40 @@ SEQ = ["#ffffff", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd",
        "#1757ac", "#0e3d7e"]
 DIV = ["#1757ac", "#338ced", "#9dc8f7", "#efefef", "#f5a3a3", "#ec4647",
        "#b42324"]
+# the same roles for a dark page (plot_theme: dark): own steps, the
+# categorical ones validated against the dark surface, not an inverted
+# light palette; sequential runs from the surface to bright, diverging
+# has a dark neutral midpoint and bright poles
+THEMES = {
+    "light": dict(INK=INK, INK2=INK2, GRID=GRID, AXIS=AXIS, SURFACE=SURFACE,
+                  PLANE=PLANE, SERIES=SERIES, OFF_C=OFF_C, ON_C=ON_C,
+                  SEQ=SEQ, DIV=DIV),
+    "dark": dict(
+        INK="#ececec", INK2="#a6a6a6", GRID="#303030", AXIS="#4a4a4a",
+        SURFACE="#1d1d1d", PLANE="#151515",
+        SERIES=["#338ced", "#e76624", "#00a884", "#c98900", "#e66da0",
+                "#2d9e3a", "#8470ee", "#e8504f"],
+        OFF_C="#e76624", ON_C="#338ced",
+        SEQ=["#1d1d1d", "#102a4a", "#163f6e", "#1d5596", "#2a6fc2",
+             "#4a8fe6", "#86b6f2", "#c4ddfb"],
+        DIV=["#86b6f2", "#4a8fe6", "#1f4f8a", "#383838", "#8f2b2b",
+             "#e0605f", "#f5a3a3"]),
+}
+
+
+def use_theme(name):
+    """Switch the palette (module globals the drawing reads)."""
+    globals().update(THEMES.get(name, THEMES["light"]))
 
 
 def main():
-    # report.py REPORT.json [OUT.png]   or   report.py A.json B.json ...
+    # report.py [--theme light|dark] REPORT.json [OUT.png]
+    #   or      report.py [--theme light|dark] A.json B.json ...
     args = sys.argv[1:]
+    theme = "light"
+    if len(args) >= 2 and args[0] == "--theme":
+        theme, args = args[1], args[2:]
+    use_theme(theme)
     if len(args) == 2 and args[1].endswith(".png"):
         jobs = [(args[0], args[1])]
     else:
@@ -63,7 +92,7 @@ def main():
         return NO_MPL
     import matplotlib.pyplot as plt
     plt.rcParams.update({
-        "font.family": "DejaVu Sans", "font.size": 9,
+        "font.family": "DejaVu Sans", "font.size": 9, "text.color": INK,
         "axes.edgecolor": AXIS, "axes.labelcolor": INK2,
         "axes.titlecolor": INK, "axes.titlesize": 10,
         "axes.titleweight": "bold", "axes.titlelocation": "left",
@@ -369,8 +398,12 @@ def plot_verify(plt, data, title):
         ax.set_ylim(bottom=0)
         ax.set_xlabel("motor speed [mm/s]")
         ax.set_ylabel("vibration [um]")
+        # a long arm name (file:...json) ran into the next panel's title;
+        # the legend keeps the full names
+        short = lambda t: t if len(t) <= 14 else t[:12] + ".."
         ax.set_title("Motor harmonics, %s vs %s%s" % (
-            ref_l, arm_l, " (area %s)" % pct(th["change"]) if th else ""))
+            short(ref_l), short(arm_l),
+            " (area %s)" % pct(th["change"]) if th else ""))
         ax.legend(loc="upper right")
         stepper_label(ax, n)
         ax = fig.add_subplot(gs[row, 1])

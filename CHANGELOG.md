@@ -20,6 +20,9 @@
   records the new angle.
 * Docs: the "own" frame is independent of the angle only for motors with
   the same error (hardware.md).
+* Dark report PNGs: `plot_theme: dark` in `[phase_correction]`, or
+  `PHASE_CORRECTION_PLOT THEME=dark` to redraw the recent reports. A long
+  arm name no longer runs into the next panel's title.
 * The reports directory is created at the first start, and the web panel
   shows "No reports yet" instead of an error before the first
   measurement ("Directory does not exist").

@@ -16,7 +16,9 @@ selection.
 |---|---|---|---|---|
 | Monolith Zero 120, CoreXY, Kalico | TMC5160, 32 µsteps | −94 % | −48 % | [#12](https://github.com/tetsu97/klipper-phase-correction/issues/12) |
 | Voron 2.4 350, CoreXY, Kalico, 48 V | TMC5160, 32 µsteps | −92 % | −31 % | [#10](https://github.com/tetsu97/klipper-phase-correction/issues/10) |
+| Voron 2.4 350 Monolith 2WD, CoreXY, Klipper | TMC2240, 32 µsteps | −91 % (X) | −32 % | [#24](https://github.com/tetsu97/klipper-phase-correction/issues/24) |
 | Voron Trident 250, CoreXY, Kalico | TMC5160, 32 µsteps | −90 % | −35 % | [#8](https://github.com/tetsu97/klipper-phase-correction/issues/8) |
+| Voron Trident 350, CoreXY, Klipper | TMC2240, 32 µsteps | −88 % (X) | −21 % | [#32](https://github.com/tetsu97/klipper-phase-correction/issues/32) |
 | Voron 2.4 300, CoreXY, Klipper | TMC2209 | −85 / −89 % | −13 / −14 % | [#21](https://github.com/tetsu97/klipper-phase-correction/issues/21) |
 | Voron 2.4 350, CoreXY, Klipper | TMC2209, 16 µsteps | −85 / −77 % | −24 / −11 % | [#22](https://github.com/tetsu97/klipper-phase-correction/issues/22) |
 | Voron 2.4 350, CoreXY, Kalico | TMC5160, 32 µsteps | −85 % | | [results](#voron-24-350-community-test) |

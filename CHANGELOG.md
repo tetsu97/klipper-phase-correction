@@ -10,7 +10,10 @@
   speed (half the value at half the speed). Offline on a calibration
   measured down to 10 mm/s, the tables from the points from 20 mm/s up
   predict the measured H4 at 10 / 14.5 mm/s with an error of 0.0030 rad
-  RSS (held: 0.0056, no correction: 0.0070). The stock wave and drivers
+  RSS (held: 0.0056, no correction: 0.0070). On the printer, the same
+  calibration refitted with the ramp (only H4 differs) took H4 at 8-17
+  mm/s from 0.30-0.93 to 0.14-0.38 um on X and from 0.14-0.66 to
+  0.06-0.48 um on Y. The stock wave and drivers
   without an MSLUT keep holding H4 (flat in speed on the community
   calibrations). Calibrating with `SPEEDS=10,14.5,...` measures those
   speeds directly: on black2 H4 at 8-14.5 mm/s went from 0.36-0.89 to

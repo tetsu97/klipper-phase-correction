@@ -33,6 +33,18 @@ RUN_SEC = 3.0           # rough time of one cruise incl. positioning
 # and no single move/direction gets worse than this (ratio + noise)
 WORSE_RATIO = 1.25
 WORSE_NOISE = 2.0
+# ... and only when the sum improves by at least this fraction: at
+# mechanical resonances the response is not repeatable, and a marginal
+# point measured better than the held state can be worse than the
+# interpolation between its neighbours (Phoenix IDEX, 6 motors: H2 at
+# 64 and 100 mm/s, joint check -22 / -34 %, verification worse than the
+# profile that had no point there)
+MIN_GAIN = 0.3
+# after all speeds, a point whose harmonic improved by less than this
+# against no correction is measured once more against the table without
+# it (what the runtime interpolates from the other speeds); the point is
+# dropped when the interpolation is not worse
+INTERP_CHECK_GAIN = 0.6
 SPEED_TOL = 0.02        # motors of a move must run at the same speed
 
 
@@ -274,6 +286,7 @@ class JointCalibration(Calibration):
         if not use:
             return {}, report
         best = dict(current)
+        gains = {}
         for it in range(self.iterations):
             fits = {h: [] for h in hs}
             noise = []
@@ -338,10 +351,15 @@ class JointCalibration(Calibration):
             parts = []
             for h in hs:
                 b, a = math.sqrt(before[h]), math.sqrt(after[h])
-                ok = a < b and not worse[h]
+                ok = a < (1.0 - MIN_GAIN) * b and not worse[h]
+                if it == 0:
+                    gains[h] = [b, b]     # [no correction, kept state]
+                if ok:
+                    gains[h][1] = a
                 parts.append("H%d %.2f->%.2f%s" % (
                     h, b, a, "" if ok else "(kept: worse on %s)"
-                    % ", ".join(worse[h]) if worse[h] else "(kept)"))
+                    % ", ".join(worse[h]) if worse[h] else
+                    "(kept: less than %.0f %% better)" % (100 * MIN_GAIN)))
                 if ok:
                     for (k, hh), c in new.items():
                         if hh == h:
@@ -358,7 +376,95 @@ class JointCalibration(Calibration):
         # with all of them, as in the standard calibration: the lock-in
         # separates the harmonics, the cross-effect of one harmonic's
         # correction on another is second order.
+        self.gains[v] = gains
         return {kh: c for kh, c in best.items() if kh[1] in hs}, report
+
+    def interp_values(self, current, speeds, v, h):
+        """{key: c} the runtime would use at speed v for harmonic h if the
+        point at v were left out (polar interpolation of the table built
+        from the other accepted speeds, as phase_sk.c ps_lookup)."""
+        keys = set(k for (vv, k, hh) in current if hh == h)
+        out = {}
+        for k in keys:
+            pts = [(vv, c, 1.0) for (vv, kk, hh), c in current.items()
+                   if kk == k and hh == h and vv != v and c != 0j]
+            if not pts:
+                out[k] = 0j
+                continue
+            tabs, _ = models.build(self.model, {(h, k[1]): pts}, speeds,
+                                   max(speeds))
+            out[k] = models.lookup(tabs[(h, k[1])], v)
+        return out
+
+    def interp_check(self, tests, speeds, current, rows):
+        """Points with a weak gain against the table without them, measured
+        back to back; a point that the interpolation matches is dropped."""
+        for v in speeds:
+            weak = [h for h, (b, a) in sorted(self.gains.get(v, {}).items())
+                    if a < b and a > (1.0 - INTERP_CHECK_GAIN) * b
+                    and any(vv == v and hh == h and c != 0j
+                            for (vv, _, hh), c in current.items())]
+            if not weak:
+                continue
+            plans = {}
+            for t in tests:
+                delta, _ = self.with_center(t, self.plan, t["m"], v)
+                if delta is not None:
+                    plans[t["name"]] = delta
+            use = [t for t in tests if t["name"] in plans]
+            if not use:
+                continue
+            point = {(k, h): c for (vv, k, h), c in current.items()
+                     if vv == v}
+            alt = dict(point)
+            for h in weak:
+                for k, c in self.interp_values(current, speeds, v,
+                                               h).items():
+                    alt[(k, h)] = c
+            rss = {"point": {h: 0.0 for h in weak},
+                   "interp": {h: 0.0 for h in weak}}
+            worse = {h: [] for h in weak}
+            for t in use:
+                for sgn in (1, -1):
+                    self.progress(t["m"].name, v, sgn, test=t["name"],
+                                  check="interpolation")
+                    keys = {s: self.key(s, sense, sgn)
+                            for s, sense in t["turning"]}
+                    per = t["m"].period
+                    res = {}
+                    for arm, sol in (("point", point), ("interp", alt)):
+                        cs = {s: {h: sol.get((k, h), 0j) for h in self.hs}
+                              for s, k in keys.items()}
+                        z, nz = self.one_run(t, v, sgn, plans[t["name"]],
+                                             cs, weak, kind="interp_check")
+                        res[arm] = {h: displacement_um(
+                            np.linalg.norm(z[h]), h, v, per) for h in weak}
+                    n_um = {h: displacement_um(nz * 3 ** 0.5, h, v, per)
+                            for h in weak}
+                    for h in weak:
+                        a, b = res["interp"][h], res["point"][h]
+                        rss["point"][h] += b * b
+                        rss["interp"][h] += a * a
+                        if a > WORSE_RATIO * b + WORSE_NOISE * n_um[h]:
+                            worse[h].append("%s%s" % (
+                                t["name"], "+" if sgn > 0 else "-"))
+                        rows.append({
+                            "speed": v, "test": t["name"], "dir": sgn, "h": h,
+                            "point_um": b, "interp_um": a,
+                            "noise_um": n_um[h]})
+            parts = []
+            for h in weak:
+                b = math.sqrt(rss["point"][h])
+                a = math.sqrt(rss["interp"][h])
+                drop = a <= b and not worse[h]
+                if drop:
+                    for kk in [kk for kk in current
+                               if kk[0] == v and kk[2] == h]:
+                        del current[kk]
+                parts.append("H%d point %.2f, interpolated %.2f -> %s" % (
+                    h, b, a, "point dropped" if drop else "point kept"))
+            self.info("joint %.0f mm/s interpolation check: %s um"
+                      % (v, ", ".join(parts)))
 
     # run -------------------------------------------------------------------
     def run(self):
@@ -404,11 +510,14 @@ class JointCalibration(Calibration):
                 pc.store.clear(n)
             pc.calibrating = self.leaders[0]
             pc.calibrating_members = set(self.names)
+            self.gains = {}
             for i, v in enumerate(speeds):
                 sol, rows = self.at_speed(v, tests, {}, i + 1, len(speeds))
                 report += rows
                 for kh, c in sol.items():
                     current[(v,) + kh] = c
+            self.interp_rows = []
+            self.interp_check(tests, speeds, current, self.interp_rows)
             # inside the restore path: a failure leaves the old tables
             self.check_stop()
             self.install_joint(current, speeds, saved)
@@ -489,7 +598,8 @@ class JointCalibration(Calibration):
                        "center": [float(x) for x in t["center"]]}
                       for t in tests],
             "solution": solution,
-            "rows": report, "interval_checks": checks})
+            "rows": report, "interval_checks": checks,
+            "interp_checks": getattr(self, "interp_rows", [])})
         lines = ["joint calibration done: profile %s, report %s%s" % (
             path, rep, "" if accepted else " (nothing accepted)")]
         for chk in checks.values():

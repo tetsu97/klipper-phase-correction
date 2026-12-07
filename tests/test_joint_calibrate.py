@@ -62,6 +62,7 @@ def make(plant, groups, frames):
     cal = jc.JointCalibration.__new__(jc.JointCalibration)
     cal.pc, cal.hs, cal.iterations = Pc(frames), list(HS), 1
     cal.groups = groups
+    cal.gains = {}
     cal.lines = []
     cal.info = cal.lines.append
     cal.progress = lambda *a, **k: None
@@ -119,6 +120,59 @@ def apply(sol, sgn_tests):
 
 
 @unittest.skipIf(np is None, "numpy needed")
+class InterpCheck(unittest.TestCase):
+    """A weak point is dropped when the table without it does as well."""
+    K = ("stepper_x", 1)
+
+    def run_check(self, err, point_scale):
+        m = FakeM()
+        tests = [{"name": "diag A", "m": m, "turning": [("stepper_x", 1)],
+                  "diag": True}]
+        G = np.array([40, 40, 1], complex)
+
+        def one_run(t, v, sgn, delta, cs, hs, bare=False, kind=None):
+            c = cs["stepper_x"]
+            return {h: G * (err(v) + c.get(h, 0j)) for h in hs}, 1e-6
+        cal = make(None, [["stepper_x"]], {})
+        cal.hs, cal.model = [2], "table"
+        cal.one_run = one_run
+        speeds = [10.0, 20.0, 30.0]
+        current = {(10.0, self.K, 2): -err(10.0),
+                   (20.0, self.K, 2): -point_scale * err(20.0),
+                   (30.0, self.K, 2): -err(30.0)}
+        # the sign key for dir -1 (another table) stays uncorrected
+        cal.gains = {20.0: {2: [1.0, 0.5]}}
+        rows = []
+        cal.interp_check(tests, speeds, current, rows)
+        return current, rows, cal.lines
+
+    def test_drop(self):
+        # the error is a straight line in polar form: the interpolation of
+        # 10 and 30 cancels it at 20, the point only halves it
+        current, rows, lines = self.run_check(
+            lambda v: cmath.rect(0.001 * v, 0.7), 0.5)
+        self.assertNotIn((20.0, self.K, 2), current, lines)
+        self.assertIn((10.0, self.K, 2), current)
+        self.assertTrue(rows and "point dropped" in lines[-1], lines)
+
+    def test_keep(self):
+        # a resonance at 20: the interpolation misses it, the point fits
+        def err(v):
+            return cmath.rect(0.004 if v == 20.0 else 0.001, 0.7)
+        current, _, lines = self.run_check(err, 0.9)
+        self.assertIn((20.0, self.K, 2), current, lines)
+        self.assertIn("point kept", lines[-1])
+
+    def test_lookup(self):
+        models = load("models")
+        t = [(10.0, 1.0, 0.0), (20.0, 2.0, 1.0)]
+        self.assertAlmostEqual(models.lookup(t, 15.0), cmath.rect(1.5, 0.5))
+        self.assertAlmostEqual(models.lookup(t, 5.0), cmath.rect(1.0, 0.0))
+        self.assertAlmostEqual(models.lookup(t, 40.0), cmath.rect(2.0, 1.0))
+        self.assertEqual(models.lookup([], 3.0), 0j)
+
+
+@unittest.skipIf(np is None, "numpy needed")
 class JointAtSpeed(unittest.TestCase):
     def corexy(self, awd):
         names = ["stepper_x", "stepper_y"] + (
@@ -171,6 +225,28 @@ class JointAtSpeed(unittest.TestCase):
         worst, sol, report, lines = self.check(False)
         self.assertLess(worst, 0.02, lines)
         self.assertTrue(all(r["after_um"] < r["before_um"] for r in report))
+
+    def test_min_gain(self):
+        # a candidate that improves by less than MIN_GAIN is not kept
+        names, tests, gains, phases, groups, frames = self.corexy(False)
+        err = errors(names)
+        plant = plant_of(err, gains, *phases)
+        cal = make(plant, groups, frames)
+        real = jc.joint.solve
+
+        def weak_solve(fits, cur, ties=None):
+            sol, r, w = real(fits, cur, ties=ties)
+            # 80 % of the way from the held state to the solution
+            return {k: cur.get(k, 0j) + 0.2 * (c - cur.get(k, 0j))
+                    for k, c in sol.items()}, r, w
+        jc.joint.solve = weak_solve
+        try:
+            sol, report = cal.at_speed(V, tests, {}, 1, 1)
+        finally:
+            jc.joint.solve = real
+        self.assertFalse(any(abs(c) > 0 for c in sol.values()), cal.lines)
+        self.assertIn("less than 30 % better", cal.lines[-1])
+        self.assertIn(V, cal.gains)
 
     def test_two_iterations(self):
         # the second pass probes around the first result and is judged

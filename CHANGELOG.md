@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **Joint calibration keeps fewer marginal points.** A speed point is
+  kept only when it improves the moves by at least 30 % (was: any
+  improvement), and points that improved by less than 60 % are measured
+  at the end against the table without them; the interpolation between
+  the other speeds wins when it does as well. On a 6-motor IDEX machine
+  `ITERATIONS=2` had kept two H2 points at resonances (64 and 100 mm/s,
+  −22 % / −34 % in the check) that made the verification worse there
+  (−78 → −44 %, −82 → −15 %) than a profile without them.
 * **New: `PHASE_CORRECTION_CALIBRATE SPLIT=1`, a table per motor of a
   group (experimental).** Two motors that always turn together (two Y
   motors of a gantry, an AWD pair) shared one table, which cancels the

@@ -350,8 +350,20 @@ point in ten, which is the case `auto` avoids.
   corrections; all three accelerometer axes are read and the response
   model has a conjugate term, so a reversed motor needs no special case;
 * per speed and harmonic the solution is measured on every move before it
-  is kept. AWD partners of one belt are pulled toward equal tables (the
-  moves cannot tell them apart; the console marks them "weak");
+  is kept: the sum over the moves must improve by at least 30 % and no
+  move may get clearly worse ("kept: less than 30 % better" / "kept: worse
+  on …" otherwise; `ITERATIONS=2` and 3 refine against the kept state by
+  the same rule). AWD partners of one belt are pulled toward equal tables
+  (the moves cannot tell them apart; the console marks them "weak");
+* after the last speed, a point whose harmonic improved by less than 60 %
+  against no correction (typically at a mechanical resonance, where the
+  response is not repeatable) is measured once more, back to back with
+  the table **without** that point (the interpolation between the other
+  speeds). The point is dropped when the interpolation does as well
+  ("interpolation check … point dropped"); the report keeps the runs
+  (`interp_checks`). On a 6-motor IDEX machine two such points at
+  resonances had passed the check against no correction and made the
+  verification worse there than the profile without them;
 * at the end the same note as after the standard calibration, **"the
   correction changes fast between …"** (above), names the speed intervals
   where the stored correction turns or changes size too fast for the

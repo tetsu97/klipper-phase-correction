@@ -116,6 +116,23 @@ def table_model(points, plan_speeds, vtop, h=None, hold=LOW_HOLD_HARMONICS):
     return out[:NSPD]
 
 
+def lookup(table, v):
+    """Complex value of a speed table [(v, mag, phase)] at speed v: polar
+    interpolation holding the end values, as phase_sk.c ps_lookup."""
+    if not table:
+        return 0j
+    if len(table) == 1 or v <= table[0][0]:
+        return cmath.rect(table[0][1], table[0][2])
+    if v >= table[-1][0]:
+        return cmath.rect(table[-1][1], table[-1][2])
+    j = 1
+    while j < len(table) - 1 and v > table[j][0]:
+        j += 1
+    (v0, m0, p0), (v1, m1, p1) = table[j - 1], table[j]
+    u = (v - v0) / (v1 - v0)
+    return cmath.rect(m0 + u * (m1 - m0), p0 + u * (p1 - p0))
+
+
 def _wmean(pts):
     wsum = sum(w for _, _, w in pts)
     return sum(c * w for _, c, w in pts) / wsum

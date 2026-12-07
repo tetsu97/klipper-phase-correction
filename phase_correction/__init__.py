@@ -852,6 +852,8 @@ class PhaseCorrection:
             return st["settings"].get("mcu" if mcu_name == "mcu"
                                       else "mcu " + mcu_name, {}) or {}
         except Exception:
+            logging.exception("phase_correction: [mcu] settings of '%s'",
+                              mcu_name)
             return {}
 
     def measuring(self):

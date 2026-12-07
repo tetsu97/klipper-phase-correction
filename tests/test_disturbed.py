@@ -95,6 +95,24 @@ class Link(unittest.TestCase):
                                            "baud": 250000}),
                          ("UART", 22.5))
 
+    def test_method_reads_settings_with_eventtime(self):
+        """#30: configfile.get_status() needs an eventtime; the lookup
+        failed silently and every MCU came out as UART at 250000 baud."""
+        class Mcu:
+            def get_name(self):
+                return "mcu"
+
+            def get_constants(self):
+                return {}
+
+        class PC:
+            def mcu_section(self, name):
+                return {"serial": "/dev/serial/by-id/usb-Klipper_"
+                                  "stm32h743xx_1-if00"}
+        v = verify.Verification.__new__(verify.Verification)
+        v.pc = PC()
+        self.assertEqual(v.link_kind(Mcu()), ("USB", 500.0))
+
 
 if __name__ == "__main__":
     unittest.main()

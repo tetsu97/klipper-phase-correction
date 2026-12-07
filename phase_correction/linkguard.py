@@ -114,8 +114,11 @@ def link_kind(sec, consts=None):
     """(kind, KB/s the link carries) of an MCU from its [mcu] settings and
     firmware constants: CAN (canbus_uuid; from CANBUS_FREQUENCY, 1 Mbit/s
     if unknown), USB (serial over USB, or the USB-CAN bridge MCU itself:
-    CANBUS_BRIDGE, its own messages go over USB), UART (baud)."""
+    CANBUS_BRIDGE, its own messages go over USB), UART (baud); ("unknown",
+    None) without settings."""
     consts = consts or {}
+    if not sec:
+        return "unknown", None      # the [mcu] settings could not be read
     if sec.get("canbus_uuid"):
         if consts.get("CANBUS_BRIDGE"):
             return "USB-CAN bridge", USB_KBS

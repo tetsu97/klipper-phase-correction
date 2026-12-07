@@ -336,13 +336,9 @@ class Verification(Runner):
         """(kind, KB/s the link carries) of an MCU from its config section
         and firmware constants: CAN (canbus_uuid), USB (serial over USB, or
         the USB-CAN bridge MCU itself), UART (baud / 10)."""
-        name = mcu.get_name()
-        try:
-            st = self.printer.lookup_object("configfile").get_status()
-            sec = st["settings"].get("mcu" if name == "mcu"
-                                     else "mcu " + name, {})
-        except Exception:
-            sec = {}
+        # the same lookup as the link guard (configfile.get_status needs
+        # an eventtime: without it every MCU came out as UART, #30)
+        sec = self.pc.mcu_section(mcu.get_name())
         try:
             consts = mcu.get_constants()
         except Exception:
@@ -381,7 +377,8 @@ class Verification(Runner):
             speeds = sorted(set.intersection(*[set(r) for r in lst]))
             kbs = [round(sum(r[v] for r in lst), 1) for v in speeds]
             kind, budget = self.link_kind(mcus[mcu_name])
-            warn = [v for v, k in zip(speeds, kbs) if k > LINK_WARN * budget]
+            warn = [v for v, k in zip(speeds, kbs)
+                    if budget and k > LINK_WARN * budget]
             out[mcu_name] = {"kind": kind, "budget_kBs": budget,
                              "speeds": speeds, "kBs": kbs,
                              "warn_from": warn[0] if warn else None}
@@ -741,9 +738,10 @@ class Verification(Runner):
                             zip(lk["speeds"], lk["kBs"]) if k is not None)
             if not pts:
                 continue
-            lines.append("link to MCU '%s' (%s, about %g KB/s): the correction "
-                         "adds %s (all its corrected motors turning)"
-                         % (mcu_name, lk["kind"], lk["budget_kBs"], pts))
+            cap = ("%s, about %g KB/s" % (lk["kind"], lk["budget_kBs"])
+                   if lk["budget_kBs"] else lk["kind"])
+            lines.append("link to MCU '%s' (%s): the correction adds %s (all "
+                         "its corrected motors turning)" % (mcu_name, cap, pts))
             if lk["warn_from"] is not None:
                 lines.append(
                     "WARNING link to MCU '%s' (%s): from about %g mm/s the "

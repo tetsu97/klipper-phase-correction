@@ -104,6 +104,13 @@ class TestParse(unittest.TestCase):
         self.assertEqual(lg.link_kind({"serial": "/dev/ttyACM0"})[0], "USB")
         self.assertEqual(lg.link_kind({"serial": "/dev/ttyAMA0",
                                        "baud": 250000}), ("UART", 22.5))
+        # #30: the Leviathan over USB (by-id path, resolves to ttyACM)
+        self.assertEqual(lg.link_kind(
+            {"serial": "/dev/serial/by-id/usb-Klipper_stm32h743xx_1-if00"}),
+            ("USB", 500.0))
+        # settings not readable: not "UART at 250000" (#30)
+        self.assertEqual(lg.link_kind({}), ("unknown", None))
+        self.assertIsNone(lg.auto_budget("unknown", None))
 
     def test_auto_budget(self):
         self.assertAlmostEqual(lg.auto_budget("CAN", 33.0), 28050.0)

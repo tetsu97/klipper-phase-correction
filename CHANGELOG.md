@@ -34,6 +34,13 @@
   20-40 %, with no change from 10 mm/s up; a simulation of slow moves and
   reversals in Klipper and Kalico found no step timing problems.
   `speed_min`, `speed_full` and `blend_band` still override it.
+* **Fix: the verification classified every MCU as UART (#30).** Its
+  link lookup called `configfile.get_status()` without the eventtime it
+  needs; the error was swallowed and every link came out as UART at
+  250000 baud, so USB and CAN boards got a link warning from about
+  20 mm/s. It now reads the settings like the link guard does, and an MCU
+  whose settings cannot be read is reported as unknown, without a warning.
+  Reports written by fa365d7 and 71eb76a carry the wrong link type.
 * **Verification: the host→MCU link.** `PHASE_CORRECTION_VERIFY` turns
   the bytes it already measured per stroke into what the correction adds
   per speed for each MCU (`link to MCU ...`, all corrected motors on it

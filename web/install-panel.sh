@@ -122,7 +122,8 @@ if ! sudo -u www-data test -r "${WEB_PATH}/index.html" 2>/dev/null; then
 fi
 
 for SITE in "${SITES[@]}"; do
-if grep -qF "location ^~ ${URL_PATH}" "${SITE}"; then
+if grep -qF "location ^~ ${URL_PATH}" "${SITE}" \
+        && grep -qF "location = ${URL_PATH%/} " "${SITE}"; then
     echo "[OK] nginx location already present in ${SITE}"
     continue
 fi
@@ -151,14 +152,23 @@ def loc(path, prefix):
             "    }\n") % (prefix, path, web)
 
 
+# without the trailing slash: to the panel (a relative Location, so a
+# reverse proxy's https:// stays)
+slash = ("    location = %s {\n"
+         "        absolute_redirect off;\n"
+         "        return 301 %s;\n"
+         "    }\n") % (url.rstrip("/"), url)
 end = "    %s end\n" % mark
 i = s.find(end)
 if i >= 0:
-    # installed before: add the new location to the existing block
-    s = s[:i] + loc(url, "^~ ") + s[i:]
+    # installed before: add what the existing block lacks
+    add = "" if "location ^~ %s " % url in s else loc(url, "^~ ")
+    if "location = %s " % url.rstrip("/") not in s:
+        add += slash
+    s = s[:i] + add + s[i:]
 else:
-    block = ("    %s begin\n" % mark + loc(url, "^~ ") + loc(legacy, "")
-             + end + "\n")
+    block = ("    %s begin\n" % mark + loc(url, "^~ ") + slash
+             + loc(legacy, "") + end + "\n")
     m = re.search(r"^[ \t]*location\s+/\s*\{", s, re.M)
     if not m:
         sys.exit("no 'location / {' in " + site)

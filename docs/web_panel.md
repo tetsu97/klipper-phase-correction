@@ -363,6 +363,10 @@ location ^~ /server/phase-correction/ {
     index index.html;
     add_header Cache-Control "no-cache";
 }
+location = /server/phase-correction {
+    absolute_redirect off;
+    return 301 /server/phase-correction/;
+}
 # phase_correction panel end
 ```
 

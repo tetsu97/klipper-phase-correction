@@ -105,6 +105,9 @@ class Calibration(Runner):
             raise gcmd.error("HARMONICS must be a subset of %s"
                              % pc.harmonics)
         self.warm = bool(gcmd.get_int("WARM", 0, minval=0, maxval=1))
+        # SPLIT=1: a group of two gets a table per motor (split_calibrate)
+        self.split = bool(gcmd.get_int("SPLIT", 0, minval=0, maxval=1))
+        self.split_results = {}
         self.prior = {}
         self.model = gcmd.get("MODEL", self.cfg.get("model", "table")).lower()
         if self.model not in models.MODELS:
@@ -368,6 +371,8 @@ class Calibration(Runner):
                 why = "the driver setup changed"
             elif prov.get("joint"):
                 why = "the tables come from a joint calibration"
+            elif (prov.get("group") or {}).get("frame") == "split":
+                why = "the tables come from a SPLIT=1 calibration"
             elif not prov.get("source"):
                 why = "no calibration report recorded"
             rep = None
@@ -502,6 +507,13 @@ class Calibration(Runner):
         return res
 
     def calibrate_motor(self, m, plan):
+        if self.split and len(m.members) > 1:
+            from . import split_calibrate
+            tables, report, notes, info = split_calibrate.calibrate_group(
+                self, m, plan)
+            self.split_results[m.name] = {"tables": tables, "notes": notes,
+                                          "info": info}
+            return tables[m.name], report, notes[m.name]
         self.pc.idle()
         for name in m.members:
             self.pc.store.clear(name)
@@ -591,6 +603,8 @@ class Calibration(Runner):
             if self.axes3d:
                 raise self.gcmd.error("WARM=1 needs AXES=along")
             self.prior = self.load_prior()
+        if self.split:
+            self.check_split()
         est = sum(len(p) * CAL_SEC_PER_SPEED for p in plans.values())
         self.info("phase correction calibration: %s, harmonics %s, model %s, "
                   "centre %s Z%.1f, about %.0f min" % (
@@ -602,7 +616,7 @@ class Calibration(Runner):
                       else "%.1f,%.1f" % (self.center[0], self.center[1]),
                       self.z, est / 60.0))
         for n in self.leaders:
-            if len(self.motors[n].members) > 1:
+            if len(self.motors[n].members) > 1 and not self.split:
                 self.info("%s turn together: calibrated as one group (the "
                           "same correction on every motor)"
                           % self.motors[n].label)
@@ -644,7 +658,7 @@ class Calibration(Runner):
                 pc.idle()
                 pc.calibrating = None
                 pc.calibrating_members = set()
-                if not any(tables.values()):
+                if self.nothing_usable(name, tables):
                     # nothing usable measured: keep the previous calibration
                     kept.append(name)
                     pc.store.restore({n: saved[n] for n in m.members})
@@ -668,6 +682,46 @@ class Calibration(Runner):
             self.cleanup([pc.idle, restore, pc.idle, self.end], ok)
         return results, kept
 
+    def check_split(self):
+        """SPLIT=1: refuse what the split calibration does not support."""
+        from . import split_calibrate
+        if self.axes3d or self.warm:
+            raise self.gcmd.error("SPLIT=1 needs AXES=along and no WARM=1")
+        if len(self.hs) < len(self.pc.harmonics):
+            # the group's frame covers all its tables: the harmonics kept
+            # from before would lose their angle check
+            raise self.gcmd.error("SPLIT=1 calibrates all harmonics (omit "
+                                  "HARMONICS=)")
+        frames = self.pc.group_frames()
+        grouped = [n for n in self.leaders
+                   if len(self.motors[n].members) > 1]
+        if not grouped:
+            raise self.gcmd.error("SPLIT=1: no motor group to split (it "
+                                  "is for motors that turn together)")
+        for n in grouped:
+            why = split_calibrate.check(self, self.motors[n], frames)
+            if why:
+                raise self.gcmd.error(why)
+
+    def nothing_usable(self, name, tables):
+        """Keep the previous calibration: no usable point, or (SPLIT=1) a
+        member without any - a group is corrected as a whole or not at
+        all."""
+        split = self.split_results.get(name)
+        if split is None:
+            return not any(tables.values())
+        return not all(any(t.values()) for t in split["tables"].values())
+
+    def split_report(self, n):
+        """The report's "split" entry of a group (None without SPLIT=1)."""
+        r = self.split_results.get(n)
+        if r is None:
+            return None
+        return dict(r["info"], tables={
+            mb: {"%d-%s" % (h, "pos" if d else "neg"): t
+                 for (h, d), t in tabs.items()}
+            for mb, tabs in r["tables"].items()})
+
     def install(self, m, tables, saved):
         """The group's new tables on every member (harmonics not calibrated
         now keep each member's tables)."""
@@ -675,13 +729,23 @@ class Calibration(Runner):
         when = time.strftime("%Y-%m-%d %H:%M:%S")
         new = {d: {h: tables.get((h, d), []) for h in self.hs}
                for d in (0, 1)}
+        split = self.split_results.get(m.name)
         for name in m.members:
-            mine = m.member_tables(name, new)
+            if split:
+                mine = {d: {h: split["tables"][name].get((h, d), [])
+                            for h in self.hs} for d in (0, 1)}
+            else:
+                mine = m.member_tables(name, new)
             old = saved[name][0]
             prov = {"fingerprint": pc.steppers[name].fingerprint(),
                     "calibrated": when, "model": self.model,
                     "source": self.session}
             group = m.group_entry(name)
+            if group and split:
+                # each motor its own table: independent of the angle
+                # between them (offset: the one at the calibration, for
+                # information)
+                group.update(frame="split", rel=1)
             if group:
                 prov["group"] = group
             pc.store.replace(name, {d: {h: (
@@ -735,7 +799,8 @@ class Calibration(Runner):
                         for (h, d), t in r["tables"].items()},
                     "notes": {"%d-%s" % (h, "pos" if d else "neg"): t
                               for (h, d), t in r["notes"].items()},
-                    "interval_checks": checks[n]}
+                    "interval_checks": checks[n],
+                    "split": self.split_report(n)}
                     for n, r in results.items()}})
         except self.printer.command_error as e:
             rep = "NOT WRITTEN (%s)" % e

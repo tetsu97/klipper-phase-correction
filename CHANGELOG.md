@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+* **New: `PHASE_CORRECTION_CALIBRATE SPLIT=1`, a table per motor of a
+  group (experimental).** Two motors that always turn together (two Y
+  motors of a gantry, an AWD pair) shared one table, which cancels the
+  pair only at the angle between the motors it was calibrated at. With an
+  endstop per motor that angle changes at every homing, and on a gantry
+  with two unlike Y motors the correction went from −65 % right after the
+  calibration to between +8 % and −28 % (#35). `SPLIT=1` measures each
+  point at two angles (the second motor is moved alone by about a third of
+  an electrical period and back) and gives each motor the table that
+  cancels its own error, which holds at any angle. Groups of two with the
+  same direction sense; tested on a simulated pair so far.
+* **Note when the angle of a shared-table group changed.** A group
+  calibrated with one table for both motors now gets a note (the
+  correction stays on) when the angle between its motors changed since the
+  calibration, pointing to `SPLIT=1`. `PHASE_CORRECTION_SAVE ADOPT=1`
+  records the new angle.
+* Docs: the "own" frame is independent of the angle only for motors with
+  the same error (hardware.md).
 * **Custom wave table (MSLUT): H4 below the lowest calibration speed.**
   When H4 was measured down to the lowest calibration speed, it was held
   at that value further down. With a custom MSLUT H4 shrinks with speed,

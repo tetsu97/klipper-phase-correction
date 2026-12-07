@@ -264,6 +264,55 @@ previous report is missing; it needs `AXES=along`. On black2 data it saved
 about a quarter of the runs. Recalibrate in full after mechanical changes
 (belts, motors, toolhead).
 
+### Experimental: SPLIT=1 (a table per motor of a group)
+
+Motors that always turn together (two Y motors of a gantry, an AWD pair)
+are calibrated as a group: both get the same table. That cancels the
+pair at the angle between the two motors it was measured at, but the
+angle is not fixed on every machine: an endstop per motor (each motor
+stops at its own switch), a motor sync or a driver that lost power change
+it. With one table only the error both motors share follows the angle;
+where the motors differ, the correction fits less after a change, up to
+worse than none (#35, a gantry with an endstop per Y motor: −65 % right
+after the calibration, between +8 % and −28 % after later homings).
+
+`PHASE_CORRECTION_CALIBRATE SPLIT=1` gives each motor of a group of two
+its own table, which cancels its own error and therefore holds at any
+angle between them. One accelerometer only sees the sum, so each point
+is measured at two angles: the second motor of the group is moved
+**alone** by about a third of an electrical period (0.26 mm on a 0.78 mm
+period; the console names the motor and the distance) and back again.
+While it is out, the gantry is that much out of square (like an endstop
+that triggers 0.26 mm later), and the belt between AWD motors is that
+much tighter or looser. Both motors are probed in the same runs; the
+motor is moved back after every point and also when the calibration
+fails; the angle the drivers report after each move is checked against
+the steps. If Klipper shuts down while it is out, the console says so at
+the next start: home again (with an endstop per motor that squares the
+gantry), or switch the motors off, square the gantry as you normally do
+and home.
+
+* Groups of two motors with the same direction sense (`dir_pin`) that turn
+  on their own; a motor that runs the other way round is refused for now,
+  and so is `JOINT=1 SPLIT=1`. Single motors are calibrated as usual.
+* All harmonics (no `HARMONICS=`), `AXES=along` only, no `WARM=1`, no
+  `REFIT` of the report yet.
+* A point counts only if it is better at both angles. If one motor of the
+  pair gets no usable point at all, the previous calibration of the group
+  is kept (a group is corrected as a whole).
+* About 16 runs per speed before refinement (a group calibration needs
+  about 10), plus two short single-motor moves per speed.
+* The report keeps each motor's error, response and correction per point
+  (`split` in the rows) and the per-motor tables.
+
+Without `SPLIT=1`, a group calibrated with one table now gets a note
+(console, `profile_notes`, panel) when the angle between its motors has
+changed since the calibration: whether it costs anything depends on how
+much the motors differ, so the correction stays on.
+
+Status: tested on a simulated pair; the first printer runs are still to
+come. Please report your results (README, FAQ).
+
 ### Experimental: AXES=3d and JOINT=1
 
 Both are untested on hardware and may change. They follow the approach of

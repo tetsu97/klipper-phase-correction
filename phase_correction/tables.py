@@ -140,6 +140,10 @@ def _refit(store, report, model, names):
         todo = [n for n in members if n in names]
         if not todo:
             continue
+        if st.get("split"):
+            raise ProfileError("%s: a SPLIT=1 calibration (a table per "
+                               "motor) cannot be refitted yet - calibrate "
+                               "again" % groups.label(members))
         speeds_n = st.get("speeds") or []
         measured = models.points_from_report(st.get("report", []), hs)
         if not measured or not speeds_n:

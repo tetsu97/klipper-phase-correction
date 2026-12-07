@@ -12,10 +12,17 @@
 # "own" frame (same dir_sign): every member applies the table to its own
 #   angle.  For alike motors that cancels each motor's error at its source,
 #   whatever the offset is or later becomes.
+#   That holds for the part of the error both motors share; where the
+#   motors differ the pair's sum depends on the offset, so the shared table
+#   fits less when the offset moves (#35: an endstop per motor, every
+#   homing).  A change is reported as a note (own_offset_verdict).
 # "leader" frame: the member applies exactly the leader's shift; its table
 #   is the leader's rewritten into its own angle (needed with opposite
 #   dir_sign, where the own frame does not respond linearly).  Valid only
 #   while the offset stays as calibrated.
+# "split" frame (SPLIT=1, split.py): every member has its own table that
+#   cancels its own error, measured at two offsets: independent of the
+#   offset.
 #
 # No klippy or numpy imports: unit-tested offline.
 #
@@ -219,6 +226,23 @@ def offset_verdict(leader, lead, member, rel, then, now):
                            what, "" if eff is None else
                            "; it moves about %.0f %% of the group's "
                            "correction" % (100.0 * eff)))
+
+
+def own_offset_verdict(leader, then, now):
+    """An own-frame member (one table for the whole group) whose angle
+    offset to its leader is 'now' instead of 'then' -> (None | "note",
+    text).  How much that costs depends on how much the motors differ,
+    which this calibration did not measure: a note, the correction stays
+    on."""
+    ch = offset_change(now, then)
+    if ch <= OFFSET_TOL:
+        return None, ""
+    return "note", (
+        "angle offset to %s changed by %.3f rad since the calibration; "
+        "the group shares one table, which fits a new angle only as far as "
+        "both motors have the same error - if PHASE_CORRECTION_VERIFY "
+        "shows less effect, calibrate with SPLIT=1 (a table per motor)"
+        % (leader, ch))
 
 
 def member_phase(phase, h, frame, rel, offset):

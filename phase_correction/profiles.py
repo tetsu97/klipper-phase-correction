@@ -234,7 +234,8 @@ def parse(data, names, harmonics):
 
 def _valid_group(g):
     """{"members": [names], "leader": name, "frame": "own" | "leader" |
-    "joint" (own tables from a joint calibration),
+    "joint" (own tables from a joint calibration) | "split" (own tables
+    from a SPLIT=1 calibration, independent of the angle offset),
     "rel": 1 | -1, "offset": rad or null} (groups.py)."""
     if not isinstance(g, dict):
         return False
@@ -244,7 +245,7 @@ def _valid_group(g):
         return False
     off = g.get("offset")
     return (g.get("leader") in members
-            and g.get("frame") in ("own", "leader", "joint")
+            and g.get("frame") in ("own", "leader", "joint", "split")
             and g.get("rel") in (1, -1)
             and (off is None or (isinstance(off, (int, float))
                                  and _finite(off))))

@@ -617,6 +617,15 @@ class PhaseCorrection:
                     "by step, with a readiness check.")
             except Exception:
                 logging.exception("phase_correction: guide hint")
+        try:
+            from .split_calibrate import interrupted_note
+            note = interrupted_note(self)
+            if note:
+                logging.warning(note)
+                self.printer.lookup_object("gcode").respond_info(
+                    "!! " + note)
+        except Exception:
+            logging.exception("phase_correction: split marker")
         self.reactor.register_timer(self._plot_missing,
                                     self.reactor.monotonic() + 20.0)
         self.auto_deadline = self.reactor.monotonic() + AUTO_SETTLE_S
@@ -1013,6 +1022,13 @@ class PhaseCorrection:
                     return [text], []
                 if kind == "note":
                     return [], [text]
+        if saved and saved.get("frame") == "own" and n != g[0]:
+            now = self.group_offset(g[0], n, 1)
+            then = saved.get("offset")
+            if now is not None and isinstance(then, (int, float)):
+                kind, text = groups.own_offset_verdict(g[0], then, now)
+                if kind == "note":
+                    return [], [text]
         return [], []
 
     def _adopt_offset(self, n):
@@ -1020,8 +1036,8 @@ class PhaseCorrection:
         SAVE ADOPT=1 (None: nothing to adopt)."""
         saved = (self.store.provenance[n] or {}).get("group")
         g = self.group_of(n)
-        if not saved or saved.get("frame") not in ("leader", "joint") or \
-                n == g[0]:
+        if not saved or saved.get("frame") not in (
+                "leader", "joint", "own") or n == g[0]:
             return None
         return self.group_offset(g[0], n, saved.get("rel", 1))
 
@@ -1494,6 +1510,8 @@ class PhaseCorrection:
                           "[STEPPER=] [SPEEDS=mm/s,..] [HARMONICS=1,2,..]")
 
     def cmd_CALIBRATE(self, gcmd):
+        if gcmd.get_int("JOINT", 0) and gcmd.get_int("SPLIT", 0):
+            raise gcmd.error("SPLIT=1 is not available with JOINT=1 yet")
         if gcmd.get_int("JOINT", 0):     # experimental joint calibration
             self._measure(gcmd, "joint_calibrate", "JointCalibration")
             return

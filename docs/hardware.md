@@ -171,7 +171,10 @@ correction:
 
 * motors with the same `dir_pin` sense apply it to their own electrical
   angle ("own" frame). Alike motors then cancel their own error, whatever
-  the angle between them is or later becomes.
+  the angle between them is or later becomes. Motors that differ do not:
+  the table fits the pair at the calibration's angle, and less after the
+  angle changed (#35); `SPLIT=1` gives each motor its own table
+  (calibration.md, "SPLIT=1").
 * a motor with the opposite `dir_pin` sense (it runs the other way round)
   applies the first motor's correction rewritten to its own angle
   ("leader" frame). This depends on the angle between the two motors; so

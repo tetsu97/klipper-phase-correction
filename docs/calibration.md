@@ -286,8 +286,9 @@ While it is out, the gantry is that much out of square (like an endstop
 that triggers 0.26 mm later), and the belt between AWD motors is that
 much tighter or looser. Both motors are probed in the same runs; the
 motor is moved back after every point and also when the calibration
-fails; the angle the drivers report after each move is checked against
-the steps. If Klipper shuts down while it is out, the console says so at
+fails; after each move the driver's own microstep counter (MSCNT) is
+checked against the steps, and a solo move larger than the shift is
+refused. If Klipper shuts down while it is out, the console says so at
 the next start: home again (with an endstop per motor that squares the
 gantry), or switch the motors off, square the gantry as you normally do
 and home.
@@ -297,10 +298,13 @@ and home.
   and so is `JOINT=1 SPLIT=1`. Single motors are calibrated as usual.
 * All harmonics (no `HARMONICS=`), `AXES=along` only, no `WARM=1`, no
   `REFIT` of the report yet.
-* A point counts only if it is better at both angles. If one motor of the
+* A point counts only if it is better at both angles (by more than the
+  scatter between two identical runs, measured at every speed). Points
+  where one motor cannot be probed correct only the other motor, without
+  refinement. If one motor of the
   pair gets no usable point at all, the previous calibration of the group
   is kept (a group is corrected as a whole).
-* About 16 runs per speed before refinement (a group calibration needs
+* About 18 runs per speed before refinement (a group calibration needs
   about 10), plus two short single-motor moves per speed.
 * The report keeps each motor's error, response and correction per point
   (`split` in the rows) and the per-motor tables.

@@ -88,7 +88,7 @@ def check(cal, m, frames):
 
 class Shifter:
     """Moves the member alone between the two angles and back, by its
-    measured step count (not by a remembered state)."""
+    measured solo step count (not by a remembered state)."""
 
     def __init__(self, cal, m):
         self.cal, self.m = cal, m
@@ -98,16 +98,19 @@ class Shifter:
         self.spp = m.period / self.dist
         self.steps, self.quality = split.shift_steps(cal.hs, self.spp)
         self.mm = self.steps * self.dist
-        self.base = self.stepper.get_mcu_position()
-        self.d0 = None
+        # get_mcu_position() follows the toolhead; at a fixed commanded
+        # position it changes only with the step offset, which is what a
+        # force move changes: the solo steps
+        self.cmd0 = self.stepper.get_commanded_position()
+        self.base = self.stepper.get_mcu_position(self.cmd0)
 
     @property
     def state(self):
         return 0 if self.out() == 0 else 1
 
     def out(self):
-        """Microsteps the member is away from its start."""
-        return self.stepper.get_mcu_position() - self.base
+        """Solo microsteps the member is away from its start."""
+        return self.stepper.get_mcu_position(self.cmd0) - self.base
 
     def offset(self):
         off = self.cal.pc.group_offset(self.m.name, self.member, 1)
@@ -145,29 +148,29 @@ class Shifter:
         n = (self.steps if state else 0) - self.out()
         if n == 0:
             return
+        if abs(n) > self.steps + SHIFT_TOL_STEPS:
+            raise self.cal.gcmd.error(
+                "%s: refusing a solo move of %d microsteps (at most %d) - "
+                "stopped" % (self.member, n, self.steps))
         if not self._enabled():
             raise self.cal.gcmd.error(
                 "%s is not powered: cannot move it for SPLIT=1"
                 % self.member)
-        if self.d0 is None:
-            self.d0 = self.offset()
         if state:
             self._marker(True)
         fm = self.cal.printer.lookup_object("force_move")
         fm.manual_move(self.stepper, n * self.dist, split.SHIFT_SPEED,
                        split.SHIFT_ACCEL)
         self.cal.pc.idle()
-        # the angle the drivers report must follow the steps (the
-        # electrical angle runs against the steps on a reversed motor)
-        want = (2.0 * math.pi * self.out() / self.spp
-                * self.cal.pc.steppers[self.member].dir_sign())
-        got = self.offset() - self.d0
-        err = math.remainder(got - want, 2.0 * math.pi)
-        if abs(err) > 2.0 * math.pi * SHIFT_TOL_STEPS / self.spp:
+        # the driver's own microstep counter (MSCNT) must have followed
+        # the steps: a driver that did not shows the whole shift
+        err = self.cal.pc.steppers[self.member].mscnt_error()[2]
+        tol = 1024.0 * SHIFT_TOL_STEPS / self.spp
+        if abs(err) > tol:
             raise self.cal.gcmd.error(
-                "%s: the angle to %s moved by %.3f rad for %d microsteps "
-                "(expected %.3f) - stopped" % (
-                    self.member, self.m.name, got, self.out(), want))
+                "%s: the driver's microstep counter is %.0f counts off "
+                "after a solo move of %d microsteps (tolerance %.0f) - "
+                "stopped" % (self.member, err, n, tol))
         if self.out() == 0:
             self._marker(False)
 
@@ -286,8 +289,15 @@ class Point:
         # check at angle 1 (where the member is now), then at angle 0
         first = self.block(1, {s: [cs_of(s, cur[s]) + ("check",)]
                                for s in sgns})
-        second = self.block(0, {s: [cs_of(s, cur[s]) + ("check",)]
-                                for s in sgns})
+        second = self.block(0, {s: [cs_of(s, cur[s]) + ("check",),
+                                    ({}, {}, "repeat")] for s in sgns})
+        for s in sgns:
+            rep = second[s][1][1]
+            for h in self.active:
+                p = res[s][h]
+                # half the difference of two identical runs, per run
+                p["scatter"] = abs(rep[h] - p["d"][0]) / math.sqrt(2.0)
+                p["repeat"] = rep[h]
         best = {s: {"c": cur[s], "r": {1: first[s][0], 0: second[s][0]},
                     "refined": set()} for s in sgns}
 
@@ -303,7 +313,10 @@ class Point:
                 n, moved = dict(c), []
                 for h in self.active:
                     p = res[s][h]
-                    if not p["ok"]:
+                    # with one motor left out the other would absorb part
+                    # of its partner's error: a table that depends on the
+                    # angle again
+                    if not p["ok"] or not all(p["use"]):
                         continue
                     lim = max(0.05, 0.03 * max(p["disp"]))
                     if max(displacement_um(r[a][1][h], h, v, m.period)
@@ -350,7 +363,9 @@ class Point:
                               for x in p["d"]]
                     after = [displacement_um(x, h, v, m.period)
                              for x in p["resid"]]
-                    tol = 2.0 * displacement_um(p["noise"], h, v, m.period)
+                    tol = 2.0 * displacement_um(
+                        max(p["noise"], p.get("scatter", 0.0)), h, v,
+                        m.period)
                     if math.hypot(*after) >= math.hypot(*before) or any(
                             a > b + tol for a, b in zip(after, before)):
                         # not better than no correction at both angles
@@ -472,6 +487,9 @@ def calibrate_group(cal, m, plan):
                             "d": [_c(x) for x in r["d"]],
                             "resid": [_c(x) for x in r["resid"]],
                             "rms_other": f["rms_other"],
+                            "scatter": r.get("scatter"),
+                            "repeat": _c(r["repeat"]) if "repeat" in r
+                            else None,
                             "mismatch": bool(f["mismatch"]),
                             "cond": round(f["cond"], 2),
                             "members": {mb: {

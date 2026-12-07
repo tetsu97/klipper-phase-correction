@@ -79,19 +79,37 @@ class Store:
 
 
 class KStepper:
+    """klippy's MCU_stepper: the MCU position follows the commanded
+    position (the toolhead, every cruise moves it) plus an offset that a
+    force move changes."""
+
     def __init__(self):
-        self.pos = 1000
+        self.cmd = 100.0
+        self.offset = 1000 * STEP - 100.0
 
     def get_step_dist(self):
         return STEP
 
-    def get_mcu_position(self):
-        return self.pos
+    def get_commanded_position(self):
+        return self.cmd
+
+    def get_mcu_position(self, cmd_pos=None):
+        if cmd_pos is None:
+            cmd_pos = self.cmd
+        return int(round((cmd_pos + self.offset) / STEP))
+
+    def solo(self):
+        """Solo steps away from the start."""
+        return self.get_mcu_position(100.0) - 1000
 
 
 class St:
     def __init__(self):
         self.stepper = KStepper()
+        self.mscnt_lag = 0.0       # counts the driver did not follow
+
+    def mscnt_error(self):
+        return 0, 0, self.mscnt_lag
 
     def fingerprint(self):
         return {"wavetable": "default"}
@@ -124,7 +142,7 @@ class ForceMove:
 
     def manual_move(self, stepper, dist, speed, accel=0.0):
         self.moves.append(dist)
-        stepper.pos += int(round(dist / STEP))
+        stepper.offset += dist
         self.plant.off += 2.0 * math.pi * dist / PERIOD
 
 
@@ -142,7 +160,12 @@ def make_cal(plant):
     cal.hs, cal.axes3d, cal.model = list(HS), False, "table"
     cal.fm = ForceMove(plant)
     cal.printer = Printer(cal.fm)
-    cal.cruise = lambda m, v, sgn, delta, tag=None: None
+    def cruise(m, v, sgn, delta, tag=None):
+        # every stroke moves the toolhead, and with it both motors'
+        # commanded positions (ping-pong around the centre)
+        for st in cal.pc.steppers.values():
+            st.stepper.cmd = 100.0 + sgn * delta / 2.0
+    cal.cruise = cruise
     cal.log_run = lambda *a, **k: None
     cal.info = lambda msg: None
     cal.progress = lambda *a, **k: None
@@ -320,11 +343,13 @@ class SplitPlant(unittest.TestCase):
         fm = cal.fm
 
         def stuck(stepper, dist, speed, accel=0.0):
-            stepper.pos += int(round(dist / STEP))
+            # the steps went out, the driver's counter did not follow
+            stepper.offset += dist
+            cal.pc.steppers[MEMB].mscnt_lag = 1024.0 * dist / PERIOD
         fm.manual_move = stuck
         with self.assertRaises(Exception) as cm:
             split_calibrate.calibrate_group(cal, m, [(V, 10.0)])
-        self.assertIn("expected", str(cm.exception))
+        self.assertIn("microstep counter", str(cm.exception))
 
     def test_split_with_noise(self):
         self.check_split(1, noise=2e-3)
@@ -348,7 +373,7 @@ class SplitPlant(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             split_calibrate.calibrate_group(cal, m, [(V, 10.0)])
         self.assertAlmostEqual(plant.off, off0, places=9)
-        self.assertEqual(cal.pc.steppers[MEMB].stepper.pos, 1000)
+        self.assertEqual(cal.pc.steppers[MEMB].stepper.solo(), 0)
         self.assertFalse([x for x in msgs if "moved back" in x])
 
     def test_move_back_failure_is_reported(self):
@@ -445,6 +470,46 @@ class SplitPlant(unittest.TestCase):
         for sgn in (1, -1):
             for h in HS:
                 self.assertFalse(both[sgn][h]["refined"])
+
+    def test_solo_moves_ignore_the_toolhead(self):
+        # S1: the member's MCU position follows the cruises; only the solo
+        # steps count, so every solo move is the shift and back, whatever
+        # the stroke
+        plant = unlike_plant()
+        m = motor()
+        cal = make_cal(plant)
+        split_calibrate.calibrate_group(cal, m, [(V, 60.0), (60.0, 80.0)])
+        mm = 85 * STEP
+        for d in cal.fm.moves:
+            self.assertAlmostEqual(abs(d), mm, places=9)
+        self.assertAlmostEqual(sum(cal.fm.moves), 0.0, places=9)
+        self.assertEqual(cal.pc.steppers[MEMB].stepper.solo(), 0)
+
+    def test_oversized_solo_move_is_refused(self):
+        plant = unlike_plant()
+        m = motor()
+        cal = make_cal(plant)
+        sh = split_calibrate.Shifter(cal, m)
+        cal.pc.steppers[MEMB].stepper.offset += 500 * STEP
+        with self.assertRaises(RuntimeError) as cm:
+            sh.go(0)
+        self.assertIn("refusing", str(cm.exception))
+        self.assertEqual(cal.fm.moves, [])
+
+    def test_no_refine_with_one_motor_left_out(self):
+        # S3: the member too weak to probe at H2 - the leader alone must not
+        # take a step that absorbs part of the member's error
+        plant = unlike_plant()
+        plant.H1[2] = plant.H1[2] * 1e-4
+        m = motor()
+        cal = make_cal(plant)
+        sh = split_calibrate.Point(cal, m, split_calibrate.Shifter(cal, m),
+                                   V, 10.0)
+        both = sh.measure()
+        for sgn in (1, -1):
+            r = both[sgn][2]
+            self.assertEqual(r["use"][1], False)
+            self.assertFalse(r["refined"])
 
     def test_marker(self):
         plant = unlike_plant()

@@ -784,7 +784,9 @@ class Calibration(Runner):
                 "steppers": {n: {
                     "members": self.motors[n].members,
                     "member_frames": {
-                        mb: self.motors[n].group_entry(mb)
+                        mb: dict(self.motors[n].group_entry(mb), **(
+                            {"frame": "split", "rel": 1}
+                            if n in self.split_results else {}))
                         for mb in self.motors[n].members[1:]},
                     "speeds": [v for v, _ in plans[n]],
                     "period_mm": self.motors[n].period,

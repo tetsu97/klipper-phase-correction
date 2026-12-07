@@ -5,6 +5,11 @@ import sys
 import types
 import unittest
 
+try:
+    import numpy
+except ImportError:
+    numpy = None
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pc import load  # noqa: E402
 
@@ -149,12 +154,14 @@ class Lut(unittest.TestCase):
         act.restore("x")
 
 
+@unittest.skipIf(numpy is None, "numpy needed")
 class Sensorless(unittest.TestCase):
     def test_detect(self):
         lut_calibrate = load("lut_calibrate")
         settings = {"stepper_x": {"endstop_pin":
                                   "tmc5160_stepper_x:virtual_endstop"},
-                    "stepper_y": {"endstop_pin": "^PG10"}}
+                    "stepper_y": {"endstop_pin": "^PG10"},
+                    "stepper_z": {"endstop_pin": "probe:z_virtual_endstop"}}
         cf = types.SimpleNamespace(
             get_status=lambda t: {"settings": settings})
         pc = types.SimpleNamespace(
@@ -163,6 +170,7 @@ class Sensorless(unittest.TestCase):
         self.assertTrue(lut_calibrate.sensorless(pc, "stepper_x"))
         self.assertTrue(lut_calibrate.sensorless(pc, "stepper_x1"))
         self.assertFalse(lut_calibrate.sensorless(pc, "stepper_y"))
+        self.assertFalse(lut_calibrate.sensorless(pc, "stepper_z1"))
 
 
 if __name__ == "__main__":

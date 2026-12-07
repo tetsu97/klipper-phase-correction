@@ -19,9 +19,10 @@ FP_FIELDS = ("mres", "intpol", "toff", "hstrt", "hend", "tbl", "tpfd", "chm",
              "irun", "globalscaler", "current_range",
              # TMC5262 current / angle regulator
              "cur_p", "cur_i", "angle_p", "angle_i",
-             # step filter / both edges (TMC22xx: incompatible pair),
-             # TMC2130 / 2660 chopper details
-             "multistep_filt", "dedge", "rndtf", "hdec", "sync", "vsense")
+             # step filter (TMC22xx), TMC2130 / 2660 chopper details;
+             # not dedge: Klipper sets it from the MCU build's step-on-both-
+             # edges support, a reflash may flip it (driver_notes reads it)
+             "multistep_filt", "rndtf", "hdec", "sync", "vsense")
 # only recorded while stealthChop can run (en_pwm_mode): the TMC2240's
 # phase carry-over into spreadCycle and the TMC5262's regulator (Klipper
 # PR #7408 would set them also for spreadCycle, where they do nothing)
@@ -95,6 +96,10 @@ def wave_label(wave):
         for ch in "%s=%d;" % (k, wave[k]):
             h = (h * 131 + ord(ch)) & 0xFFFFFFFF
     return "custom-%08x" % h
+
+
+# internal clock (Hz) per driver, as Klipper's TMC_FREQUENCY
+TMC_FREQ = {"tmc2240": 12.5e6, "tmc2130": 13.2e6}
 
 
 class CorrectedStepper:
@@ -506,10 +511,15 @@ class CorrectedStepper:
             helper = getattr(self.tmc.get_phase_offset, "__self__", None)
             toff = getattr(helper, "toff", None) or toff
         if name != "tmc2660" and toff == 1 and tbl is not None and tbl < 2:
+            pc = getattr(self, "pc", None)
+            auto = pc is not None and pc.printer.lookup_object(
+                "autotune_tmc " + self.name, None) is not None
             out.append("TOFF=1 with TBL=%d: the data sheet allows TOFF=1 "
-                       "only with TBL>=2 (klipper_tmc_autotune sets 1/1 on "
-                       "some drivers) - set driver_TBL: 2 or driver_TOFF: 3 "
-                       "and recalibrate" % tbl)
+                       "only with TBL>=2 - %s and recalibrate" % (
+                           tbl, "set tbl: 2 in [autotune_tmc %s] (autotune "
+                           "rewrites the driver section at every start)"
+                           % self.name if auto else
+                           "set driver_TBL: 2 or driver_TOFF: 3"))
         thr = self._stealth_threshold()
         if thr:
             out.append("stealthChop below %g mm/s (stealthchop_threshold): "
@@ -517,7 +527,8 @@ class CorrectedStepper:
                        "above, and near the threshold the corrected step "
                        "rate (a few %% up and down) may switch the driver "
                        "back and forth - calibrate and print in one mode "
-                       "(spreadCycle: leave stealthchop_threshold unset)"
+                       "(spreadCycle: leave stealthchop_threshold unset; "
+                       "with klipper_tmc_autotune also its tuning goal)"
                        % thr)
         if name in ("tmc2208", "tmc2209") and get("multistep_filt") and \
                 get("dedge"):
@@ -529,24 +540,48 @@ class CorrectedStepper:
         return out
 
     def _stealth_threshold(self):
-        """stealthchop_threshold (mm/s) of this motor's [tmc...] section if
-        stealthChop is limited to the speeds below it, else None."""
-        pc = getattr(self, "pc", None)
-        if pc is None:
+        """Speed (mm/s) below which the driver runs stealthChop, from the
+        cached registers (what is set now, also by klipper_tmc_autotune or
+        SET_TMC_FIELD, not the config), if that switch lies inside the
+        printing speeds; else None."""
+        fields = getattr(self.tmc, "fields", None)
+        if fields is None or not has_field(self.tmc, "tpwmthrs"):
             return None
-        try:
-            settings = pc.printer.lookup_object("configfile").get_status(
-                pc.reactor.monotonic())["settings"]
-        except Exception:
+        stealth = self.stealth_mode()
+        if stealth is None:
             return None
-        sec = settings.get("%s %s" % (self.driver_name(), self.name), {})
-        try:
-            thr = float(sec.get("stealthchop_threshold", 0) or 0)
-        except (TypeError, ValueError):
+        thr = int(fields.get_field("tpwmthrs"))
+        if not stealth or thr <= 0:
+            return None             # spreadCycle, or stealthChop everywhere
+        return self._threshold_speed(thr)
+
+    def stealth_mode(self):
+        """stealthChop enabled in the driver (en_pwm_mode, or en_spreadcycle
+        off on the TMC22xx), None if the driver has no such bit."""
+        fields = getattr(self.tmc, "fields", None)
+        if fields is None:
             return None
-        # 0: stealthChop only at a standstill; a huge value: everywhere
-        # (the measurement notes that) - no switch while printing
-        return thr if 0 < thr < 10000 else None
+        if has_field(self.tmc, "en_pwm_mode"):
+            return bool(fields.get_field("en_pwm_mode"))
+        if has_field(self.tmc, "en_spreadcycle"):
+            return not fields.get_field("en_spreadcycle")
+        return None
+
+    def stealth_everywhere(self):
+        """stealthChop at every speed (stealthChop on, TPWMTHRS 0 or a
+        threshold above 10000 mm/s): readings of stealthChop are expected."""
+        if not self.stealth_mode() or not has_field(self.tmc, "tpwmthrs"):
+            return False
+        thr = int(self.tmc.fields.get_field("tpwmthrs"))
+        return thr <= 0 or self._threshold_speed(thr, top=True) is True
+
+    def _threshold_speed(self, thr, top=False):
+        freq = TMC_FREQ.get(self.driver_name(), 12e6)
+        v = freq * self.period() / 1024.0 / thr
+        if top:
+            return v >= 10000
+        # (TPWMTHRS is an integer: the speed comes back slightly off)
+        return float(round(v)) if 1.0 <= v < 10000 else None
 
     def driver_name(self):
         # module name (tmc5160, tmc2209, ...); tmc.name is the stepper name

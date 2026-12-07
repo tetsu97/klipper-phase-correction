@@ -474,6 +474,9 @@ def backup_previous(path, new_data):
 
 
 STEALTH_ONLY = ("sg4_angle_offset", "cur_p", "cur_i", "angle_p", "angle_i")
+# recorded by 0.14 development versions, no longer compared (dedge follows
+# the MCU firmware build, not the driver setup)
+NOT_COMPARED = ("dedge",)
 
 
 def fingerprint_diff(saved, now):
@@ -484,6 +487,8 @@ def fingerprint_diff(saved, now):
     spread = not saved.get("en_pwm_mode") and not now.get("en_pwm_mode")
     for key in sorted(saved):
         a, b = saved.get(key), now.get(key)
+        if key in NOT_COMPARED:
+            continue
         if spread and key in STEALTH_ONLY:
             # spreadCycle both times: the stealthChop / regulator settings
             # do nothing (profiles from before 0.14 recorded the 5262's

@@ -5,6 +5,11 @@ import sys
 import types
 import unittest
 
+try:
+    import numpy
+except ImportError:
+    numpy = None
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 if "chelper" not in sys.modules:              # core imports it (klippy)
     sys.modules["chelper"] = types.ModuleType("chelper")
@@ -24,7 +29,7 @@ class Fields:
         return self.values[f]
 
 
-def fake(module, values, period=0.8, settings=None):
+def fake(module, values, period=0.8, settings=None, autotune=False):
     tmc_cls = type("TMC", (), {"__module__": "klippy.extras." + module})
     tmc = tmc_cls()
     tmc.fields = Fields(values)
@@ -32,13 +37,18 @@ def fake(module, values, period=0.8, settings=None):
     cf = types.SimpleNamespace(
         get_status=lambda t: {"settings": settings or {}})
     pc = types.SimpleNamespace(
-        printer=types.SimpleNamespace(lookup_object=lambda n: cf),
+        printer=types.SimpleNamespace(
+            lookup_object=lambda n, d=None: cf if n == "configfile" else (
+                object() if autotune and n.startswith("autotune_tmc")
+                else d)),
         reactor=types.SimpleNamespace(monotonic=lambda: 0.0))
     st = types.SimpleNamespace(tmc=tmc, period=lambda: period,
                                name="stepper_x", pc=pc)
     cls = stepper.CorrectedStepper
     st.driver_name = lambda: cls.driver_name(st)
-    st._stealth_threshold = lambda: cls._stealth_threshold(st)
+    for f in ("_stealth_threshold", "stealth_mode", "stealth_everywhere",
+              "_threshold_speed"):
+        setattr(st, f, getattr(cls, f).__get__(st))
     return st
 
 
@@ -55,6 +65,9 @@ class DriverNotes(unittest.TestCase):
         self.assertEqual(notes(fake("tmc2209", {"toff": 3, "tbl": 1})), [])
         self.assertEqual(notes(fake("tmc5160", {"toff": 1, "tbl": 0}))[0][:6],
                          "TOFF=1")
+        self.assertIn("driver_TBL: 2", notes(st)[0])
+        auto = notes(fake("tmc2209", {"toff": 1, "tbl": 1}, autotune=True))
+        self.assertIn("[autotune_tmc stepper_x]", auto[0])
         # the 2660 has its own blank time rule
         self.assertEqual(notes(fake("tmc2660", {"toff": 1, "tbl": 0})), [])
 
@@ -70,15 +83,39 @@ class DriverNotes(unittest.TestCase):
                                                 "dedge": 1})), [])
 
     def test_stealth_threshold(self):
-        sec = {"tmc2209 stepper_x": {"stealthchop_threshold": 80.0}}
-        out = notes(fake("tmc2209", {"toff": 3, "tbl": 2}, settings=sec))
+        # registers, not the config: Klipper's tstep at 80 mm/s, 0.8 mm
+        thr80 = int(12e6 * 0.8 / 1024 / 80 + .5)
+        out = notes(fake("tmc2209", {"toff": 3, "tbl": 2, "tpwmthrs": thr80,
+                                     "en_spreadcycle": 0}))
         self.assertEqual(len(out), 1)
         self.assertIn("below 80 mm/s", out[0])
-        for thr in (0.0, 999999.0):         # never / everywhere: no switch
-            sec = {"tmc2209 stepper_x": {"stealthchop_threshold": thr}}
-            self.assertEqual(notes(fake("tmc2209", {}, settings=sec)), [])
+        out = notes(fake("tmc5160", {"tpwmthrs": thr80, "en_pwm_mode": 1}))
+        self.assertIn("below 80 mm/s", out[0])
+        # spreadCycle; standstill only (0xfffff); everywhere (0)
+        for v in ({"tpwmthrs": thr80, "en_spreadcycle": 1},
+                  {"tpwmthrs": 0xfffff, "en_spreadcycle": 0},
+                  {"tpwmthrs": 0, "en_spreadcycle": 0},
+                  {"tpwmthrs": thr80, "en_pwm_mode": 0}):
+            self.assertEqual(notes(fake("tmc2209", v)), [], v)
+        # a config value the driver does not carry (autotune) is ignored
+        sec = {"tmc2209 stepper_x": {"stealthchop_threshold": 80.0}}
+        self.assertEqual(notes(fake("tmc2209", {"tpwmthrs": 0xfffff,
+                                                "en_spreadcycle": 1},
+                                    settings=sec)), [])
 
 
+    def test_stealth_everywhere(self):
+        self.assertTrue(fake("tmc5160", {"en_pwm_mode": 1, "tpwmthrs": 0})
+                        .stealth_everywhere())
+        self.assertFalse(fake("tmc2209", {"en_spreadcycle": 0,
+                                          "tpwmthrs": 117})
+                         .stealth_everywhere())
+        self.assertFalse(fake("tmc2209", {"en_spreadcycle": 1,
+                                          "tpwmthrs": 0})
+                         .stealth_everywhere())
+
+
+@unittest.skipIf(numpy is None, "numpy needed")
 class CurrentSource(unittest.TestCase):
     def setUp(self):
         self.measure = load("measure")
@@ -102,6 +139,11 @@ class CurrentSource(unittest.TestCase):
             "semin": 2, "en_spreadcycle": 1})))
         self.assertTrue(m.coolstep_possible(fake("tmc2209", {
             "semin": 2, "en_spreadcycle": 0})))
+        # no coolstep_threshold: TCOOLTHRS 0, CoolStep never acts
+        self.assertFalse(m.coolstep_possible(fake("tmc5160", {
+            "semin": 2, "tcoolthrs": 0})))
+        self.assertTrue(m.coolstep_possible(fake("tmc5160", {
+            "semin": 2, "tcoolthrs": 500})))
 
 
 if __name__ == "__main__":

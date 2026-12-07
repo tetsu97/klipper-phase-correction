@@ -253,6 +253,9 @@ def config_lines(f):
     return ["driver_%s: %d" % (k.upper(), f[k]) for k in LUT_FIELDS]
 
 
+TABLE_TOL = 0.004       # rad: largest accepted error of a written table
+
+
 def table(eps):
     """Driver fields for an angle offset {h: eps_rad}: (fields, note)."""
     for h, e in eps.items():
@@ -273,6 +276,19 @@ def table(eps):
         note = "approximated, max error %.1f LSB" % err
     if decode(f) != y or problems(f):
         raise ValueError("encoder round trip failed")
+    # the fit can land far off for some H4+H8 pairs inside the limit (one
+    # in ~50 random pairs, up to ~70 mrad); an exact encoding stays within
+    # ~3 mrad of the request (rounding)
+    got = achieved(f, harmonics=tuple(sorted(eps)))
+    off = dict((h, got[h][0] - e) for h, e in eps.items())
+    if any(abs(d) > TABLE_TOL for d in off.values()):
+        raise ValueError("%s: the table cannot carry this combination "
+                         "(%s); use smaller offsets" % (
+                             " + ".join("H%d %+.1f mrad" % (h, 1000 * e)
+                                        for h, e in sorted(eps.items())),
+                             ", ".join("H%d gets %+.1f" % (
+                                 h, 1000 * got[h][0])
+                                 for h in sorted(off))))
     return f, note
 
 

@@ -98,10 +98,20 @@ class StealthOnly(unittest.TestCase):
         now = fp(dict(r, sg4_angle_offset=0), "tmc2240")
         self.assertIn("sg4_angle_offset 1->0",
                       profiles.fingerprint_diff(saved, now))
+        # the TMC5262 regulator in stealthChop
+        r = dict(REGS, en_pwm_mode=1, cur_p=64, cur_i=10, angle_p=50,
+                 angle_i=20)
+        saved = fp(r, "tmc5262")
+        now = fp(dict(r, cur_p=32), "tmc5262")
+        self.assertIn("cur_p 64->32", profiles.fingerprint_diff(saved, now))
 
-    def test_filter_and_edges_recorded(self):
+    def test_filter_recorded_edges_not(self):
         f = fp(dict(REGS, multistep_filt=1, dedge=1), "tmc2209")
-        self.assertEqual((f["multistep_filt"], f["dedge"]), (1, 1))
+        self.assertEqual(f["multistep_filt"], 1)
+        # dedge follows the MCU build; a 0.14 development profile with it
+        # stays valid
+        self.assertNotIn("dedge", f)
+        self.assertEqual(profiles.fingerprint_diff(dict(f, dedge=1), f), [])
 
     def test_2660_vsense_not_recorded(self):
         # the TMC2660 current helper switches VSENSE with the idle current

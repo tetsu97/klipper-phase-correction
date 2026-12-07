@@ -46,14 +46,18 @@ correction off. Fix or delete the file, or recalibrate.
 The chopper off time `TOFF=1` is allowed only with a blank time `TBL` of 2
 or more (every TMC data sheet, e.g. TMC2209 Rev 1.09 p.34).
 klipper_tmc_autotune computes exactly that 1/1 pair on some drivers
-(TMC2209 at its default target frequency). Set `driver_TBL: 2` (or
-`driver_TOFF: 3`) in the `[tmc...]` section, or let autotune use another
-target, restart and recalibrate. The note is a data-sheet check; whether
+(TMC2209 at its default target frequency). With autotune, set `tbl: 2` in
+its `[autotune_tmc stepper_x]` section (autotune rewrites the `[tmc...]`
+values at every start; the note names the section when autotune is
+loaded); without it, `driver_TBL: 2` (or `driver_TOFF: 3`) in the
+`[tmc...]` section. Restart and recalibrate. The note is a data-sheet check; whether
 the pair weakens the correction on your printer is not measured.
 
 **"driver setup: stepper_x: stealthChop below N mm/s ..."**
-`stealthchop_threshold` in the `[tmc...]` section switches the driver
-between stealthChop (below) and spreadCycle (above). The motor error is
+The driver switches between stealthChop (below) and spreadCycle (above)
+at this speed: `stealthchop_threshold` in the `[tmc...]` section, or a
+value set by klipper_tmc_autotune or `SET_TMC_FIELD` (the note reads the
+driver's registers). The motor error is
 different in the two modes, and the correction moves the step rate a few
 percent up and down, so close to the threshold the driver may switch back
 and forth. Calibrate and print in one mode: spreadCycle (leave

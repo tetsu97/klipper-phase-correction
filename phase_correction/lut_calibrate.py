@@ -56,7 +56,9 @@ def sensorless(pc, name):
     base = name.rstrip("0123456789")
     for sec in (name, base):
         pin = str(settings.get(sec, {}).get("endstop_pin", ""))
-        if "virtual_endstop" in pin:
+        # the driver's own pin only (not probe:z_virtual_endstop)
+        if pin.lstrip("^~!").startswith("tmc") and \
+                "virtual_endstop" in pin:
             return True
     return False
 
@@ -104,12 +106,20 @@ class LutCalibration(Runner):
         # the three tables per motor: centre and +-STEP, all inside the
         # limit and all from this encoder (a custom table from elsewhere
         # may differ in more than H4), and really different after rounding
-        probes = {}
+        # The installed table is the centre ({}) when it is a consistent
+        # table without H8 inside the probe range, so "now" is what the
+        # printer has; else the centre is re-encoded from its H4 offset
+        probes, self.centre_replaced = {}, {}
         for n in self.names:
+            orig = lut.orig[n]
             c = min(max(eps0[n], -mslut.LUT_MAX + self.step),
                     mslut.LUT_MAX - self.step)
-            probes[n] = [{H: c}, {H: c + self.step}, {H: c - self.step}]
-            xs = [LutActuator.offset_of(mslut.table(t)[0])[H]
+            keep = (not mslut.problems(orig) and c == eps0[n]
+                    and abs(lut.offset_of(orig).get(8, 0.0)) < 0.001)
+            self.centre_replaced[n] = not keep
+            probes[n] = [{} if keep else {H: c}, {H: c + self.step},
+                         {H: c - self.step}]
+            xs = [LutActuator.offset_of(mslut.table(t)[0] if t else orig)[H]
                   for t in probes[n]]
             if max(xs) - min(xs) < self.step:
                 raise self.gcmd.error(
@@ -246,10 +256,14 @@ class LutCalibration(Runner):
             period) ** 2 for p in ok) / len(ok))
         text.append("%s: H4 offset %+.1f mrad (table now %+.1f; points "
                     "%d/%d, range %+.1f..%+.1f); H4 RMS over the points "
-                    "%.2f -> ~%.2f um (rest = cosine part the table cannot "
+                    "%.2f%s -> ~%.2f um (rest = cosine part the table cannot "
                     "carry)" % (n, 1000 * eps, 1000 * eps0, len(ok),
                                 len(pts), 1000 * min(spread),
-                                1000 * max(spread), now, best))
+                                1000 * max(spread), now,
+                                " (with the table re-encoded from its H4, "
+                                "not the installed one)"
+                                if getattr(self, "centre_replaced", {}).get(n)
+                                else "", best))
         for p in pts:
             if not p["ok"]:
                 text.append("  %5.1f mm/s %+d: skipped (%s)"

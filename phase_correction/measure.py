@@ -410,6 +410,10 @@ def coolstep_possible(st):
     if st.driver_name() == "tmc2209" and has_field(tmc, "en_spreadcycle") \
             and tmc.fields.get_field("en_spreadcycle"):
         return False
+    # CoolStep acts only while TSTEP <= TCOOLTHRS; Klipper leaves it 0
+    # without coolstep_threshold (the TMC2660 has no such register)
+    if has_field(tmc, "tcoolthrs") and not tmc.fields.get_field("tcoolthrs"):
+        return False
     return True
 
 
@@ -1155,7 +1159,10 @@ class Runner:
         cruise (the profile expects spreadCycle or the mode the motor was
         calibrated in; a SPREAD pin or a threshold can switch it), else
         None."""
-        seen = sorted(self.stealth_seen.items())
+        # a motor set to stealthChop at every speed is expected there
+        seen = sorted((n, vs) for n, vs in self.stealth_seen.items()
+                      if not getattr(self.pc.steppers.get(n),
+                                     "stealth_everywhere", lambda: False)())
         if not seen:
             return None
         return self._warn(

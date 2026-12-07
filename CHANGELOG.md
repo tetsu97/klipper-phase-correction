@@ -60,7 +60,7 @@
   reported stealthChop inside a measured cruise (e.g. a SPREAD pin wired
   high), and verification rows keep the count. The "CoolStep is on" note
   no longer appears for TMC2209 in spreadCycle.
-* **Profile check (fingerprint) extended:** `multistep_filt`, `dedge`,
+* **Profile check (fingerprint) extended:** `multistep_filt`,
   the TMC2130/2660 chopper fields `rndtf`, `hdec`, `sync`, `vsense` (not on
   the 2660, where the idle current switches it), and, only while
   stealthChop can run, the TMC2240's `sg4_angle_offset` and the TMC5262's
@@ -69,8 +69,22 @@
   nothing, and that would have switched every 5262 calibration off.
 * Reports keep the driver die temperature at the start and the end
   (`driver_temp_c`, TMC2240), context for drift between sessions.
-* A note when `stealthchop_threshold` puts a mode switch inside the
-  printing speeds.
+* A note when the driver's stealthChop threshold (from its registers, so
+  also autotune's) puts a mode switch inside the printing speeds; the
+  "stealthChop while measuring" note is skipped for motors set to
+  stealthChop at every speed. The TOFF/TBL note names
+  `[autotune_tmc ...]` when autotune is loaded.
+* The CoolStep current check counts CoolStep as active only with a
+  `coolstep_threshold` (TCOOLTHRS > 0); without it the fast current
+  polling stays off.
+* `PHASE_CORRECTION_CALIBRATE_LUT` measures the installed table as the
+  centre again when it is a consistent table without H8 (the result's
+  "now" is what the printer has; otherwise the console says the centre was
+  re-encoded), and its sensorless-homing warning no longer fires for a
+  probe's `z_virtual_endstop`.
+* Driver tables (`lut:` arms, `CALIBRATE_LUT`): H4+H8 combinations that
+  the table cannot carry within 4 mrad are refused; the fit had returned
+  tables up to ~70 mrad off for about one random pair in fifty.
 * Docs: supported-drivers table and driver notes updated from a review of
   the TMC data sheets (TMC2209 and TMC2240 tested by users; 2208/2224/2225
   details, 2660 interpolation only at 16 microsteps, 2160 reported as

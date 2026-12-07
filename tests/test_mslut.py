@@ -2,6 +2,7 @@
 import math
 import os
 import sys
+import random
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -67,6 +68,30 @@ class Mslut(unittest.TestCase):
         with self.assertRaises(ValueError):
             mslut.table({4: mslut.LUT_MAX + 0.006})
         mslut.table({4: mslut.LUT_MAX})
+
+    def test_single_harmonic_full_range(self):
+        # CALIBRATE_LUT writes one harmonic: every value up to the limit
+        for h in (4, 8):
+            for i in range(-50, 51):
+                f, _ = mslut.table({h: i / 1000.0})
+                got = mslut.achieved(f)[h][0]
+                self.assertLess(abs(got - i / 1000.0), mslut.TABLE_TOL)
+
+    def test_bad_pair_refused(self):
+        # a pair inside the limit where the fit lands far off (review
+        # 2026-12-07: H4 came out -76 mrad)
+        with self.assertRaises(ValueError):
+            mslut.table({4: 0.01122, 8: 0.03512})
+        rng = random.Random(5)
+        for _ in range(300):
+            e = {4: rng.uniform(-.05, .05), 8: rng.uniform(-.05, .05)}
+            try:
+                f, _ = mslut.table(e)
+            except ValueError:
+                continue
+            got = mslut.achieved(f)
+            for h in e:
+                self.assertLess(abs(got[h][0] - e[h]), mslut.TABLE_TOL)
 
     def test_inconsistent_seed_is_reported(self):
         f = dict(mslut.DEFAULT, start_sin90=248)

@@ -51,6 +51,12 @@ def best_gain(cells):
     return f, before, after
 
 
+def _h(d, h):
+    """Per-harmonic value: int keys in the live rows, str in a report."""
+    d = d or {}
+    return d.get(h, d.get(str(h)))
+
+
 def cells_of(rows, name, harmonics):
     """[(off, C)] of one motor: per speed, direction and harmonic the mean
     complex lock-in of the off and on runs, in um (disp_h / |z_h|)."""
@@ -59,21 +65,22 @@ def cells_of(rows, name, harmonics):
                    if r["stepper"] == name})
     for v, d in keys:
         for h in harmonics:
-            k = str(h)
             arm = {}
             for a in ("off", "on"):
                 rs = [r for r in rows if r["stepper"] == name and
                       r["speed"] == v and r["dir"] == d and r["arm"] == a
-                      and k in (r.get("z_h") or {})]
+                      and _h(r.get("z_h"), h) is not None
+                      and _h(r.get("disp_h"), h) is not None]
                 if not rs:
                     break
-                z = sum(complex(*r["z_h"][k]) for r in rs) / len(rs)
+                zs = [complex(*_h(r["z_h"], h)) for r in rs]
+                z = sum(zs) / len(zs)
                 # um per lock-in unit, from the runs' own displacement
-                scale = [r["disp_h"][k] / abs(complex(*r["z_h"][k]))
-                         for r in rs if abs(complex(*r["z_h"][k])) > 0]
+                scale = [_h(r["disp_h"], h) / abs(zr)
+                         for r, zr in zip(rs, zs) if abs(zr) > 0]
                 if not scale:
                     break
-                noise = max(r.get("noise_h", {}).get(k, 0.0) for r in rs)
+                noise = max(_h(r.get("noise_h"), h) or 0.0 for r in rs)
                 arm[a] = (z * sum(scale) / len(scale), noise)
             if len(arm) < 2:
                 continue

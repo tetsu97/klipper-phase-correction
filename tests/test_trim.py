@@ -47,6 +47,16 @@ class Gain(unittest.TestCase):
         self.assertLess(after, 1e-9)
         self.assertGreater(before, 0.05)
 
+    def test_live_rows_int_keys(self):
+        # rows straight from the measurement: int harmonic keys
+        rows = rows_for(1.0 + 0j, -1.0 / 0.91 + 0j)
+        for r in rows:
+            for k in ("z_h", "disp_h", "noise_h"):
+                r[k] = {int(h): x for h, x in r[k].items()}
+        f, _, _ = self.trim.best_gain(
+            self.trim.cells_of(rows, "stepper_x", [2]))
+        self.assertAlmostEqual(f, 0.91, places=6)
+
     def test_not_measurable(self):
         # the correction does nothing there (empty table): no cell
         rows = rows_for(1.0 + 0j, 1e-6 + 0j)

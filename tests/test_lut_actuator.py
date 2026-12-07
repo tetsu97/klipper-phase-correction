@@ -135,6 +135,19 @@ class Lut(unittest.TestCase):
         finally:
             del REGS["offset_sin90"]
 
+    def test_seed_offset(self):
+        act = actuators.LutActuator(self.pc, ["x"])
+        act.apply_offset("x", {4: 0.012, "sin90": -3, "sin": 2})
+        f, _ = mslut.table({4: 0.012})
+        self.assertEqual(self.tmc.fields.get_field("start_sin90"),
+                         f["start_sin90"] - 3)
+        self.assertEqual(self.tmc.fields.get_field("start_sin"), 2)
+        with self.assertRaises(ValueError):
+            act.apply_offset("x", {"sin": -1})       # START_SIN is 0
+        with self.assertRaises(ValueError):
+            act.apply_offset("x", {"sin90": 9})
+        act.restore("x")
+
 
 class Sensorless(unittest.TestCase):
     def test_detect(self):

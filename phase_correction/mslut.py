@@ -220,6 +220,35 @@ def fit(target_real, eps=None):
     return f, y, err
 
 
+# START_SIN / START_SIN90 are where the driver's current accumulator
+# starts at MSCNT 0; it then only adds the table's steps.  A seed moved by
+# n LSB therefore puts a DC offset of n LSB on that coil over the whole
+# period (black2 TMC5160, MSCURACT over a period at 249 / 245 / START_SIN 2,
+# 2026-12-07): ~4 mrad of H1 per LSB, not an amplitude change.  Seed
+# offsets are experimental (lut: verification arms only).
+SEEDS = {"sin": "start_sin", "sin90": "start_sin90"}
+SEED_MAX = 8
+
+
+def split_seeds(eps):
+    """{h: rad, 'sin'/'sin90': LSB} -> ({h: rad}, {field: LSB})."""
+    harm = dict((h, e) for h, e in eps.items() if h not in SEEDS)
+    seeds = dict((SEEDS[k], int(v)) for k, v in eps.items() if k in SEEDS)
+    return harm, seeds
+
+
+def with_seeds(f, seeds):
+    """Fields with START_SIN / START_SIN90 moved by {field: LSB}."""
+    out = dict(f)
+    for field, d in seeds.items():
+        if abs(d) > SEED_MAX:
+            raise ValueError("%s %+d: at most +-%d" % (field, d, SEED_MAX))
+        out[field] = f[field] + d
+        if not 0 <= out[field] <= 255:
+            raise ValueError("%s %d: out of 0..255" % (field, out[field]))
+    return out
+
+
 def config_lines(f):
     return ["driver_%s: %d" % (k.upper(), f[k]) for k in LUT_FIELDS]
 

@@ -141,10 +141,20 @@ class Verification(Runner):
         try:
             for part in arm[4:].split("+"):
                 k, v = part.split("=")
-                eps[int(k.strip().lstrip("h"))] = float(v)
+                k = k.strip().lower()
+                if k in mslut.SEEDS:
+                    eps[k] = int(v)      # START_SIN(90) offset, LSB
+                else:
+                    eps[int(k.lstrip("h"))] = float(v)
         except ValueError:
-            raise gcmd.error("ARMS %s: use lut:h4=0.008[+h8=-0.002]" % arm)
-        for h, e in eps.items():
+            raise gcmd.error("ARMS %s: use lut:h4=0.008[+h8=-0.002]"
+                             "[+sin90=-2]" % arm)
+        harm, seeds = mslut.split_seeds(eps)
+        try:
+            mslut.with_seeds(mslut.DEFAULT, seeds)
+        except ValueError as e:
+            raise gcmd.error("ARMS %s: %s" % (arm, e))
+        for h, e in harm.items():
             if h not in mslut.LUT_HARMONICS:
                 raise gcmd.error("ARMS %s: the driver table can only carry "
                                  "H4/H8" % arm)
@@ -451,7 +461,7 @@ class Verification(Runner):
             for n in self.names:
                 for arm, eps in self.luts.items():
                     try:
-                        mslut.table(eps)
+                        mslut.table(mslut.split_seeds(eps)[0])
                     except ValueError as e:
                         raise self.gcmd.error("ARMS %s: %s" % (arm, e))
         plans = {n: self.speeds_for(

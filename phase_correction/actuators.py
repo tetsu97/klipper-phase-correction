@@ -98,7 +98,11 @@ class LutActuator:
         (absolute, whatever table the driver had); {} = the original
         table.  Returns the H4/H8 offset really written vs the default
         table {h: rad} (rounding to whole LSB)."""
-        f = self.orig[stepper] if not eps else mslut.table(eps)[0]
+        if not eps:
+            f = self.orig[stepper]
+        else:
+            harm, seeds = mslut.split_seeds(eps)
+            f = mslut.with_seeds(mslut.table(harm)[0], seeds)
         self.write(stepper, f)
         return self.offset_of(f)
 

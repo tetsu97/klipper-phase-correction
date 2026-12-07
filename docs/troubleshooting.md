@@ -278,7 +278,21 @@ The measurements record `CS_ACTUAL` and add a second note ("CoolStep
 lowered the coil current ...") only if it really dropped. Recommended
 either way: with `[autotune_tmc]` set `semin: 0` in that section (a
 `driver_SEMIN` line is overwritten by autotune); without it remove
-`driver_SEMIN`. Restart and calibrate again.
+`driver_SEMIN`. Restart and calibrate again. On TMC2209/2226 CoolStep
+only works in stealthChop, so in spreadCycle there is no note; the
+TMC2208/2225 have no CoolStep; on the TMC2660 the measurements read its
+`SE` value instead of `CS_ACTUAL`.
+
+**"note: the driver reported stealthChop while measuring: ..."**
+The driver's own status bit said stealthChop during a measured cruise
+(read about 4 times per second, every motor that has the bit). stealthChop
+regulates the coil voltage, not the current, and the motor error then
+depends on speed and temperature, so a calibration made in one mode does
+not fit the other. Usual causes: `stealthchop_threshold` above the
+calibrated speeds, or on TMC2224/2225/2209/2226 a SPREAD pin wired high,
+which inverts the `en_spreadcycle` setting. Use spreadCycle
+(`stealthchop_threshold: 0`, SPREAD low) for the speeds you calibrate and
+print at.
 
 **Verification shows little change in "all vibration"**
 Expected above ~100 mm/s, where frame resonances dominate. The "motor

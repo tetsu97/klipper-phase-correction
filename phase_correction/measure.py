@@ -55,6 +55,8 @@ VEL_HALF_WINDOW = 0.005  # s, speed estimate for the cruise detection
 # gates stay conservative).
 WINDOW_BELOW_HZ = 45.0
 CS_POLL = 0.025       # s between DRV_STATUS reads while a cruise runs
+MODE_POLL = 0.25      # s between reads when only the chopper mode is read
+                      # (no CoolStep possible: the current cannot change)
 PREFLIGHT_S = 0.4     # s of accelerometer data read before a measurement
 PREFLIGHT_MIN_RATE = 400.0   # samples/s below which the data is unusable
 
@@ -374,6 +376,28 @@ def axes_verdict(points):
             "warn": warn}
 
 
+def current_source(tmc):
+    """(register, actual current field, run current field) of the
+    driver's actual current scale, or None."""
+    if has_field(tmc, "cs_actual"):
+        return ("DRV_STATUS", "cs_actual", "irun")
+    if has_field(tmc, "se"):                  # TMC2660: READRSP@RDSEL2
+        return (tmc.fields.lookup_register("se"), "se", "cs")
+    return None
+
+
+def coolstep_possible(st):
+    """Can CoolStep lower this motor's current?  semin > 0, and on the
+    TMC2209/2226 only in stealthChop (en_spreadcycle off)."""
+    tmc = st.tmc
+    if not has_field(tmc, "semin") or not tmc.fields.get_field("semin"):
+        return False
+    if st.driver_name() == "tmc2209" and has_field(tmc, "en_spreadcycle") \
+            and tmc.fields.get_field("en_spreadcycle"):
+        return False
+    return True
+
+
 class Motor:
     """Per-motor calibration geometry.  A motor group (groups.py) is
     measured as one Motor: its leader's angle is the lock-in reference and
@@ -480,6 +504,8 @@ class Runner:
             "TRAVEL_SPEED", self.cfg["travel_speed"], above=0.0)
         # (stepper, speed) -> lowest CS_ACTUAL seen in a cruise (CoolStep)
         self.cs_min = {}
+        # stepper -> speeds at which the driver reported stealthChop
+        self.stealth_seen = {}
         # stepper -> axes_lockin() points of uncorrected strokes
         self.axes = {}
         # accelerometer -> samples/s seen before the measurement
@@ -1044,29 +1070,41 @@ class Runner:
         return cap
 
     def poll_current(self, m):
-        """Read the drivers' actual current scale (CS_ACTUAL, lowered by
-        CoolStep) of every member while the motor moves: ({member:
-        [(print_time, cs)]}, stop).  Each driver regulates on its own."""
+        """Read the drivers' actual current scale (CS_ACTUAL / the 2660's
+        SE, lowered by CoolStep) and chopper mode (stealth bit) of every
+        member while the motor moves: ({member: [(print_time, cs or None,
+        stealth or None)]}, stop).  Each driver regulates on its own.  The
+        current is read every CS_POLL only where CoolStep can act; else
+        only the mode, every MODE_POLL (a UART bus is slow)."""
         out = {}
         reactor = self.printer.get_reactor()
         timers = []
         for name in m.members:
             st = self.pc.steppers[name]
             tmc = st.tmc
-            if not has_field(tmc, "cs_actual"):
+            src = current_source(tmc)
+            cool = src is not None and coolstep_possible(st)
+            mode = has_field(tmc, "stealth")
+            if not cool and not mode:
                 continue
+            reg = src[0] if cool else tmc.fields.lookup_register("stealth")
             mcu = st.stepper.get_mcu()
             pts = out.setdefault(name, [])
 
-            def poll(eventtime, tmc=tmc, mcu=mcu, pts=pts):
+            def poll(eventtime, tmc=tmc, mcu=mcu, pts=pts, reg=reg,
+                     cool=cool, mode=mode, src=src):
                 try:
-                    val = tmc.mcu_tmc.get_register("DRV_STATUS")
+                    val = tmc.mcu_tmc.get_register(reg)
                 except self.printer.command_error:
                     return reactor.NEVER
                 now = reactor.monotonic()
-                pts.append((mcu.estimated_print_time(now),
-                            tmc.fields.get_field("cs_actual", val)))
-                return now + CS_POLL
+                pts.append((
+                    mcu.estimated_print_time(now),
+                    tmc.fields.get_field(src[1], val) if cool else None,
+                    tmc.fields.get_field("stealth", val)
+                    if mode and tmc.fields.lookup_register("stealth") == reg
+                    else None))
+                return now + (CS_POLL if cool else MODE_POLL)
             timers.append(reactor.register_timer(poll, reactor.NOW))
 
         def stop():
@@ -1079,8 +1117,15 @@ class Runner:
         (None if not read); remembers the lowest per member and speed."""
         t0, t1 = cap.t[idx[0]], cap.t[idx[-1]]
         out = None
+        cap.stealth = None
         for name, pts in (getattr(cap, "cs", None) or {}).items():
-            xs = sorted(c for t, c in pts if t0 <= t <= t1)
+            modes = [s for t, c, s in pts if t0 <= t <= t1 and s is not None]
+            if modes and any(modes):
+                self.stealth_seen.setdefault(name, set()).add(v)
+            if name == m.name and modes:
+                cap.stealth = [sum(1 for s in modes if s), len(modes)]
+            xs = sorted(c for t, c, s in pts
+                        if t0 <= t <= t1 and c is not None)
             if not xs:
                 continue
             key = (name, v)
@@ -1088,6 +1133,21 @@ class Runner:
             if name == m.name:
                 out = [xs[0], xs[len(xs) // 2]]
         return out
+
+    def mode_note(self):
+        """Console note if a driver reported stealthChop inside a measured
+        cruise (the profile expects spreadCycle or the mode the motor was
+        calibrated in; a SPREAD pin or a threshold can switch it), else
+        None."""
+        seen = sorted(self.stealth_seen.items())
+        if not seen:
+            return None
+        return self._warn(
+            "note: the driver reported stealthChop while measuring: %s. "
+            "The motor error differs between stealthChop and spreadCycle; "
+            "see docs/troubleshooting.md (stealthChop)" % "; ".join(
+                "%s at %s mm/s" % (n, ", ".join("%g" % v for v in sorted(vs)))
+                for n, vs in seen))
 
     def driver_note(self):
         """Console note on driver settings the data sheets warn against
@@ -1101,9 +1161,10 @@ class Runner:
         low = []
         for n in self.names:
             tmc = self.pc.steppers[n].tmc
-            if not has_field(tmc, "irun"):
+            src = current_source(tmc)
+            if src is None or not has_field(tmc, src[2]):
                 continue
-            irun = tmc.fields.get_field("irun")
+            irun = tmc.fields.get_field(src[2])
             pts = sorted((v, c) for (s, v), c in self.cs_min.items()
                          if s == n and c < irun)
             if pts:

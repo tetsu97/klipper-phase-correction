@@ -538,7 +538,9 @@ class Verification(Runner):
                                                 if not m.measurable(h, v)],
                                 "tx_bytes": cap.tx_bytes,
                                 # [lowest, median] CS_ACTUAL in the cruise
-                                "cs_actual": cap.cs_scale}
+                                "cs_actual": cap.cs_scale,
+                                # [stealth reads, reads] in the cruise
+                                "stealth": getattr(cap, "stealth", None)}
                             rows.append(row)
                             sums, cnt = spec.setdefault(
                                 (name, v, arm),
@@ -791,7 +793,8 @@ class Verification(Runner):
             lines.append("report %s (+ .png)" % path)
         except self.printer.command_error as e:
             lines.append("report NOT WRITTEN (%s)" % e)
-        for note in (self.current_note(), self.driver_note(),
+        for note in (self.current_note(), self.mode_note(),
+                     self.driver_note(),
                      self.axes_note()):
             if note:
                 lines.append(note)

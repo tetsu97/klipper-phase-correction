@@ -62,5 +62,30 @@ class DriverNotes(unittest.TestCase):
                                                 "dedge": 1})), [])
 
 
+class CurrentSource(unittest.TestCase):
+    def setUp(self):
+        self.measure = load("measure")
+
+    def test_sources(self):
+        m = self.measure
+        self.assertEqual(m.current_source(fake("tmc5160", {
+            "cs_actual": 0, "irun": 31}).tmc),
+            ("DRV_STATUS", "cs_actual", "irun"))
+        self.assertEqual(m.current_source(fake("tmc2660", {
+            "se": 0, "cs": 31}).tmc), ("REG", "se", "cs"))
+        self.assertIsNone(m.current_source(fake("tmc2208", {}).tmc))
+
+    def test_coolstep_possible(self):
+        m = self.measure
+        self.assertTrue(m.coolstep_possible(fake("tmc5160", {"semin": 2})))
+        self.assertFalse(m.coolstep_possible(fake("tmc5160", {"semin": 0})))
+        self.assertFalse(m.coolstep_possible(fake("tmc2208", {})))
+        # TMC2209: CoolStep needs stealthChop
+        self.assertFalse(m.coolstep_possible(fake("tmc2209", {
+            "semin": 2, "en_spreadcycle": 1})))
+        self.assertTrue(m.coolstep_possible(fake("tmc2209", {
+            "semin": 2, "en_spreadcycle": 0})))
+
+
 if __name__ == "__main__":
     unittest.main()

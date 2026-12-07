@@ -39,6 +39,7 @@ from .measure import (
     FIT_RMS_MAX,
     SNR_PROBE,
     Runner,
+    coolstep_possible,
     displacement_um,
     fit_line,
     parse_speeds,
@@ -626,7 +627,8 @@ class Calibration(Runner):
             tmc = pc.steppers[n].tmc
             semin = tmc.fields.get_field("semin") \
                 if has_field(tmc, "semin") else 0
-            if semin:
+            # TMC2209/2226 in spreadCycle: CoolStep cannot act
+            if semin and coolstep_possible(pc.steppers[n]):
                 self.info("note: CoolStep is on for %s (semin=%d): the "
                           "current, and with it the motor error, changes "
                           "with load; see docs/troubleshooting.md" % (n,
@@ -844,7 +846,8 @@ class Calibration(Runner):
         if pc.profile_problems:
             lines.append("correction stays off for %s (profile mismatch)"
                          % pc.problem_text())
-        for note in (self.current_note(), self.driver_note(),
+        for note in (self.current_note(), self.mode_note(),
+                     self.driver_note(),
                      self.axes_note()):
             if note:
                 lines.append(note)

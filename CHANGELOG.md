@@ -42,6 +42,16 @@
   TMC2209; three community calibrations had it) and, on TMC2208/2209/2225/
   2226, `multistep_filt` together with `dedge` (Klipper's default on MCUs
   that step on both edges). Nothing is switched off.
+* **Coil current and chopper mode while measuring, per driver.** The
+  CoolStep check did nothing on the TMC2660 (it looked for `CS_ACTUAL`; the
+  2660 reports `SE`), and the plugin read `DRV_STATUS` every 25 ms also
+  where the current cannot change (TMC2208/2225, TMC2209/2226 in
+  spreadCycle), loading the UART during the measurement. Now the current is
+  read fast only where CoolStep can act, otherwise only the driver's
+  stealthChop bit about 4 times per second; a note says when a driver
+  reported stealthChop inside a measured cruise (e.g. a SPREAD pin wired
+  high), and verification rows keep the count. The "CoolStep is on" note
+  no longer appears for TMC2209 in spreadCycle.
 * **Web panel behind HTTPS** (a reverse proxy with a domain, e.g.
   Caddy): the panel did not load there, Mainsail's PWA service worker
   answered `/phase-correction/` with Mainsail. The panel is now at

@@ -112,6 +112,45 @@ class Lut(unittest.TestCase):
         with self.assertRaises(ValueError):
             mslut.table({2: 0.01})
 
+    def test_write_marks_the_motor_unseeded(self):
+        # the driver reloads the table at MSCNT 0: the next stroke has to
+        # move the motor over a whole electrical period first
+        self.pc.lut_unseeded = set()
+        act = actuators.LutActuator(self.pc, ["x"])
+        act.apply_offset("x", {})                # unchanged: nothing
+        self.assertEqual(self.pc.lut_unseeded, set())
+        act.apply_offset("x", {4: 0.008})
+        self.assertEqual(self.pc.lut_unseeded, {"x"})
+
+    def test_offset_sin90_blocks_the_table_tools(self):
+        REGS["offset_sin90"] = ("MSLUTSTART", 255, 8)
+        try:
+            st = types.SimpleNamespace(tmc=self.tmc, ref_ok=True,
+                                       reversed=False,
+                                       ref_problem=lambda: None)
+            self.assertIs(actuators.capabilities(st)["lut_static"], True)
+            self.tmc.fields.set_field("offset_sin90", 3)
+            self.assertIn("OFFSET_SIN90",
+                          actuators.capabilities(st)["lut_static"])
+        finally:
+            del REGS["offset_sin90"]
+
+
+class Sensorless(unittest.TestCase):
+    def test_detect(self):
+        lut_calibrate = load("lut_calibrate")
+        settings = {"stepper_x": {"endstop_pin":
+                                  "tmc5160_stepper_x:virtual_endstop"},
+                    "stepper_y": {"endstop_pin": "^PG10"}}
+        cf = types.SimpleNamespace(
+            get_status=lambda t: {"settings": settings})
+        pc = types.SimpleNamespace(
+            printer=types.SimpleNamespace(lookup_object=lambda n: cf),
+            reactor=types.SimpleNamespace(monotonic=lambda: 0.0))
+        self.assertTrue(lut_calibrate.sensorless(pc, "stepper_x"))
+        self.assertTrue(lut_calibrate.sensorless(pc, "stepper_x1"))
+        self.assertFalse(lut_calibrate.sensorless(pc, "stepper_y"))
+
 
 if __name__ == "__main__":
     unittest.main()

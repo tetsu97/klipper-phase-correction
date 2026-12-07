@@ -30,9 +30,9 @@ def main():
         y = decode(DEFAULT)
         ideal = target()
         err = max(abs(a - b) for a, b in zip(y, ideal))
-        print("Klipper default table: start %d, peak %d, end %d, max "
-              "deviation from %d*sin = %d LSB" % (y[0], max(y), y[-1], AMP,
-                                                   err))
+        print("Klipper default table: START_SIN %d, peak %d, last entry %d "
+              "(START_SIN90 %d), deviation from round(%d*sin)-1 = %d LSB"
+              % (y[1], max(y), y[-1], DEFAULT["start_sin90"], AMP, err))
         ach = achieved(DEFAULT)
         print("default table angle error: " + ", ".join(
             "H%d sin %+.2f cos %+.2f mrad" % (h, 1000 * s, 1000 * c)

@@ -6,7 +6,11 @@
 # the tables, stepper.py pushes them).  LutActuator applies a static H4/H8
 # angle offset through the driver's microstep table (MSLUT) at run time,
 # for the "lut:" verification arms and CALIBRATE_LUT (experimental; nothing
-# persistent, a restart restores the config).
+# persistent, a restart restores the config).  The driver adds the new
+# table's steps to its present current at once but reloads START_SIN /
+# START_SIN90 only at MSCNT 0, so a written motor is marked (lut_unseeded)
+# and the next measured stroke first moves it over a whole electrical
+# period (measure.Runner.cruise).
 #
 # Capabilities are detected per motor, listed by PHASE_CORRECTION_STATUS
 # (with the reason when missing) and in the status field 'capabilities'.
@@ -36,6 +40,13 @@ def capabilities(ps_stepper):
                          or "MSCNT does not match the tracked phase")
     caps["lut_static"] = (True if has_field(tmc, "mslut0")
                           else "driver has no programmable MSLUT")
+    if caps["lut_static"] is True and has_field(tmc, "offset_sin90") \
+            and int(tmc.fields.get_field("offset_sin90")) != 0:
+        # the cosine coil then starts elsewhere in the table: START_SIN90
+        # would have to be the entry there, the tables here assume 0
+        caps["lut_static"] = ("OFFSET_SIN90 is set (%d); the table tools "
+                              "assume 0" % int(tmc.fields.get_field(
+                                  "offset_sin90")))
     caps["quadrature_trim"] = (True if has_field(tmc, "offset_sin90")
                                else "driver has no OFFSET_SIN90")
     if not has_field(tmc, "direct_mode"):
@@ -78,6 +89,9 @@ class LutActuator:
         for reg, val in regs.items():
             tmc.mcu_tmc.set_register(reg, val, print_time)
         self.current[stepper] = dict(values)
+        unseeded = getattr(self.pc, "lut_unseeded", None)
+        if unseeded is not None:
+            unseeded.add(stepper)
 
     def apply_offset(self, stepper, eps):
         """Klipper's default table plus a static angle offset {h: rad}

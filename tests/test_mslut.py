@@ -1,4 +1,5 @@
 # Unit tests for phase_correction/mslut.py:  python3 -m unittest tests/test_mslut.py
+import math
 import os
 import sys
 import unittest
@@ -10,11 +11,34 @@ mslut = load("mslut")
 
 
 class Mslut(unittest.TestCase):
-    def test_default_is_sine(self):
+    def test_default_is_the_datasheet_table(self):
+        # TMC2130 Rev 1.16 p.32: round(248*sin(2*pi*i/1024 + pi/1024)) - 1,
+        # peak 247 = START_SIN90; AN-026 lists 0, 1, 3, 4, 6, 7, 9, 10
         y = mslut.decode(mslut.DEFAULT)
-        self.assertEqual((y[0], max(y)), (0, 248))
-        self.assertLessEqual(max(abs(a - b) for a, b in
-                                 zip(y, mslut.target())), 1)
+        want = [int(round(248 * math.sin(2 * math.pi * i / 1024
+                                         + math.pi / 1024))) - 1
+                for i in range(256)]
+        self.assertEqual(y[1:], want)
+        self.assertEqual(y[1:9], [0, 1, 3, 4, 6, 7, 9, 10])
+        self.assertEqual(max(y), mslut.DEFAULT["start_sin90"])
+        self.assertEqual(mslut.problems(mslut.DEFAULT), [])
+        self.assertEqual(mslut.target(), y)
+
+    def test_mscuract_reads(self):
+        # black2 TMC5160 with the table of {4: 0.011878} loaded
+        # (direct-20261203-204209.json): MSCNT -> (sine, cosine) coil
+        f, _ = mslut.table({4: 0.011878})
+        for mscnt, want in ((1002, (-34, 245)), (130, (177, 172)),
+                            (126, (173, 176))):
+            self.assertEqual(mslut.current(f, mscnt), want, mscnt)
+
+    def test_default_currents(self):
+        # the power-on wave: -Q-1 for the negative half, mirrored quarters
+        f = mslut.DEFAULT
+        self.assertEqual(mslut.current(f, 0), (0, 247))
+        self.assertEqual(mslut.current(f, 255), (247, 0))
+        self.assertEqual(mslut.current(f, 256), (247, -1))
+        self.assertEqual(mslut.current(f, 512), (-1, -248))
 
     def test_round_trip(self):
         y = mslut.decode(mslut.DEFAULT)
@@ -27,6 +51,26 @@ class Mslut(unittest.TestCase):
                 f, y, err = mslut.fit(mslut.from_default_real(eps), eps=eps)
                 self.assertLess(err, 1.5, eps)
             self.assertEqual(mslut.decode(f), y)
+
+    def test_every_table_is_consistent(self):
+        # START_SIN90 = last entry, bit 0 = the step across zero, also for
+        # H8 near the limit (the old encoder left START_SIN90 at 247 there)
+        base = mslut.achieved(mslut.DEFAULT)
+        for h in mslut.LUT_HARMONICS:
+            for e in range(-50, 51, 2):
+                f, _ = mslut.table({h: e / 1000.0})
+                self.assertEqual(mslut.problems(f), [], (h, e))
+                got = 1000 * (mslut.achieved(f)[h][0] - base[h][0])
+                self.assertLess(abs(got - e), 2.5, (h, e, got))
+
+    def test_limit(self):
+        with self.assertRaises(ValueError):
+            mslut.table({4: mslut.LUT_MAX + 0.006})
+        mslut.table({4: mslut.LUT_MAX})
+
+    def test_inconsistent_seed_is_reported(self):
+        f = dict(mslut.DEFAULT, start_sin90=248)
+        self.assertTrue(mslut.problems(f))
 
     def test_zero_change(self):
         self.assertEqual(mslut.from_default({}),

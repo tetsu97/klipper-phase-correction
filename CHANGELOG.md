@@ -20,6 +20,22 @@
   records the new angle.
 * Docs: the "own" frame is independent of the angle only for motors with
   the same error (hardware.md).
+* **Microstep table (MSLUT) model fixed and its writes guarded.** The
+  table decoder was one entry off from the hardware: the driver's entry k
+  is reached by bit k (not k+1), so Klipper's default table peaks at 247 =
+  `START_SIN90`, not 248. Now checked against the datasheet table (all 256
+  entries) and against coil current reads (MSCURACT) on a TMC5160 with a
+  custom table. The H4 tables `CALIBRATE_LUT` wrote so far were right to
+  within ~0.1 % and stay valid; H8 tables near ±50 mrad (`lut:h8=` arms,
+  `tools/mslut.py`) had a `START_SIN90` that did not match the table and
+  are now consistent. Also: no table over the ±50 mrad limit (a
+  `CALIBRATE_LUT` probe next to an installed +50 mrad table asked for 56),
+  probes that round to the same table are refused, `CALIBRATE_LUT` and
+  `lut:` arms are refused with `OFFSET_SIN90` set, and after every table
+  write the motor moves over a whole electrical period (the driver reloads
+  the table at MSCNT 0) before it is measured. `CALIBRATE_LUT` now warns
+  that a table changes sensorless homing (StallGuard). Found by a review of
+  the TMC datasheets.
 * **Web panel behind HTTPS** (a reverse proxy with a domain, e.g.
   Caddy): the panel did not load there, Mainsail's PWA service worker
   answered `/phase-correction/` with Mainsail. The panel is now at

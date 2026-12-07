@@ -44,6 +44,23 @@ STEP = 0.006           # rad, probe offset around the current table
 H = 4
 
 
+def sensorless(pc, name):
+    """True if the rail of this stepper homes on the driver's StallGuard
+    (endstop_pin: tmc...:virtual_endstop in its section or the rail's
+    first one, e.g. stepper_x for stepper_x1)."""
+    try:
+        settings = pc.printer.lookup_object("configfile").get_status(
+            pc.reactor.monotonic())["settings"]
+    except Exception:
+        return False
+    base = name.rstrip("0123456789")
+    for sec in (name, base):
+        pin = str(settings.get(sec, {}).get("endstop_pin", ""))
+        if "virtual_endstop" in pin:
+            return True
+    return False
+
+
 def weighted_median(xs, ws):
     order = sorted(range(len(xs)), key=lambda i: xs[i])
     half = 0.5 * sum(ws)
@@ -84,6 +101,21 @@ class LutCalibration(Runner):
                 raise self.gcmd.error("%s: %s" % (n, why))
         lut = LutActuator(pc, self.names)
         eps0 = dict((n, lut.offset_of(lut.orig[n])[H]) for n in self.names)
+        # the three tables per motor: centre and +-STEP, all inside the
+        # limit and all from this encoder (a custom table from elsewhere
+        # may differ in more than H4), and really different after rounding
+        probes = {}
+        for n in self.names:
+            c = min(max(eps0[n], -mslut.LUT_MAX + self.step),
+                    mslut.LUT_MAX - self.step)
+            probes[n] = [{H: c}, {H: c + self.step}, {H: c - self.step}]
+            xs = [LutActuator.offset_of(mslut.table(t)[0])[H]
+                  for t in probes[n]]
+            if max(xs) - min(xs) < self.step:
+                raise self.gcmd.error(
+                    "%s: STEP=%g gives tables that differ by only %.1f mrad "
+                    "after rounding - use a larger STEP" % (
+                        n, self.step, 1000 * (max(xs) - min(xs))))
         # only speeds where the accelerometer sees H4
         plans = {n: [(v, dl) for v, dl in self.speeds_for(
             self.motors[n], self.given_speeds, [f / H for f in LUT_F4])
@@ -110,8 +142,7 @@ class LutCalibration(Runner):
             for n in self.names:
                 m = self.motors[n]
                 self.enter(m)
-                e = eps0[n]
-                tables = [{}, {H: e + self.step}, {H: e - self.step}]
+                tables = probes[n]
                 for v, delta in plans[n]:
                     for sgn in (1, -1):
                         xs, zs, noise = [], [], []
@@ -161,6 +192,16 @@ class LutCalibration(Runner):
                              for n in self.names}})
         except self.printer.command_error as e:
             path = "NOT WRITTEN (%s)" % e
+        homing = [n for n in self.names
+                  if result[n].get("eps") is not None and sensorless(pc, n)]
+        if homing:
+            lines.append(
+                "%s home%s sensorless: a custom table stays in the driver "
+                "while homing and changes the StallGuard reading - after "
+                "putting the lines in, home with a hand on the power switch "
+                "and adjust driver_SGT / driver_SGTHRS if it triggers too "
+                "early or not at all" % (", ".join(homing),
+                                         "s" if len(homing) == 1 else ""))
         lines.append("report %s - nothing was changed; put the lines in "
                      "printer.cfg, restart, then PHASE_CORRECTION_CALIBRATE"
                      % path)

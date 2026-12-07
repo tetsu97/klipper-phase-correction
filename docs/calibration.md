@@ -544,17 +544,25 @@ PHASE_CORRECTION_CALIBRATE_LUT [STEPPER=] [SPEEDS=] [STEP=0.006]
 Drivers with a programmable microstep table (TMC5160, TMC2160, TMC5262, TMC2130,
 TMC2240; `lut_static` in the status `capabilities`) can cancel the
 **static** part of a motor's fourth harmonic (H4) inside the driver:
-Klipper's default sine table plus an angle offset `ε·sin(4θ)`. That works at
-every speed, also below ~20 mm/s where the step-timing correction is weak,
-and costs no host or MCU load. TMC2209/2208 have a fixed table and cannot do
-this.
+Klipper's default sine table plus an angle offset `ε·sin(4θ)`. In
+spreadCycle that works at every speed, also below ~20 mm/s where the
+step-timing correction is weak, and costs no host or MCU load (stealthChop
+regulates voltage, not current, so there the effect depends on speed and
+temperature). TMC2209/2208 have a fixed table and cannot do this. A driver
+with `OFFSET_SIN90` set (TMC2240, TMC5262) is refused: the tables assume
+0.
 
 The command measures ε per motor with the correction off: at speeds that
 put H4 at 30–100 Hz (default 6, 8, 10, 13, 16, 20 mm/s at a 0.8 mm period;
 `STEPPER` default all motors), three runs per speed and direction with the
-current table and with tables ±`STEP` rad around it (`STEP` 0.002–0.02),
-then the optimum by least squares, combined over the points. About 2–3
-minutes per motor. The motion is the same as for the calibration.
+current table and with tables ±`STEP` rad around it (`STEP` 0.002–0.02;
+kept inside the ±50 mrad limit, and refused when rounding to whole table
+steps would leave the three tables too close), then the optimum by least
+squares, combined over the points. About 2–3 minutes per motor. The motion
+is the same as for the calibration. The driver takes over a rewritten
+table fully only after passing MSCNT 0, so after every table change the
+motor first moves over a little more than one electrical period inside the
+stroke before it is measured (also in `lut:` verification arms).
 
 It **changes nothing permanently**: the driver's table is rewritten during
 the measurement and restored at the end (after an emergency stop in the
@@ -572,6 +580,14 @@ report and, per motor, the `driver_MSLUT*`, `driver_W*`, `driver_X*` and
 The table is a driver setting: `PHASE_CORRECTION_DISABLE`, the `off` arm of
 a verification and removing the plugin do not remove it. To go back, restore
 the previous driver lines and restart Klipper.
+
+**Sensorless homing:** the table also stays in the driver while homing (the
+plugin only mutes the step-timing correction there), and a different
+current wave changes the StallGuard reading. After installing a table on an
+axis that homes sensorless, home once with a hand on the power switch and
+adjust `driver_SGT` (or `driver_SGTHRS`) if it triggers too early or not at
+all. The command reminds you when the motor's `endstop_pin` is a
+`virtual_endstop`.
 
 To try a table before editing `printer.cfg`, use a verification arm:
 `PHASE_CORRECTION_VERIFY SPEEDS=6,8,10,13,16,20 ARMS=off,lut:h4=0.012`.

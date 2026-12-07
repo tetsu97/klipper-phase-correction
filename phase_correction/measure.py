@@ -29,6 +29,7 @@ FMAX_FRACTION = 0.375  # usable accelerometer band (1200 Hz @ 3200 Hz ODR)
 FMAX_DEFAULT = 1200.0
 CRUISE_S = 1.0         # s of cruise wanted
 MIN_PERIODS = 30       # electrical periods of cruise wanted
+CROSS_PERIODS = 1.25   # move after a table write (the driver reseeds at 0)
 MIN_PERIODS_HARD = 15  # below this the speed is skipped
 MIN_CRUISE_TIME = 0.08  # s
 CRUISE_MAX = 300.0     # motor mm
@@ -969,6 +970,17 @@ class Runner:
         s0 = c - u * sgn * delta / 2.0
         s1 = c + u * sgn * delta / 2.0
         th = self.toolhead
+        unseeded = getattr(self.pc, "lut_unseeded", None)
+        if unseeded and unseeded & set(m.members):
+            # a rewritten table: move the motor over more than a whole
+            # electrical period (it passes MSCNT 0, where the driver
+            # reloads the table) inside this stroke, before measuring
+            th.manual_move([float(s0[0]), float(s0[1]), None],
+                           self.travel_speed)
+            p = s0 + u * sgn * min(delta, CROSS_PERIODS * m.period)
+            th.manual_move([float(p[0]), float(p[1]), None],
+                           self.travel_speed)
+            unseeded.difference_update(m.members)
         # no travel when the toolhead is already there (the previous stroke
         # ended at this start: + and - points measured in turn)
         th.manual_move([float(s0[0]), float(s0[1]), None], self.travel_speed)

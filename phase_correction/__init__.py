@@ -233,6 +233,10 @@ class PhaseCorrection:
         self.last_run = None          # outcome of the last measurement
         # a comparison that runs beside the G-code queue (WOBBLESCOPE)
         self.background = None
+        # motors whose microstep table was rewritten and that have not
+        # moved a whole electrical period since (the driver reloads its
+        # table at MSCNT 0): the next measured stroke moves them first
+        self.lut_unseeded = set()
         self.run_warnings = []        # notes of the running measurement
         self._ids = {}                # stepper -> tables_id (cache)
         # stepper -> id of the loaded profile's tables with the harmonics

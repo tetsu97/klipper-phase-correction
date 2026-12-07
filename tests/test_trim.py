@@ -53,6 +53,12 @@ class Gain(unittest.TestCase):
         self.assertEqual(self.trim.cells_of(rows, "stepper_x", [2]), [])
         self.assertIsNone(self.trim.best_gain([]))
 
+    def test_speeds(self):
+        ts = self.trim.trim_speeds
+        self.assertEqual(ts([80, 20, 40, 120]), [20, 40])
+        self.assertEqual(ts(range(10, 61, 5)), [10, 25, 40, 55])
+        self.assertEqual(ts([100, 80]), [80])
+
     def test_below_noise(self):
         rows = rows_for(0.02 + 0j, -0.02 + 0j, noise=0.05)
         self.assertEqual(self.trim.cells_of(rows, "stepper_x", [2]), [])

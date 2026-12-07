@@ -17,6 +17,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import math
 
+from .speeds import default_speeds
 from .profiles import TRIM_MAX, TRIM_MIN
 from .verify import Verification
 
@@ -26,6 +27,15 @@ TRIM_VMAX = 60.0
 TRIM_N = 4
 MIN_SNR = 3.0          # uncorrected harmonic over its noise
 MIN_EFFECT = 0.3       # |C| / |off|: the correction must act there
+
+
+def trim_speeds(base):
+    """Up to TRIM_N of these speeds at or below TRIM_VMAX, spread over
+    them (the lowest one if none is that slow)."""
+    base = sorted(base)
+    vs = [v for v in base if v <= TRIM_VMAX] or base[:1]
+    step = max(1, int(math.ceil(len(vs) / float(TRIM_N))))
+    return vs[::step][:TRIM_N]
 
 
 def best_gain(cells):
@@ -83,11 +93,14 @@ class Trim(Verification):
         self.arms = ["off", "on"]
         self.luts = {}
         self.repeats = gcmd.get_int("REPEATS", 1, minval=1, maxval=5)
-        if gcmd.get("SPEEDS", None) is None:
-            vs = [v for v in self.given_speeds if v <= TRIM_VMAX] \
-                or sorted(self.given_speeds)[:1]
-            step = max(1, int(math.ceil(len(vs) / float(TRIM_N))))
-            self.given_speeds = vs[::step][:TRIM_N]
+        self.explicit = gcmd.get("SPEEDS", None) is not None
+
+    def speeds_for(self, m, given, default_fe):
+        # verify_speeds unset: the verification's speeds of this motor
+        if not self.explicit:
+            given = trim_speeds(given or default_speeds(m.period,
+                                                        default_fe))
+        return Verification.speeds_for(self, m, given, default_fe)
 
     def run(self):
         self.check_ready()

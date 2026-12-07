@@ -32,12 +32,42 @@ class TableStore:
                        for n in self.names}
         self.provenance = {n: None for n in self.names}
         self.push = lambda name: None  # copies a stepper's tables to C
+        # PHASE_CORRECTION_TRIM: name -> (gain, provenance key); a gain
+        # applies only to the tables it was measured with
+        self.trim = {}
 
     # queries ---------------------------------------------------------------
     def has(self, name=None):
         """Any table of this stepper (or of any stepper)?"""
         names = [name] if name else self.names
         return any(profiles.has_tables(self.tables[n]) for n in names)
+
+    def trim_key(self, name):
+        p = self.provenance.get(name) or {}
+        return (p.get("calibrated"), p.get("source"))
+
+    def trim_gain(self, name):
+        """Scale of this motor's correction (TRIM), 1.0 = as calibrated;
+        a new calibration or profile ends it."""
+        t = self.trim.get(name)
+        return t[0] if t is not None and t[1] == self.trim_key(name) else 1.0
+
+    def set_trim(self, name, gain):
+        """Scale the whole correction of a stepper (caller: flushed
+        standstill)."""
+        t = self.tables[name]
+        try:
+            profiles.check_limits(
+                {d: {h: [(v, m * gain, p) for v, m, p in t[d][h]]
+                     for h in self.harmonics} for d in DIRS},
+                self.harmonics, "%s x%.3f" % (name, gain))
+        except ProfileError as e:
+            raise self.error(str(e))
+        if gain == 1.0:
+            self.trim.pop(name, None)
+        else:
+            self.trim[name] = (float(gain), self.trim_key(name))
+        self.push(name)
 
     def copy(self, name):
         return {d: {h: list(self.tables[name][d][h]) for h in self.harmonics}

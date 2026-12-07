@@ -27,7 +27,7 @@ from . import (accel, core, groups, linkguard, models, plots, profiles,
 from .actuators import capabilities
 from .plain import plain
 from .webhook import safe_webhook
-from .profiles import MAX_TOTAL_MAG, NSPD, ProfileError
+from .profiles import MAX_TOTAL_MAG, NSPD, TRIM_MAX, TRIM_MIN, ProfileError
 from .stepper import MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper
 
 VERSION = "0.14.0"
@@ -266,7 +266,7 @@ class PhaseCorrection:
         cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
                 "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE",
                 "SHAKETUNE", "WOBBLESCOPE", "VIBRATION_TEST", "STOP", "PLOT",
-                "PROMPT", "GUIDE"]
+                "PROMPT", "GUIDE", "TRIM"]
         if self.debug:
             # tests and research: change the live state without calibration
             cmds += ["SET", "TABLE", "REF", "DIRECT_TEST"]
@@ -953,6 +953,13 @@ class PhaseCorrection:
         self.reactor.register_callback(lambda e: self._respond(msg))
 
     # helpers ---------------------------------------------------------------
+    def trim_gain(self, name):
+        return self.store.trim_gain(name)
+
+    def set_trim(self, name, gain):
+        """Caller: flushed standstill."""
+        self.store.set_trim(name, gain)
+
     def _push(self, name):
         self._ids.pop(name, None)
         self._profile_ids.pop(name, None)
@@ -1212,6 +1219,12 @@ class PhaseCorrection:
             " (FORCE)" if self.forced else "", self.profile_path, saved)]
         if self.profile_error:
             lines.append("profile NOT loaded: %s" % self.profile_error)
+        trims = [(n, self.trim_gain(n)) for n in self.names
+                 if self.trim_gain(n) != 1.0]
+        if trims:
+            lines.append("trim (PHASE_CORRECTION_TRIM, until a restart or "
+                         "a new calibration): %s" % ", ".join(
+                             "%s x%.3f" % t for t in trims))
         if self.guard is not None:
             for name, g in sorted(self.guard.guards.items()):
                 if g.failed:
@@ -1385,7 +1398,7 @@ class PhaseCorrection:
     MODES = {"calibrate": "calibration", "verify": "verification",
              "lut_calibrate": "lut", "live": "live", "direct_test": "direct",
              "joint_calibrate": "calibration", "shaketune": "shaketune",
-             "wobblescope": "wobblescope"}
+             "wobblescope": "wobblescope", "trim": "trim"}
 
     def _measure(self, gcmd, module, cls):
         """Run a measurement; its module (numpy) is imported on demand.
@@ -1605,6 +1618,41 @@ class PhaseCorrection:
 
     def cmd_VERIFY(self, gcmd):
         self._measure(gcmd, "verify", "Verification")
+
+    cmd_TRIM_help = ("Scale the correction to the motor's error now, e.g. "
+                     "after a heat soak (moves the printer, ~1 min): "
+                     "[STEPPER=] [SPEEDS=] | GAIN=0.95 | RESET=1")
+
+    def cmd_TRIM(self, gcmd):
+        names = self._trim_names(gcmd)
+        if gcmd.get_int("RESET", 0):
+            self.check_not_printing(gcmd)
+            self.idle()
+            for n in names:
+                self.set_trim(n, 1.0)
+            gcmd.respond_info("phase correction trim reset: %s"
+                              % ", ".join(names))
+            return
+        gain = gcmd.get_float("GAIN", None, minval=TRIM_MIN, maxval=TRIM_MAX)
+        if gain is not None:
+            # by hand / from a macro (e.g. a temperature slope); also
+            # while printing: the tables are swapped at the next flush
+            self.idle()
+            for n in names:
+                self.set_trim(n, gain)
+            gcmd.respond_info("phase correction trim x%.3f: %s"
+                              % (gain, ", ".join(names)))
+            return
+        self._measure(gcmd, "trim", "Trim")
+
+    def _trim_names(self, gcmd):
+        st = gcmd.get("STEPPER", None)
+        if st is None:
+            return list(self.names)
+        group = [g for g in self.groups if st in g]
+        if not group:
+            raise gcmd.error("STEPPER=%s is not a corrected stepper" % st)
+        return list(group[0])
 
     cmd_SHAKETUNE_help = ("OFF/ON comparison with Shake&Tune's vibrations "
                           "profile (moves the printer, ~1 h): [PAIRS=2] "
@@ -2072,6 +2120,8 @@ class PhaseCorrection:
                 "harmonics": list(self.harmonics),
                 "calibrating": self.calibrating,
                 "groups": {g[0]: list(g) for g in self.groups if len(g) > 1},
+                "trim": {n: round(self.trim_gain(n), 4) for n in self.names
+                         if self.trim_gain(n) != 1.0},
                 "group_notes": list(self.group_notes),
                 "profile": self.profile_path,
                 "profile_ok": not self.profile_problems,

@@ -703,6 +703,7 @@ across and in Z, their ratios and warnings).
 | `PHASE_CORRECTION_GUIDE [STEP=0-4]` | The web panel's first calibration guide as a pop-up (`action:prompt`: Mainsail, Fluidd, KlipperScreen), text only: what the correction does, what the calibration will do on this printer (time, motors), a readiness check (numpy, accelerometer per motor, homing, nothing printing) and how to read the result. Moves nothing itself; its *Home all axes…* and *Calibrate…* buttons ask once more before `G28` / `PHASE_CORRECTION_CALIBRATE`. Without a profile Klipper's start prints a one-line hint to it. |
 | `PHASE_CORRECTION_PROMPT [ACTION=close\|verify\|disable]` | The buttons of the result pop-up shown after a calibration or verification (`end_prompt`): close it, and with `ACTION=` run the verification or disable the correction. |
 | `PHASE_CORRECTION_SAVE [ADOPT=1]` | Save the tables to the configured profile. Each motor keeps the driver fingerprint it was calibrated with. `ADOPT=1` records the current setup for **every** motor with tables (and the current angle between the motors of a pair, see [hardware](hardware.md#awd)); check all listed differences first, and recalibrate a motor that really changed (`CALIBRATE STEPPER=`). `ADOPT=1` is refused while printing (it can switch a motor's correction on). |
+| `PHASE_CORRECTION_TRIM [STEPPER=] [SPEEDS=] [REPEATS=1]` / `GAIN=0.95` / `RESET=1` | Experimental. Scale the whole correction to the size of the motor's error now, e.g. in `PRINT_START` after a heat soak (see [Tips](#tips), temperature). Measures off/on at up to four verification speeds up to 60 mm/s, both directions (about 1 min), and fits one gain per motor (group) that minimises the remaining motor harmonics; limited to 0.7–1.3. `GAIN=` sets it without measuring (also while printing, e.g. from a temperature macro), `RESET=1` goes back to 1. Kept until a restart or a new calibration / profile; the profile is not changed. `STATUS` and the status object (`trim`) show it. |
 | `PHASE_CORRECTION_RESTORE` | Swap the profile with the previous one (`profile.prev.json` next to it). A calibration or `SAVE` that changes the tables keeps the replaced profile there; `RESTORE` loads it (whole file checked first, as `LOAD`) and makes the replaced one the previous, so `RESTORE` again goes back. Not while printing. |
 | `PHASE_CORRECTION_LOAD [FILE=]` | Load a profile (default: the configured `profile`). A relative `FILE=` is looked up in the results directory. The whole file is checked first; on any error (also a report or another JSON file) the previous tables stay. Motors that are not in the file keep their current tables. `SAVE` afterwards writes everything to the configured profile. |
 | `PHASE_CORRECTION_CLEAR [STEPPER=]` | Clear tables in memory. The saved profile comes back at the next restart; follow with `SAVE` to make it permanent. |
@@ -745,9 +746,18 @@ The status is in Moonraker as the `phase_correction` object; see
     the first verification after 14 h switched off removed only −24 % on X
     (−62 % on Y). One verification later, with the same profile, it was back
     at −79 / −78 %, so the first minutes of a cold machine can differ.
-  * So far a change of chamber temperature has not needed a recalibration.
-    If `PHASE_CORRECTION_VERIFY` gets clearly worse at printing temperature,
-    recalibrate warm.
+  * A CoreXY with TMC2240 in a heated chamber (calibrated cold, verified
+    cold / chamber 40 °C, motors 61 °C / chamber 65 °C, motors 87 °C):
+    −93 / −93 / −89 % (X), −93 / −92 / −87 % (Y). The motor's error kept its
+    phase and got smaller, about 4 % at 61 °C and 9 % at 87 °C (about
+    −0.13 %/°C, close to the remanence coefficient of NdFeB magnets), so
+    the cold correction overshot. `PHASE_CORRECTION_TRIM` measures that
+    scale: on these three verifications it gives x0.98 / x0.96 / x0.92, and
+    x0.92 brings the hot residual back to the cold one. Put it in
+    `PRINT_START` after the heat soak, or set it from a temperature with
+    `GAIN=` (1 − 0.0013 × (motor °C − calibration °C)).
+  * If `PHASE_CORRECTION_VERIFY` gets clearly worse at printing
+    temperature, try `PHASE_CORRECTION_TRIM` first, else recalibrate warm.
 * Long commands sent through Moonraker's HTTP API (`curl`) or a reverse
   proxy may time out before the measurement ends, but the command keeps
   running. Check the console or the status before sending it again.

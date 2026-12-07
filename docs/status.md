@@ -10,6 +10,7 @@
 | `active` | per motor: `true` when the correction is attached to that motor's step generator. A motor with a profile mismatch or an unknown angle reference stays `false` while `enabled` is `true`. |
 | `steppers`, `harmonics` | configured motors and harmonics |
 | `groups` | motor groups of more than one motor (AWD, `groups:`): leader → list of its motors; empty without groups |
+| `trim` | `PHASE_CORRECTION_TRIM` gains in effect, motor → gain (only motors not at 1.0) |
 | `group_notes` | notes about the groups found at startup (e.g. why a motor was not grouped) |
 | `calibrating` | motor that `PHASE_CORRECTION_CALIBRATE` is measuring, or null. Verification and MSLUT calibration do not set it; use `progress`. |
 | `profile` | path of the configured profile file |

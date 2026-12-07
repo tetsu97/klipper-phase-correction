@@ -1,0 +1,97 @@
+# PHASE_CORRECTION_TRIM: gain fit and the runtime scale
+#   python3 -m unittest tests/test_trim.py
+import cmath
+import os
+import sys
+import types
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+if "chelper" not in sys.modules:              # core imports it (klippy)
+    sys.modules["chelper"] = types.ModuleType("chelper")
+from _pc import load  # noqa: E402
+
+try:
+    import numpy
+except ImportError:
+    numpy = None
+
+
+def rows_for(err, corr, speeds=(24.0, 36.0), noise=0.01):
+    """Verification-style rows: off = err, on = err + corr per speed and
+    direction, H2 only (lock-in units = um)."""
+    out = []
+    for v in speeds:
+        for d in (1, -1):
+            e = err * cmath.exp(1j * v / 10.0)      # mechanics per speed
+            for arm, z in (("off", e), ("on", e + corr * e / err)):
+                out.append({"stepper": "stepper_x", "speed": v, "dir": d,
+                            "arm": arm, "z_h": {"2": [z.real, z.imag]},
+                            "disp_h": {"2": abs(z)},
+                            "noise_h": {"2": noise}})
+    return out
+
+
+@unittest.skipIf(numpy is None, "numpy needed")
+class Gain(unittest.TestCase):
+    def setUp(self):
+        self.trim = load("trim")
+
+    def test_overshoot(self):
+        # hot motor: error 9 % smaller than calibrated, the correction
+        # cancels the calibrated size -> residual = -0.099 of the error
+        rows = rows_for(1.0 + 0j, -1.0 / 0.91 + 0j)
+        f, before, after = self.trim.best_gain(
+            self.trim.cells_of(rows, "stepper_x", [2]))
+        self.assertAlmostEqual(f, 0.91, places=6)
+        self.assertLess(after, 1e-9)
+        self.assertGreater(before, 0.05)
+
+    def test_not_measurable(self):
+        # the correction does nothing there (empty table): no cell
+        rows = rows_for(1.0 + 0j, 1e-6 + 0j)
+        self.assertEqual(self.trim.cells_of(rows, "stepper_x", [2]), [])
+        self.assertIsNone(self.trim.best_gain([]))
+
+    def test_below_noise(self):
+        rows = rows_for(0.02 + 0j, -0.02 + 0j, noise=0.05)
+        self.assertEqual(self.trim.cells_of(rows, "stepper_x", [2]), [])
+
+
+class Scale(unittest.TestCase):
+    """The gain follows the tables it was measured with."""
+
+    def store(self):
+        tables, profiles = load("tables", "profiles")
+        st = tables.TableStore(["x"], [2], error=profiles.ProfileError)
+        st.replace("x", {d: {2: [(10.0, 0.01, 0.0)]} for d in (0, 1)},
+                   {"calibrated": "t1", "source": "s1"})
+        st.pushed = []
+        st.push = st.pushed.append
+        return st, profiles
+
+    def test_gain_and_new_calibration(self):
+        st, _ = self.store()
+        st.set_trim("x", 0.92)
+        self.assertEqual(st.trim_gain("x"), 0.92)
+        self.assertEqual(st.pushed, ["x"])
+        # a new calibration (other provenance) ends it
+        st.replace("x", st.copy("x"), {"calibrated": "t2", "source": "s2"})
+        self.assertEqual(st.trim_gain("x"), 1.0)
+        # verification arms swap tables with the provenance kept
+        st.replace("x", st.copy("x"), {"calibrated": "t1", "source": "s1"})
+        st.set_trim("x", 0.9)
+        st.replace("x", st.copy("x"))
+        self.assertEqual(st.trim_gain("x"), 0.9)
+        st.set_trim("x", 1.0)
+        self.assertEqual(st.trim, {})
+
+    def test_limits(self):
+        st, profiles = self.store()
+        st.replace("x", {d: {2: [(10.0, 0.16, 0.0)]} for d in (0, 1)})
+        with self.assertRaises(profiles.ProfileError):
+            st.set_trim("x", 1.3)       # past the table limits
+
+
+if __name__ == "__main__":
+    unittest.main()

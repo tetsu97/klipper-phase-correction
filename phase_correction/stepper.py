@@ -316,11 +316,13 @@ class CorrectedStepper:
         ok = plib.phase_sk_set_harmonics(self.wrapper, len(hs),
                                          ffi.new("int[]", hs)) == 0
         tables = self.pc.store.tables[self.name]
+        # PHASE_CORRECTION_TRIM: the whole correction scaled
+        g = getattr(self.pc, "trim_gain", lambda n: 1.0)(self.name)
         for d in (0, 1):
             for slot, h in enumerate(hs):
                 t = tables[d][h]
                 v = ffi.new("double[]", [p[0] for p in t] or [0.0])
-                m = ffi.new("double[]", [p[1] / k for p in t] or [0.0])
+                m = ffi.new("double[]", [p[1] * g / k for p in t] or [0.0])
                 p_ = ffi.new("double[]", [p[2] for p in t] or [0.0])
                 ok &= plib.phase_sk_set_table(self.wrapper, d, slot, len(t),
                                               v, m, p_) == 0

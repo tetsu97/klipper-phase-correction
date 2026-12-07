@@ -107,6 +107,11 @@ def zero_low_end(tables, harmonics):
     return sorted(out.items())
 
 
+# PHASE_CORRECTION_TRIM gain limits (the motor's error at another
+# temperature: about -0.13 %/C, from a heated-chamber series)
+TRIM_MIN, TRIM_MAX = 0.7, 1.3
+
+
 def check_limits(tables, harmonics, where=""):
     """Aggregate bounds of one stepper's tables {d: {h: [...]}}."""
     for d in (0, 1):

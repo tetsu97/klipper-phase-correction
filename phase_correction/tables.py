@@ -52,9 +52,10 @@ class TableStore:
         t = self.trim.get(name)
         return t[0] if t is not None and t[1] == self.trim_key(name) else 1.0
 
-    def set_trim(self, name, gain):
-        """Scale the whole correction of a stepper (caller: flushed
-        standstill)."""
+    def set_trim(self, name, gain, push=True):
+        """Scale the whole correction of a stepper.  push=True copies the
+        tables to C now (caller: flushed standstill); push=False leaves it
+        to the caller (next flush)."""
         t = self.tables[name]
         try:
             profiles.check_limits(
@@ -67,7 +68,8 @@ class TableStore:
             self.trim.pop(name, None)
         else:
             self.trim[name] = (float(gain), self.trim_key(name))
-        self.push(name)
+        if push:
+            self.push(name)
 
     def copy(self, name):
         return {d: {h: list(self.tables[name][d][h]) for h in self.harmonics}

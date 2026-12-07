@@ -85,6 +85,10 @@ class Scale(unittest.TestCase):
         self.assertEqual(st.trim_gain("x"), 0.9)
         st.set_trim("x", 1.0)
         self.assertEqual(st.trim, {})
+        # deferred (while printing): no push now, the stepper does it
+        n = len(st.pushed)
+        st.set_trim("x", 0.95, push=False)
+        self.assertEqual((len(st.pushed), st.trim_gain("x")), (n, 0.95))
 
     def test_limits(self):
         st, profiles = self.store()

@@ -956,9 +956,15 @@ class PhaseCorrection:
     def trim_gain(self, name):
         return self.store.trim_gain(name)
 
-    def set_trim(self, name, gain):
-        """Caller: flushed standstill."""
-        self.store.set_trim(name, gain)
+    def set_trim(self, name, gain, defer=False):
+        """Caller: flushed standstill; defer=True: any time, also while
+        printing - the stepper copies its tables to C before its next step
+        generation (the shift changes there by at most |1 - ratio| of its
+        size, under a microstep within the trim limits)."""
+        self.store.set_trim(name, gain, push=not defer)
+        st = self.steppers.get(name)
+        if defer and st is not None:
+            st.tables_dirty = True
 
     def _push(self, name):
         self._ids.pop(name, None)
@@ -1625,21 +1631,14 @@ class PhaseCorrection:
 
     def cmd_TRIM(self, gcmd):
         names = self._trim_names(gcmd)
-        if gcmd.get_int("RESET", 0):
-            self.check_not_printing(gcmd)
-            self.idle()
-            for n in names:
-                self.set_trim(n, 1.0)
-            gcmd.respond_info("phase correction trim reset: %s"
-                              % ", ".join(names))
-            return
-        gain = gcmd.get_float("GAIN", None, minval=TRIM_MIN, maxval=TRIM_MAX)
+        gain = 1.0 if gcmd.get_int("RESET", 0) else gcmd.get_float(
+            "GAIN", None, minval=TRIM_MIN, maxval=TRIM_MAX)
         if gain is not None:
-            # by hand / from a macro (e.g. a temperature slope); also
-            # while printing: the tables are swapped at the next flush
-            self.idle()
+            # by hand / from a macro (e.g. a temperature slope), also while
+            # printing: no wait for the motion queue, the tables change at
+            # the next step generation
             for n in names:
-                self.set_trim(n, gain)
+                self.set_trim(n, gain, defer=True)
             gcmd.respond_info("phase correction trim x%.3f: %s"
                               % (gain, ", ".join(names)))
             return

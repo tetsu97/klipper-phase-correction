@@ -126,6 +126,7 @@ class CorrectedStepper:
         self.reversed = False   # MSCNT counts against the steps: no reference
         self.pushed = None
         self.pushed_k = None
+        self.tables_dirty = False   # set_trim(defer=True): push at reconcile
         self.pushed_mute = None
 
     # electrical angle reference -------------------------------------------
@@ -330,6 +331,7 @@ class CorrectedStepper:
             raise self.pc.printer.command_error(
                 "phase_correction: table exceeds the C helper's limits")
         self.pushed_k = k
+        self.tables_dirty = False
 
     # reconcile (runs before every step generation, must not pause) ---------
     def wanted(self, cur):
@@ -404,7 +406,7 @@ class CorrectedStepper:
         if self.plib.phase_sk_presync(self.wrapper):
             rescan = True
         k = self.k_abs()
-        if k != self.pushed_k:
+        if k != self.pushed_k or self.tables_dirty:
             self.push_tables()
         ref_mcu, angle0 = self.reference()
         # C: angle = angle0 + k_signed * (position - origin); the table

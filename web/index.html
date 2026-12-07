@@ -554,6 +554,7 @@ function onStatus(force) {
   const key = JSON.stringify([p.enabled, !!p.progress, p.profile_ok, p.broken, p.saved, p.active,
     p.profile_problems, p.profile_notes, p.profile_error, p.forced, (S.status.print_stats || {}).state, (S.status.toolhead || {}).homed_axes,
     p.last_run, p.previous, p.tables_id, p.checks,
+    Object.entries(p.link || {}).map(([n, l]) => [n, l.error_us, l.failed, l.holding, l.stats]),
     S.tab === "settings" ? [p.settings, p.speeds] : 0]);
   const liveKey = JSON.stringify([p.progress, (p.recent || []).length, p.live]);
   const plotsKey = JSON.stringify(p.plots || null);
@@ -1083,6 +1084,19 @@ function nextStep() {
     : act ? `<button class="btn primary" data-click="${act}">${act === "b-cal" ? "Calibrate…" : "Verify…"}</button>` : "";
   return `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px"><div>${msg}</div>${btn}</div></div>`;
 }
+// the link guard (linkguard.py): only when it acts or cannot act
+function linkGuardHtml(p) {
+  const out = [];
+  for (const [n, l] of Object.entries(p.link || {})) {
+    const what = `link '${esc(n)}' (${esc(l.kind || "")}${(l.mcus || []).length ? `, MCU ${esc(l.mcus.join(", "))}` : ""})`;
+    if (l.failed) out.push(`${what}: the guard failed (${esc(l.failed)}); <code>compression_error</code> applies`);
+    else if (l.stats === false) out.push(`${what}: no serial statistics, the guard cannot watch it`);
+    else if (l.error_us > l.base_us) out.push(`${what}: step compression of the corrected motors coarsened to ${l.error_us} µs (configured ${l.base_us} µs) because the link cannot carry the full correction; it comes back down when the load drops`);
+    else if (l.peak_us > l.base_us) out.push(`${what}: coarsened up to ${l.peak_us} µs ${l.raised_pct ? `for ${l.raised_pct} % of the time ` : ""}since Klipper started, now back at ${l.base_us} µs`);
+  }
+  if (!out.length) return "";
+  return `<div class="card small"><b>Link guard:</b> ${out.join("<br>")} (<a href="${REPO}/blob/main/docs/troubleshooting.md#while-printing" target="_blank" rel="noopener">why</a>)</div>`;
+}
 function viewOverview() {
   const p = pc();
   let h = "";
@@ -1092,6 +1106,7 @@ function viewOverview() {
   if (p.profile_error) h += `<div class="warnbox"><b>Profile not loaded:</b> ${esc(p.profile_error)}</div>`;
   const notes = Object.entries(p.profile_notes || {});
   if (notes.length) h += `<div class="warnbox"><b>Correction on, worth a look:</b><br>${notes.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}</div>`;
+  h += linkGuardHtml(p);
   if (probs.length) h += `<div class="warnbox"><b>Profile does not match the current driver setup</b> – ${p.forced ? "correction forced on (FORCE=1)" : "correction stays off"}.<br>${probs.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}<br>Run a new calibration, or restore the settings.</div>`;
   const r = runState(), calNext = !p.saved || probs.length;
   if (!p.saved && r.ok && !r.busy && !guideDone()) h += `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px"><div><b>First time here?</b> A short guide (5 steps, about 2 minutes) shows what the correction does, what the calibration will do to your printer and how to read the result. It does not move the printer.</div><div class="row" style="gap:6px"><button class="btn" data-guide="no">Not now</button><button class="btn primary" data-guide="0">Start the guide</button></div></div></div>`;
@@ -1490,7 +1505,7 @@ function verNotes(data, n) {
   }
   for (const [mcu, l] of Object.entries((data && data.link) || {})) {
     if (l.warn_from == null) continue;
-    h += `<div class="warnbox"><b>Link to MCU '${esc(mcu)}' (${esc(l.kind)}):</b> from about ${esc(String(l.warn_from))} mm/s the corrected step data needs more than 60 % of what the link carries (about ${esc(String(l.budget_kBs))} KB/s). Printing at those speeds can stop with <code>Timer too close</code>. Raise <code>compression_error</code> or lower <code>fade_start</code>/<code>fade_end</code> (<a href="${REPO}/blob/main/docs/hardware.md#link-budget" target="_blank" rel="noopener">link budget</a>).<div class="small muted">${l.speeds.map((v, i) => `${v} mm/s ${l.kBs[i]} KB/s`).join(" · ")}</div></div>`;
+    h += `<div class="warnbox"><b>Link to MCU '${esc(mcu)}' (${esc(l.kind)}):</b> from about ${esc(String(l.warn_from))} mm/s the corrected step data needs more than 60 % of what the link carries (about ${esc(String(l.budget_kBs))} KB/s). While printing, the link guard coarsens the compression there instead of a <code>Timer too close</code> shutdown, which keeps less of the correction at those speeds (<a href="${REPO}/blob/main/docs/hardware.md#link-budget" target="_blank" rel="noopener">link budget</a>).<div class="small muted">${l.speeds.map((v, i) => `${v} mm/s ${l.kBs[i]} KB/s`).join(" · ")}</div></div>`;
   }
   return h;
 }

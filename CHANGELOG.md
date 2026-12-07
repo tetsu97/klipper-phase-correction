@@ -7,16 +7,25 @@
   step data with H4 in the profile; on a CoreXY that is 35-45 KB/s per
   MCU, more than a 1 Mbit/s CAN bus carries through an MCP2515 HAT
   (~33 KB/s). Bed mesh travel and infill in that band shut the printer
-  down. A new link guard watches each MCU with corrected motors (host send
-  backlog, and on CAN the data rate against `link_budget`, default 28 KB/s
-  per Mbit/s) and coarsens their compression, up to the stock 25 us, only
+  down. A new link guard watches each link with corrected motors (host send
+  backlog, and on CAN and UART the data rate against `link_budget`,
+  default 85 % of what the link carries: 28 KB/s on a 1 Mbit/s bus) and
+  coarsens their compression, up to the stock 25 us, only
   while the link cannot keep up; it comes back down when the load drops.
   Replayed on a CoreXY profile with H1/H2/H4 at 150 mm/s: 36 -> 24 KB/s at
   5.3 us, ~85 % of the shift kept. On the printer that reported it
   (Octopus H723 on an MCP2515 HAT): bed mesh and a 96 min print with no
   shutdown, the correction at 3 us or finer for 85 % of the print. New
-  options `link_guard` and `link_budget`; `PHASE_CORRECTION_STATUS` shows
-  the guard.
+  options `link_guard` and `link_budget`; `PHASE_CORRECTION_STATUS`, the
+  status object (`link`) and the panel's overview show the guard.
+  Contributed in #28; before the merge: one guard per link (a CAN bus with
+  all its MCUs, the USB-CAN bridge MCU itself as USB, UART with a budget
+  from its baud rate), measurements run at `compression_error` (a raise
+  forced by a severe backlog is reported), a lasting or growing backlog
+  instead of a single reading, an overload inside a settle window no
+  longer lets it step down, restart after idle gaps, motor groups across
+  links get the coarsest tolerance, a failure on one link resets only its
+  motors, no guard in batch mode unless `link_budget` is a number.
 * **Full correction from 2.4 mm/s instead of 10 mm/s.** The fade-in at
   low speed now runs from 0.625 to 3 Hz electrical (0.5 to 2.4 mm/s at a
   0.8 mm period, was 2.5 to 12.5 Hz), and the direction tables blend
@@ -29,7 +38,8 @@
   the bytes it already measured per stroke into what the correction adds
   per speed for each MCU (`link to MCU ...`, all corrected motors on it
   turning) and warns when that passes 60 % of what the link carries (CAN
-  30 KB/s, USB and the USB-CAN bridge MCU itself 500, UART baud / 10): on
+  33 KB/s per Mbit/s, USB and the USB-CAN bridge MCU itself 500, UART
+  baud / 10 x 90 %): on
   a CAN link, an SPI CAN HAT in
   particular, the corrected step data at 100-300 mm/s can exceed it and
   stop the printer with `Timer too close` (#26). The panel shows the

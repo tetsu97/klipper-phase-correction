@@ -30,6 +30,7 @@ from .measure import (
     displacement_um,
     parse_speeds)
 from .speeds import VER_FE, VER_SEC_PER_RUN
+from .linkguard import link_kind  # noqa: F401 (shared, tests)
 
 HANN_ENBW = 1.5        # noise bandwidth of the Hann window in FFT bins
 BAND_HZ = (20.0, 1400.0)   # "all vibration": accelerometer band
@@ -63,8 +64,6 @@ DIST_MAX_SHARE = 1.0 / 3.0
 # host->MCU link: what the correction adds is compared with what the link
 # carries; a warning above LINK_WARN of it (Timer too close, issue #26)
 LINK_WARN = 0.6
-LINK_CAN_KBS = 30.0      # 1 Mbit/s CAN: about 60 KB/s at best, an SPI HAT ~33
-LINK_USB_KBS = 500.0     # USB full speed
 ZERO_MAG = 1e-5        # rad, "zero" arm: wrapper attached, no correction
 
 
@@ -749,9 +748,11 @@ class Verification(Runner):
                 lines.append(
                     "WARNING link to MCU '%s' (%s): from about %g mm/s the "
                     "corrected step data needs more than %d%% of what the "
-                    "link carries. Printing at those speeds can stop with "
-                    "'Timer too close'. Raise compression_error or lower "
-                    "fade_start/fade_end: docs/hardware.md (link budget)"
+                    "link carries (measured at compression_error). While "
+                    "printing, the link guard coarsens the compression "
+                    "there instead of a 'Timer too close' shutdown, which "
+                    "keeps less of the correction at those speeds; "
+                    "docs/hardware.md (link budget)"
                     % (mcu_name, lk["kind"], lk["warn_from"],
                        100 * LINK_WARN))
                 pc.prompt_lines.append(
@@ -819,24 +820,6 @@ def sweep_curves(rows, name, speeds, hs, arms):
                      for v in (acc.get((arm, h, s), []) for s in speeds)]
             for h in hs}
     return out
-
-
-def link_kind(sec, consts=None):
-    """(kind, KB/s) of an MCU link from its [mcu] settings and firmware
-    constants.  The USB-CAN bridge MCU has a canbus_uuid too, but its own
-    messages go over USB, not the CAN bus (CANBUS_BRIDGE)."""
-    if sec.get("canbus_uuid"):
-        if (consts or {}).get("CANBUS_BRIDGE"):
-            return "USB-CAN bridge", LINK_USB_KBS
-        return "CAN", LINK_CAN_KBS
-    serial = str(sec.get("serial", ""))
-    if "usb" in serial.lower() or "ttyACM" in serial:
-        return "USB", LINK_USB_KBS
-    try:
-        baud = float(sec.get("baud", 250000))
-    except (TypeError, ValueError):
-        baud = 250000.0
-    return "UART", round(baud / 10.0 / 1000.0 * 0.9, 1)
 
 
 def disturbed(rows, name, hs):

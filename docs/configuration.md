@@ -132,18 +132,22 @@ steppers: stepper_x, stepper_y
 #   at 130-260 mm/s). The link guard (below) raises it by itself while a
 #   link cannot keep up.
 #link_guard: True
-#   Watches the link of every MCU with a corrected motor and coarsens the
-#   step compression of those motors (up to the stock 25 us) while the
-#   link cannot carry the step data, instead of a "Timer too close"
-#   shutdown; it comes back down when the load drops. It reacts to the
-#   host's send backlog on every link, and on CAN also to the data rate
-#   (link_budget). PHASE_CORRECTION_STATUS shows its state. See
+#   Watches the link of every MCU with a corrected motor (a CAN bus with
+#   all its MCUs counts as one link) and coarsens the step compression of
+#   those motors (up to the stock 25 us) while the link cannot carry the
+#   step data, instead of a "Timer too close" shutdown; it comes back down
+#   when the load drops. It reacts to the data rate (link_budget, CAN and
+#   UART) and to a lasting send backlog on the host (every link). Measurements
+#   run at compression_error. PHASE_CORRECTION_STATUS shows its state. See
 #   troubleshooting.md, "Timer too close".
 #link_budget: auto
-#   Step data rate (bytes/s) the guard keeps each MCU below. auto: 28 KB/s
-#   per Mbit/s of CAN bus speed (CANBUS_FREQUENCY of the firmware) for CAN
-#   MCUs, none for USB/UART (backlog only). A number applies to every MCU
-#   with a corrected motor; 0 = no rate budget (backlog only).
+#   Step data rate (bytes/s) the guard keeps each CAN bus and UART MCU
+#   below. auto: 85 % of what the link carries: 33 KB/s per Mbit/s of CAN
+#   bus speed (CANBUS_FREQUENCY of the firmware; the slowest MCU on the
+#   bus), baud / 10 x 90 % for UART. USB and the USB-CAN bridge MCU itself
+#   have no rate budget (backlog only). A number applies to every CAN bus
+#   and UART MCU; 0 = no rate budget (backlog only). In batch mode
+#   (klippy -o) auto means no guard; a number still acts there.
 
 #debug: False
 #   Enables PHASE_CORRECTION_SET / _TABLE / _REF / _DIRECT_TEST (manual

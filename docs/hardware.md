@@ -361,6 +361,7 @@ but the plugin moves steps and goes through that path.
     fewer messages per second ([link budget](#link-budget)); the link
     guard coarsens the compression while the link cannot keep up instead
     of a shutdown ([troubleshooting](troubleshooting.md#while-printing)).
+    The MCU that is itself the USB-CAN bridge talks to the host over USB.
   * Slow MCUs (STM32F103, RP2040 at high microsteps) should watch
     `klippy.log` for `Timer too close`.
 * **High microstep counts (256):** up to 0.13.0-beta.5 the correction
@@ -409,15 +410,26 @@ Klipper) removes most of the correction at that speed.
 **What the plugin tells you:** `PHASE_CORRECTION_VERIFY` measures the
 host→MCU bytes of each stroke, prints what the correction adds per speed
 for each MCU (`link to MCU ...`, all corrected motors on it turning) and
-warns when that passes 60 % of what the link carries (CAN: 30 KB/s
-assumed, USB 500, UART baud / 10). The panel shows the same warning in
-the verification view. An MCU that is itself the USB-CAN bridge
+warns when that passes 60 % of what the link carries (CAN: 33 KB/s per
+Mbit/s, USB 500, UART baud / 10 x 90 %). The panel shows the same warning
+in the verification view. An MCU that is itself the USB-CAN bridge
 (`CANBUS_BRIDGE` in its firmware) talks to the host over USB, not over the
-CAN bus, and counts as USB.
+CAN bus, and counts as USB. The verification measures at
+`compression_error` (the link guard holds it during measurements).
+
+**What the plugin does about it:** while printing, the link guard
+coarsens the compression of the corrected motors on a link that cannot
+keep up, up to the stock 25 µs, and lowers it again when the load drops
+([troubleshooting](troubleshooting.md#while-printing)). You keep most of
+the correction where the link would otherwise stop the printer, and all
+of it where the link keeps up. If it raises the tolerance often
+(`PHASE_CORRECTION_STATUS`: raised N % of the time), the steps below get
+the full correction back.
 
 **What to do on a slow link**, in this order:
 
-1. USB instead of CAN for the MCU with the corrected motors, if you can.
+1. USB instead of CAN for the MCU with the corrected motors, if you can
+   (or that MCU as the USB-CAN bridge).
 2. `fade_start`/`fade_end` below the speed where the warning starts (you
    keep the full correction below it).
 3. `compression_error: 0.00001` (10 µs), then verify again: the correction

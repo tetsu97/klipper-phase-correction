@@ -99,8 +99,9 @@ class PhaseCorrection:
         except ValueError as e:
             raise config.error("phase_correction: %s" % e)
         self.link_guard_on = config.getboolean("link_guard", True)
-        self._fileconfig = config.fileconfig
         self.guard = None
+        self.guard_failed = None
+        self._measuring = False       # inside _measure (link guard holds)
         self.auto_enable = config.getboolean("auto_enable", True)
         # default next to printer.cfg, so multiple instances stay separate
         cfg_dir = os.path.dirname(os.path.abspath(os.path.expanduser(
@@ -480,13 +481,22 @@ class PhaseCorrection:
         self.mq.check_step_generation_scan_windows = check_windows
         self._find_groups()
         if self.link_guard_on:
-            self.guard = linkguard.LinkGuard(self, self.link_budget)
-            self.guard.setup()
-            for name, g in self.guard.guards.items():
-                logging.info("phase_correction: link guard on MCU '%s': "
-                             "budget %s, tolerance %.1f..%.1f us", name,
+            try:
+                self.guard = linkguard.LinkGuard(self, self.link_budget)
+                self.guard.setup()
+            except Exception:
+                # the guard must never stop klippy from starting
+                logging.exception("phase_correction: link guard setup")
+                self.guard = None
+                self.guard_failed = "setup error (klippy.log)"
+            for name, g in (self.guard.guards.items() if self.guard
+                            else ()):
+                logging.info("phase_correction: link guard on '%s' (%s, "
+                             "MCU %s): budget %s, tolerance %.1f..%.1f us",
+                             name, g.kind, ", ".join(g.mcus),
                              "%.1f KB/s" % (g.budget / 1000.0) if g.budget
-                             else "none (backlog only)",
+                             else "none (backlog only)" if g.use_backlog
+                             else "none (file output)",
                              g.base * 1e6, g.max * 1e6)
         # a bad or missing profile must never stop klippy from starting
         try:
@@ -822,20 +832,60 @@ class PhaseCorrection:
             self._orig_check_windows()
         if self.guard is not None:
             try:
+                if self.measuring():
+                    self.guard_hold()
+                else:
+                    self.guard_release()
                 self.guard.update(flush_time)
             except Exception:
                 # never let the guard break step generation
                 logging.exception("phase_correction: link guard")
-                self.guard = None
+                self._guard_failed()
 
     # link guard ------------------------------------------------------------
-    def mcu_is_can(self, mcu_name):
-        """Is this MCU reached over CAN (canbus_uuid in its section)?"""
-        sec = "mcu" if mcu_name == "mcu" else "mcu " + mcu_name
+    def mcu_section(self, mcu_name):
+        """The parsed [mcu] / [mcu NAME] settings (canbus_uuid, serial,
+        baud, canbus_interface), {} when unknown."""
         try:
-            return self._fileconfig.has_option(sec, "canbus_uuid")
+            st = self.printer.lookup_object("configfile").get_status(
+                self.reactor.monotonic())
+            return st["settings"].get("mcu" if mcu_name == "mcu"
+                                      else "mcu " + mcu_name, {}) or {}
         except Exception:
-            return False
+            return {}
+
+    def measuring(self):
+        """A measurement moves the printer (calibration, verification,
+        live view, vibration tests): the link guard holds the configured
+        tolerance meanwhile."""
+        return self._measuring or self.progress is not None \
+            or self.calibrating is not None
+
+    def guard_hold(self):
+        if self.guard is not None and not self.guard.held:
+            self.guard.hold()
+
+    def guard_release(self):
+        """After a measurement: its notes go to the run's warnings."""
+        if self.guard is None or not self.guard.held:
+            return
+        for note in self.guard.release():
+            logging.info("phase_correction: %s", note)
+            if note not in self.run_warnings:
+                self.run_warnings.append(note)
+            self.notify("phase_correction: " + note)
+
+    def _guard_failed(self):
+        """The guard itself broke: steppers back to compression_error."""
+        guard, self.guard = self.guard, None
+        self.guard_failed = "error (klippy.log)"
+        for st in self.steppers.values():
+            try:
+                if st.attached:
+                    st.set_max_error(self.compression_error)
+            except Exception:
+                logging.exception("phase_correction: link guard reset")
+        del guard   # the broken guard goes; its state is not kept
 
     def link_error(self, st):
         """Compression tolerance for a stepper that attaches now."""
@@ -1089,14 +1139,27 @@ class PhaseCorrection:
             lines.append("profile NOT loaded: %s" % self.profile_error)
         if self.guard is not None:
             for name, g in sorted(self.guard.guards.items()):
+                if g.failed:
+                    lines.append("link guard '%s': failed, %s" % (
+                        name, g.failed))
+                    continue
                 lines.append(
-                    "link guard MCU '%s': step compression %.1f us (base %.1f,"
-                    " peak %.1f, %d changes), %.1f KB/s, budget %s, backlog"
-                    " %d B" % (
-                        name, g.error * 1e6, g.base * 1e6,
-                        g.peak_error * 1e6, g.changes, g.rate / 1000.0,
+                    "link guard '%s' (%s, MCU %s): step compression %.1f us "
+                    "(base %.1f, peak %.1f, %d changes, raised %d%% of the "
+                    "time)%s, %s, budget %s, backlog %d B%s" % (
+                        name, g.kind, ", ".join(g.mcus), g.error * 1e6,
+                        g.base * 1e6, g.peak_error * 1e6, g.changes,
+                        g.status()["raised_pct"],
+                        "" if g.attached() else " for the next move",
+                        "%.1f KB/s" % (g.rate / 1000.0) if g.stats_ok
+                        else "no serial statistics" if g.stats_ok is False
+                        else "no data yet",
                         "%.1f KB/s" % (g.budget / 1000.0) if g.budget
-                        else "none (backlog only)", g.backlog))
+                        else "none (backlog only)", g.backlog,
+                        " - held for a measurement" if g.holding else ""))
+        elif self.guard_failed:
+            lines.append("link guard failed, %s; compression_error applies"
+                         % self.guard_failed)
         elif not self.link_guard_on:
             lines.append("link guard off (link_guard: False)")
         frames = self.group_frames()
@@ -1249,7 +1312,9 @@ class PhaseCorrection:
         self.prompt_lines = []
         self.stop_request = False
         error = None
+        self._measuring = True
         try:
+            self.guard_hold()
             if self.broken:
                 raise gcmd.error("phase_correction disabled: %s"
                                  % self.broken)
@@ -1265,6 +1330,12 @@ class PhaseCorrection:
             raise
         finally:
             self.set_progress()
+            self._measuring = False
+            try:
+                self.guard_release()
+            except Exception:
+                logging.exception("phase_correction: link guard")
+                self._guard_failed()
             run.update(finished=time.strftime("%Y-%m-%d %H:%M:%S"),
                        ok=error is None, error=error,
                        stopped=bool(self.stop_request),

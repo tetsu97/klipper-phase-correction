@@ -69,6 +69,9 @@ auto_enable: False
 profile: $W/plug_profile.json
 results_dir: $W
 CFG
+# PC_EXTRA: more [phase_correction] options, e.g. "link_budget: 8000" (the
+# link guard then changes the tolerance in batch mode too)
+[ -n "${PC_EXTRA:-}" ] && printf "%s\n" "$PC_EXTRA" >> $W/plug.cfg
 complete() { # a complete file ends with the motor-off commands sent at exit
   # (enable pins / driver toff), a truncated one in the middle of queue_step
   ( cd $A && $PY -m klippy.parsedump $D $1 2>/dev/null ) | tail -1 | \

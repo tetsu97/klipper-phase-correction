@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+* **Custom wave table (MSLUT): H4 below the lowest calibration speed.**
+  When H4 was measured down to the lowest calibration speed, it was held
+  at that value further down. With a custom MSLUT H4 shrinks with speed,
+  so on black2 that overcorrected H4 at 8-14.5 mm/s (worse than no
+  correction at 8-10 mm/s). It now ramps toward zero below the lowest
+  speed (half the value at half the speed). Offline on a calibration
+  measured down to 10 mm/s, the tables from the points from 20 mm/s up
+  predict the measured H4 at 10 / 14.5 mm/s with an error of 0.0030 rad
+  RSS (held: 0.0056, no correction: 0.0070). The stock wave and drivers
+  without an MSLUT keep holding H4 (flat in speed on the community
+  calibrations). Calibrating with `SPEEDS=10,14.5,...` measures those
+  speeds directly: on black2 H4 at 8-14.5 mm/s went from 0.36-0.89 to
+  0.04-0.21 um.
+
 ## 0.13.1 (2026-12-07)
 
 * **Fix: `Timer too close` on CAN at 130-260 mm/s (link guard).** The fine

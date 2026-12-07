@@ -9,7 +9,8 @@
 #           and H2 hold their lowest value (LOW_HOLD_HARMONICS: nearly speed
 #           independent, and the lowest H1 speeds are often skipped as
 #           "weak probe response" while their error is the largest); the
-#           other harmonics ramp in from zero
+#           other harmonics ramp in from zero (H4 on a custom MSLUT also
+#           when measured down to the lowest speed: LOW_RAMP_HARMONICS)
 #   static  harmonics in STATIC_HARMONICS (H1, H2: errors fixed to the motor
 #           geometry, measured to be nearly speed independent) are a single
 #           constant per direction: a robust weighted mean over all accepted
@@ -45,6 +46,14 @@ LOW_HOLD_HARMONICS = (1, 2)
 # the held value (#1: H4 4.0 -> 0.24 um at 16 mm/s).  A custom MSLUT
 # (black2) changes H4 with speed (about 0.4x per halving): there it ramps.
 LOW_HOLD_STOCK_WAVE = (1, 2, 4)
+# Not held (custom MSLUT) and measured down to the lowest calibration speed:
+# below it these ramp linearly toward zero (a point at half the speed with
+# half the value; the runtime holds that) instead of holding the lowest
+# value.  black2 (7. 12. 2026, calibration measured down to 10 mm/s):
+# tables from the points >= 20 mm/s predict the measured H4 at 10 / 14.5
+# mm/s with an RSS error of 0.0030 rad ramped, 0.0056 held, 0.0070 with no
+# correction; from >= 30 mm/s 0.0055 ramped, 0.0144 held (worse than none).
+LOW_RAMP_HARMONICS = (4,)
 
 
 def low_hold(fingerprint):
@@ -97,6 +106,13 @@ def table_model(points, plan_speeds, vtop, h=None, hold=LOW_HOLD_HARMONICS):
         # not measurable up to top speed -> taper to zero
         out.append((round(min(out[-1][0] * TAPER, vtop), 2), 0.0,
                     out[-1][2]))
+    if not below and h in LOW_RAMP_HARMONICS and h not in hold \
+            and out[0][1] > 0 and len(out) < NSPD:
+        # measured down to the lowest planned speed: ramp toward zero below
+        # it (LOW_RAMP_HARMONICS); keeps the taper point when the table is
+        # full
+        v0, m0, p0 = out[0]
+        out.insert(0, (round(v0 / 2, 2), round(m0 / 2, 5), p0))
     return out[:NSPD]
 
 

@@ -212,7 +212,13 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
   microstep wave (also every driver without a wave table, e.g. TMC2209):
   on the community calibrations it is just as flat in speed. With a custom
   wave table (MSLUT) H4 changes with speed, so there H4 and H8 ramp in
-  from zero at the highest skipped speed instead. A harmonic whose last accepted point is
+  from zero at the highest skipped speed instead. If H4 was accepted down
+  to the lowest speed, it ramps toward zero below that speed: half the
+  value at half the speed (on black2 the held value overcorrected H4 at
+  8–14.5 mm/s). With a custom wave table, add one or two lower speeds
+  to get measured points there, e.g.
+  `SPEEDS=10,14.5,20,30,40,52,64,80,100,120,150,180,220,280`: on black2
+  that took H4 at 8–14.5 mm/s from 0.36–0.89 µm to 0.04–0.21 µm. A harmonic whose last accepted point is
   well below the top speed tapers to zero above it. Speeds the bed could not fit are not
   in the plan at all. Separately, the whole correction fades out above
   1.05–1.25× the highest stored speed (`fade_start`/`fade_end`).

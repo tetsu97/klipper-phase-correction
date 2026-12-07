@@ -65,6 +65,31 @@ class TableModel(unittest.TestCase):
                                models.low_hold({"wavetable": "custom-1"}))
         self.assertEqual(tabs[(4, 1)][0], (30, 0.0, 0.5))
 
+    def test_h4_ramps_below_lowest_speed_on_custom_wave(self):
+        # measured down to the lowest planned speed: a custom MSLUT's H4
+        # ramps toward zero (half the value at half the speed), the stock
+        # wave holds, H1/H2/H8 are unchanged
+        pts = [(20, c(.004, 2.0)), (40, c(.012, 2.6))]
+        plan = [20, 40]
+        t = models.table_model(pts, plan, 40, 4, (1, 2))
+        self.assertEqual(t[0], (10.0, 0.002, 2.0))
+        self.assertEqual(t[1], (20, 0.004, 2.0))
+        t = models.table_model(pts, plan, 40, 4, (1, 2, 4))
+        self.assertEqual(t[0], (20, 0.004, 2.0))
+        for h in (1, 2, 8):
+            t = models.table_model(pts, plan, 40, h, (1, 2))
+            self.assertEqual(t[0][0], 20)
+        # rejected lower speeds keep the zero ramp at the highest of them
+        t = models.table_model(pts, [10, 20, 40], 40, 4, (1, 2))
+        self.assertEqual(t[0], (10, 0.0, 2.0))
+        self.assertEqual(t[1][0], 20)
+        # a full table keeps its taper point instead
+        many = [(20 + 10 * i, c(.004, 2.0)) for i in range(15)]
+        t = models.table_model(many, [v for v, _ in many], 400, 4, (1, 2))
+        self.assertEqual(len(t), models.NSPD)
+        self.assertEqual(t[0][0], 20)
+        self.assertEqual(t[-1][1], 0.0)
+
     def test_unwrap(self):
         t = models.table_model([(20, c(.01, 3.0)), (40, c(.01, -3.0))],
                                [20, 40], 40)

@@ -386,6 +386,21 @@ def current_source(tmc):
     return None
 
 
+def driver_temps(pc, names):
+    """{stepper: driver die temperature degC} for drivers whose Klipper
+    status reports one (TMC2240: read once a second by Klipper itself; no
+    extra bus traffic)."""
+    out = {}
+    for n in names:
+        try:
+            t = pc.steppers[n].tmc.get_status(None).get("temperature")
+        except Exception:
+            continue
+        if isinstance(t, (int, float)):
+            out[n] = round(float(t), 1)
+    return out
+
+
 def coolstep_possible(st):
     """Can CoolStep lower this motor's current?  semin > 0, and on the
     TMC2209/2226 only in stealthChop (en_spreadcycle off)."""
@@ -575,6 +590,7 @@ class Runner:
         self.pc.idle()
         # the angles between the motors of each group at the start (the
         # report also keeps them at its end)
+        self.temps_start = driver_temps(self.pc, self.names)
         self.offsets_start = (self.pc.group_offsets()
                               if hasattr(self.pc, "group_offsets") else None)
         self.pc.measure_fine_all()
@@ -1373,6 +1389,12 @@ class Runner:
         if end or getattr(self, "offsets_start", None):
             data.setdefault("group_offsets", {
                 "start": getattr(self, "offsets_start", None), "end": end})
+        # driver die temperatures (TMC2240 and others that report one):
+        # context for drift between sessions
+        t_end = driver_temps(self.pc, getattr(self, "names", []))
+        if t_end or getattr(self, "temps_start", None):
+            data.setdefault("driver_temp_c", {
+                "start": getattr(self, "temps_start", None), "end": t_end})
         if self.raw is not None and self.raw.cruises:
             raw_path = os.path.join(self.pc.results_dir, "raw-%s-%s.npz"
                                     % (prefix, self.session))

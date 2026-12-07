@@ -17,17 +17,37 @@ SPI or UART:
 | Driver | Interface | MSCNT | Microstep table (`CALIBRATE_LUT`) | Status |
 |---|---|---|---|---|
 | TMC5160 | SPI | yes | yes | **tested** (Voron Trident 16/32/64 µsteps, Voron 2.4 32 µsteps; spreadCycle) |
-| TMC2160 | SPI (configured as `[tmc5160]`) | yes | yes | expected to work, untested |
-| TMC5262 | SPI | yes | yes | expected to work, untested |
-| TMC2240 | SPI or UART | yes | yes | expected to work, untested |
-| TMC2130 | SPI | yes | yes | expected to work, untested |
-| TMC2209 / TMC2226 | UART | yes | no (fixed table) | expected to work, untested |
-| TMC2208 / TMC2225 | UART (must be wired) | yes | no | expected to work, untested |
-| TMC2660 | SPI | MSTEP | no | expected to work, untested |
+| TMC2160 | SPI (configured as `[tmc5160]`, reported as `tmc5160`: same chip version) | yes | yes | expected to work, untested |
+| TMC5262 | SPI (Klipper master / Kalico since Oct 2026, spreadCycle only, no sensorless homing yet) | yes | yes | expected to work, untested |
+| TMC2240 | SPI or UART | yes | yes | **tested by users** (Voron 2.4 350 Monolith 2WD, Voron Trident 350 Siboor 2WD; [results](results.md)) |
+| TMC2130 | SPI | yes | yes (table registers write-only) | expected to work, untested |
+| TMC2209 / TMC2226 | UART | yes | no (fixed table) | **tested by users** (Voron 0.2, 2.4, Trident, Sovol SV08; [results](results.md)) |
+| TMC2208 / TMC2224 / TMC2225 | UART (must be wired, one pin per driver) | yes | no (fixed table) | expected to work, untested |
+| TMC2660 | SPI | MSTEP | no (fixed table) | expected to work, untested |
 | standalone/STEP-DIR only (A4988, DRV8825, TMC in standalone mode, external drivers) | – | no | – | **not possible** |
 
 `PHASE_CORRECTION_STATUS` lists per motor what the driver offers
-(`lut_static` for the microstep table).
+(`lut_static` for the microstep table) and notes driver settings the data
+sheets warn against.
+
+Driver details that matter here:
+
+* **TMC2208/2224/2225:** no StallGuard and no CoolStep. On the 2224/2225 a
+  SPREAD pin wired high inverts `en_spreadcycle`: Klipper then reports
+  spreadCycle while the driver runs stealthChop. The measurements read the
+  driver's own mode bit and print a note when that happens.
+* **TMC2209/2226:** CoolStep only works in stealthChop, so in spreadCycle
+  `semin` changes nothing. The same SPREAD pin note applies.
+* **TMC2660:** no stealthChop. Its interpolation to 256 microsteps works
+  only at 16 microsteps. The measurements read its `SE` value for the
+  CoolStep check.
+* **TMC2240:** with stealthChop enabled (any `stealthchop_threshold`, also
+  `0`), `sg4_angle_offset` (Klipper default 1) carries a phase offset
+  into spreadCycle at each switch; untested whether that matters here. It is
+  part of the fingerprint while stealthChop is enabled.
+* **TMC2240/5262 `OFFSET_SIN90`:** shifts the second coil's wave (a small
+  cosine-phase H2 change, ~3 mrad per count). `CALIBRATE_LUT` and `lut:`
+  arms are refused while it is set.
 
 Recommendations:
 
@@ -53,10 +73,11 @@ Recommendations:
   move). Other drivers and motors are untested; without interpolation 64 or
   more is the safe choice (untested).
 * `interpolate: true` is fine. It is part of the fingerprint. The
-  driver's step interpolator (MicroPlyer) spreads the 256 internal
-  microsteps over the *previous* step interval, so a correction reaches
-  the motor about one input step late; the calibration measures this
-  delay with everything else.
+  driver's step interpolator (MicroPlyer) splits each input step into
+  256/microsteps internal steps (4 at 64 microsteps, none at 256) spread
+  over the *previous* step interval, so a correction reaches the motor
+  about one input step late; the calibration measures this delay with
+  everything else.
 * **klipper_tmc_autotune:** works (the test printer uses it, `tuning_goal:
   performance`).
   * At every start it sets the chopper fields (`toff`, `hstrt`, `hend`,
@@ -77,14 +98,21 @@ Recommendations:
     `[autotune_tmc stepper_y]`, restart, calibrate again (`semin` is part of
     the fingerprint). `driver_SEMIN: 0` has no effect with autotune, and
     `AUTOTUNE_TMC ... SEMIN=0` is ignored.
-  * Calibration and verification record `CS_ACTUAL` during every measured
-    cruise and print a note if it dropped below `IRUN`.
+  * Calibration and verification record `CS_ACTUAL` (TMC2660: `SE`)
+    during every measured cruise where CoolStep can act and print a note if
+    it dropped below the run current.
+  * On TMC2209 at its default target frequency autotune computes `toff: 1`
+    with `tbl: 1`; the data sheets allow `TOFF=1` only with `TBL` 2 or more.
+    The plugin notes it at startup; set `tbl: 2` (or `toff: 3`) in
+    `[autotune_tmc ...]` and recalibrate.
   * Autotune does not touch the microstep table, so `CALIBRATE_LUT` tables
     and autotune coexist.
 * **Microstep table (MSLUT):** drivers with `lut_static` can additionally
   carry a static H4 correction in the driver
   (`PHASE_CORRECTION_CALIBRATE_LUT`). A custom table is part of the
-  fingerprint (`wavetable`); recalibrate after changing it.
+  fingerprint (`wavetable`); recalibrate after changing it. It stays in the
+  driver while homing: on a sensorless axis check the homing (StallGuard
+  threshold) after installing it.
 
 ## Kinematics
 

@@ -52,6 +52,24 @@
   reported stealthChop inside a measured cruise (e.g. a SPREAD pin wired
   high), and verification rows keep the count. The "CoolStep is on" note
   no longer appears for TMC2209 in spreadCycle.
+* **Profile check (fingerprint) extended:** `multistep_filt`, `dedge`,
+  the TMC2130/2660 chopper fields `rndtf`, `hdec`, `sync`, `vsense` (not on
+  the 2660, where the idle current switches it), and, only while
+  stealthChop can run, the TMC2240's `sg4_angle_offset` and the TMC5262's
+  regulator gains. The 5262 gains are ignored in spreadCycle, also in
+  older profiles: Klipper PR #7408 would set them there, where they do
+  nothing, and that would have switched every 5262 calibration off.
+* Reports keep the driver die temperature at the start and the end
+  (`driver_temp_c`, TMC2240), context for drift between sessions.
+* A note when `stealthchop_threshold` puts a mode switch inside the
+  printing speeds.
+* Docs: supported-drivers table and driver notes updated from a review of
+  the TMC data sheets (TMC2209 and TMC2240 tested by users; 2208/2224/2225
+  details, 2660 interpolation only at 16 microsteps, 2160 reported as
+  5160, 5262 support in Klipper/Kalico since Oct 2026, MicroPlyer
+  wording); troubleshooting for "MSCNT does not match the tracked phase"
+  (swapped `cs_pin` / `uart_pin` within an AWD pair turning the same way,
+  motor power after Klipper start).
 * **Web panel behind HTTPS** (a reverse proxy with a domain, e.g.
   Caddy): the panel did not load there, Mainsail's PWA service worker
   answered `/phase-correction/` with Mainsail. The panel is now at

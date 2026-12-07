@@ -18,7 +18,17 @@ FP_FIELDS = ("mres", "intpol", "toff", "hstrt", "hend", "tbl", "tpfd", "chm",
              # driver_CS, the TMC2240 / 5262 current_range)
              "irun", "globalscaler", "current_range",
              # TMC5262 current / angle regulator
-             "cur_p", "cur_i", "angle_p", "angle_i")
+             "cur_p", "cur_i", "angle_p", "angle_i",
+             # step filter / both edges (TMC22xx: incompatible pair),
+             # TMC2130 / 2660 chopper details
+             "multistep_filt", "dedge", "rndtf", "hdec", "sync", "vsense")
+# only recorded while stealthChop can run (en_pwm_mode): the TMC2240's
+# phase carry-over into spreadCycle and the TMC5262's regulator (Klipper
+# PR #7408 would set them also for spreadCycle, where they do nothing)
+FP_STEALTH_FIELDS = ("sg4_angle_offset", "cur_p", "cur_i", "angle_p",
+                     "angle_i")
+# changed by the driver's idle current on the TMC2660, not a setup change
+FP_SKIP = {"tmc2660": ("vsense",)}
 # vhighfs/vhighchm switch to full steps / constant off time above THIGH;
 # THIGH itself only counts when one of them is on (otherwise it just ends
 # the CoolStep window, and autotune recomputes it)
@@ -447,9 +457,16 @@ class CorrectedStepper:
               "driver": self.driver_name()}
         fields = getattr(self.tmc, "fields", None)
         if fields is not None:
+            skip = FP_SKIP.get(fp["driver"], ())
             for f in FP_FIELDS:
+                if f in FP_STEALTH_FIELDS or f in skip:
+                    continue
                 if has_field(self.tmc, f):
                     fp[f] = fields.get_field(f)
+            if fp.get("en_pwm_mode"):
+                for f in FP_STEALTH_FIELDS:
+                    if has_field(self.tmc, f):
+                        fp[f] = fields.get_field(f)
             if (fp.get("vhighfs") or fp.get("vhighchm")) and has_field(
                     self.tmc, "thigh"):
                 fp["thigh"] = fields.get_field("thigh")
@@ -493,6 +510,15 @@ class CorrectedStepper:
                        "only with TBL>=2 (klipper_tmc_autotune sets 1/1 on "
                        "some drivers) - set driver_TBL: 2 or driver_TOFF: 3 "
                        "and recalibrate" % tbl)
+        thr = self._stealth_threshold()
+        if thr:
+            out.append("stealthChop below %g mm/s (stealthchop_threshold): "
+                       "the motor runs another current mode there than "
+                       "above, and near the threshold the corrected step "
+                       "rate (a few %% up and down) may switch the driver "
+                       "back and forth - calibrate and print in one mode "
+                       "(spreadCycle: leave stealthchop_threshold unset)"
+                       % thr)
         if name in ("tmc2208", "tmc2209") and get("multistep_filt") and \
                 get("dedge"):
             out.append("multistep_filt with dedge (Klipper's default on "
@@ -501,6 +527,26 @@ class CorrectedStepper:
                        "on this motor - untested whether it matters here"
                        % (750 * self.period() / 4.0))
         return out
+
+    def _stealth_threshold(self):
+        """stealthchop_threshold (mm/s) of this motor's [tmc...] section if
+        stealthChop is limited to the speeds below it, else None."""
+        pc = getattr(self, "pc", None)
+        if pc is None:
+            return None
+        try:
+            settings = pc.printer.lookup_object("configfile").get_status(
+                pc.reactor.monotonic())["settings"]
+        except Exception:
+            return None
+        sec = settings.get("%s %s" % (self.driver_name(), self.name), {})
+        try:
+            thr = float(sec.get("stealthchop_threshold", 0) or 0)
+        except (TypeError, ValueError):
+            return None
+        # 0: stealthChop only at a standstill; a huge value: everywhere
+        # (the measurement notes that) - no switch while printing
+        return thr if 0 < thr < 10000 else None
 
     def driver_name(self):
         # module name (tmc5160, tmc2209, ...); tmc.name is the stepper name

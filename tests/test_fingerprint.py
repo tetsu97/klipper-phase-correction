@@ -50,11 +50,11 @@ class St:
         return (False, 0)
 
 
-def fp(regs):
+def fp(regs, driver="tmc5160"):
     cs = stepper.CorrectedStepper.__new__(stepper.CorrectedStepper)
     cs.stepper, cs.tmc = St(), Tmc(regs)
     cs.phases = lambda: 1024
-    cs.driver_name = lambda: "tmc5160"
+    cs.driver_name = lambda: driver
     return cs.fingerprint()
 
 
@@ -76,6 +76,37 @@ class Fingerprint(unittest.TestCase):
         saved = {k: v for k, v in fp(REGS).items()
                  if k not in ("irun", "globalscaler")}
         self.assertEqual(profiles.fingerprint_diff(saved, fp(REGS)), [])
+
+
+class StealthOnly(unittest.TestCase):
+    PI = {"cur_p": 0, "cur_i": 0, "angle_p": 0, "angle_i": 0}
+
+    def test_regulator_ignored_in_spreadcycle(self):
+        # a 0.13 profile of a TMC5262 in spreadCycle recorded the
+        # regulator gains (0: never written); Klipper PR #7408 sets them
+        f = fp(dict(REGS, **self.PI), "tmc5262")
+        self.assertNotIn("cur_p", f)
+        saved = dict(f, **self.PI)
+        now = fp(dict(REGS, cur_p=64, cur_i=10, angle_p=50, angle_i=20),
+                 "tmc5262")
+        self.assertEqual(profiles.fingerprint_diff(saved, now), [])
+
+    def test_regulator_counts_in_stealthchop(self):
+        r = dict(REGS, en_pwm_mode=1, sg4_angle_offset=1, **self.PI)
+        saved = fp(r, "tmc2240")
+        self.assertEqual(saved["sg4_angle_offset"], 1)
+        now = fp(dict(r, sg4_angle_offset=0), "tmc2240")
+        self.assertIn("sg4_angle_offset 1->0",
+                      profiles.fingerprint_diff(saved, now))
+
+    def test_filter_and_edges_recorded(self):
+        f = fp(dict(REGS, multistep_filt=1, dedge=1), "tmc2209")
+        self.assertEqual((f["multistep_filt"], f["dedge"]), (1, 1))
+
+    def test_2660_vsense_not_recorded(self):
+        # the TMC2660 current helper switches VSENSE with the idle current
+        self.assertNotIn("vsense", fp(dict(REGS, vsense=1), "tmc2660"))
+        self.assertIn("vsense", fp(dict(REGS, vsense=1), "tmc2130"))
 
 
 if __name__ == "__main__":

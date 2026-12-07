@@ -24,13 +24,21 @@ class Fields:
         return self.values[f]
 
 
-def fake(module, values, period=0.8):
+def fake(module, values, period=0.8, settings=None):
     tmc_cls = type("TMC", (), {"__module__": "klippy.extras." + module})
     tmc = tmc_cls()
     tmc.fields = Fields(values)
     tmc.get_phase_offset = lambda: (0, 1024)
-    st = types.SimpleNamespace(tmc=tmc, period=lambda: period)
-    st.driver_name = lambda: stepper.CorrectedStepper.driver_name(st)
+    cf = types.SimpleNamespace(
+        get_status=lambda t: {"settings": settings or {}})
+    pc = types.SimpleNamespace(
+        printer=types.SimpleNamespace(lookup_object=lambda n: cf),
+        reactor=types.SimpleNamespace(monotonic=lambda: 0.0))
+    st = types.SimpleNamespace(tmc=tmc, period=lambda: period,
+                               name="stepper_x", pc=pc)
+    cls = stepper.CorrectedStepper
+    st.driver_name = lambda: cls.driver_name(st)
+    st._stealth_threshold = lambda: cls._stealth_threshold(st)
     return st
 
 
@@ -60,6 +68,15 @@ class DriverNotes(unittest.TestCase):
         # other families describe the filter differently
         self.assertEqual(notes(fake("tmc5160", {"multistep_filt": 1,
                                                 "dedge": 1})), [])
+
+    def test_stealth_threshold(self):
+        sec = {"tmc2209 stepper_x": {"stealthchop_threshold": 80.0}}
+        out = notes(fake("tmc2209", {"toff": 3, "tbl": 2}, settings=sec))
+        self.assertEqual(len(out), 1)
+        self.assertIn("below 80 mm/s", out[0])
+        for thr in (0.0, 999999.0):         # never / everywhere: no switch
+            sec = {"tmc2209 stepper_x": {"stealthchop_threshold": thr}}
+            self.assertEqual(notes(fake("tmc2209", {}, settings=sec)), [])
 
 
 class CurrentSource(unittest.TestCase):

@@ -95,7 +95,7 @@ Differences from Prusa:
 | Current waveform | can be shaped | driver's table; a static H4 offset can be written into it (`CALIBRATE_LUT`) |
 | Driver bus traffic | continuous SPI stream per motor | one MSCNT read per motor after homing and on enable |
 | Host→MCU step data | unchanged | about 10× more for the corrected motors (finer step compression) |
-| Drivers | TMC2130/2160/5160 with direct mode | TMC5160 tested; other Trinamic drivers with SPI/UART read access expected to work |
+| Drivers | TMC2130/2160/5160 with direct mode | TMC5160 tested, TMC2209 and TMC2240 tested by users; other Trinamic drivers with SPI/UART read access expected to work |
 | Firmware | dedicated firmware | stock Kalico or Klipper |
 
 The correction itself is the same idea: the commanded electrical angle gets

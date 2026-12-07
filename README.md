@@ -136,7 +136,7 @@ The web panel's *How it works* tab draws the same thing live from your own profi
 | | Needs | Status |
 |---|---|---|
 | Firmware | Kalico v2026.11+ or Klipper v0.14+ | Kalico and Klipper **tested** on printers |
-| X/Y drivers | Trinamic with SPI or UART register access | TMC5160 **tested**; TMC2209 and TMC2240 tested by users; TMC2130/2160/5262/2660 expected to work |
+| X/Y drivers | Trinamic with SPI or UART register access | TMC5160 **tested**; TMC2209 and TMC2240 tested by users; TMC2130/2160/5262/2208/2224/2225/2660 expected to work |
 | Kinematics | cartesian, CoreXY, hybrid CoreXY | CoreXY and hybrid CoreXY IDEX (with AWD) **tested**; cartesian expected to work |
 | Accelerometer | anything that works with `SHAPER_CALIBRATE` | ADXL345 **tested**; LIS2DW, MPU-xxxx, Beacon expected to work |
 | Host | `gcc`, `numpy` in the klippy environment | |

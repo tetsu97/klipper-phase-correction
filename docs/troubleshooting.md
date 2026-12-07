@@ -51,6 +51,15 @@ klipper_tmc_autotune computes exactly that 1/1 pair on some drivers
 target, restart and recalibrate. The note is a data-sheet check; whether
 the pair weakens the correction on your printer is not measured.
 
+**"driver setup: stepper_x: stealthChop below N mm/s ..."**
+`stealthchop_threshold` in the `[tmc...]` section switches the driver
+between stealthChop (below) and spreadCycle (above). The motor error is
+different in the two modes, and the correction moves the step rate a few
+percent up and down, so close to the threshold the driver may switch back
+and forth. Calibrate and print in one mode: spreadCycle (leave
+`stealthchop_threshold` unset; `0` means stealthChop at a standstill only,
+also fine) is what the plugin is tested with.
+
 **"driver setup: stepper_x: multistep_filt with dedge ..."**
 TMC2208/2209/2224/2225/2226 only. Klipper switches on both the step
 filter (`multistep_filt`) and stepping on both edges (`dedge`, when the MCU
@@ -97,11 +106,32 @@ that firmware version.
 The firmware has not yet read the driver phase. This happens before the first
 motor enable after a restart. Home the printer and it becomes "ok".
 
-**`PHASE_CORRECTION_STATUS` shows "reference MSCNT mismatch"**
+**`PHASE_CORRECTION_STATUS` shows "reference MSCNT mismatch"** / **"stepper_x1:
+no electrical angle reference (MSCNT does not match the tracked phase)"**
 The driver's microstep counter disagrees with the phase the firmware
-tracks, so that motor is not corrected. It recovers on its own when the
-next check (homing, ENABLE) matches again. `FIRMWARE_RESTART` re-reads
-everything.
+tracks, so that motor is not corrected (and CALIBRATE / VERIFY refuse to
+start). Once, after a glitch, it recovers on its own when the next check
+(homing, ENABLE) matches again; `FIRMWARE_RESTART` re-reads everything. If
+it stays, the usual causes are:
+
+* **A `cs_pin` / `uart_pin` that reads another motor's driver.** The
+  `[tmc...]` section then compares the steps of one motor with the counter
+  of another. Within an AWD pair turning the same way (`stepper_x` /
+  `stepper_x1`) that stays unnoticed as long as both motors move together,
+  and shows up as soon as one moves alone (motors_sync, an endstop per
+  motor); with a driver of another belt it shows almost at once (this
+  message, or "runs against the steps" below when the directions differ).
+  Match each driver's `cs_pin` / `uart_pin` to the slot of its
+  `step_pin` / `dir_pin`. `klippy.log` then shows `Stepper stepper_x1
+  phase change (was .. now ..)` at homing.
+* The driver loses power after Klipper started (a separate or
+  relay-switched motor supply, an undervoltage): its counter restarts at
+  0 while Klipper keeps the old phase. Power the motors before Klipper
+  starts or run `FIRMWARE_RESTART` after switching them on.
+* `microsteps` / `interpolate` differ between the motors of a pair.
+
+`PHASE_CORRECTION_STATUS MSCNT=1` after `G28` shows the error per motor;
+post it with `klippy.log` if none of the above fits.
 
 **"the driver's microstep counter (MSCNT) runs against the steps"**
 Two reads of the driver's counter at a standstill moved the opposite
@@ -291,8 +321,8 @@ depends on speed and temperature, so a calibration made in one mode does
 not fit the other. Usual causes: `stealthchop_threshold` above the
 calibrated speeds, or on TMC2224/2225/2209/2226 a SPREAD pin wired high,
 which inverts the `en_spreadcycle` setting. Use spreadCycle
-(`stealthchop_threshold: 0`, SPREAD low) for the speeds you calibrate and
-print at.
+(`stealthchop_threshold` unset, SPREAD low) for the speeds you calibrate
+and print at.
 
 **Verification shows little change in "all vibration"**
 Expected above ~100 mm/s, where frame resonances dominate. The "motor

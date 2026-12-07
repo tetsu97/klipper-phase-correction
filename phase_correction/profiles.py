@@ -473,13 +473,22 @@ def backup_previous(path, new_data):
     return True
 
 
+STEALTH_ONLY = ("sg4_angle_offset", "cur_p", "cur_i", "angle_p", "angle_i")
+
+
 def fingerprint_diff(saved, now):
     """Differences that invalidate a calibration ([] = compatible).
     Keys the calibrating plugin version did not record are skipped (later
     versions may record more)."""
     diffs = []
+    spread = not saved.get("en_pwm_mode") and not now.get("en_pwm_mode")
     for key in sorted(saved):
         a, b = saved.get(key), now.get(key)
+        if spread and key in STEALTH_ONLY:
+            # spreadCycle both times: the stealthChop / regulator settings
+            # do nothing (profiles from before 0.14 recorded the 5262's
+            # regulator also here)
+            continue
         if key == "run_current" and _finite(a) and _finite(b):
             # the current is stored rounded to the register's resolution
             if abs(a - b) <= 0.02 * max(abs(a), 1e-6):

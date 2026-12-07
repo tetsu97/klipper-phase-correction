@@ -23,8 +23,14 @@
 #   the host's time), so two runs of the same G-code differ in step times
 #   and, after homing, in step counts.
 #   On and zero may differ by a few step pairs where the correction is
-#   finer than a microstep (64/256 microsteps): the net travel must agree,
-#   and the delta is taken up to the first differing direction change.
+#   finer than a microstep (64/256 microsteps), or where it moves a
+#   turnaround across a microstep boundary (the correction applies down to
+#   0.5 mm/s since 0.13.1: one step further out and one more back): the net
+#   travel and the number of direction changes must agree.  With the same
+#   direction changes the delta is taken per stretch between them (paired
+#   at the offset where the step times agree best, the extra step of a
+#   turnaround left out), otherwise up to the first differing direction
+#   change.
 #   USTEPS=256: the same with 256 microsteps on X/Y (the decoder keeps
 #   every step of all eight runs: several GB for "is", too much for a Pi)
 #   MEM_MB: memory limit of the decoder (default 60 % of the RAM), so that
@@ -136,6 +142,34 @@ def load(n):
                          text=True, cwd=kdir).stdout
     return steps.steps(out)       # {pin: [(clock, dir)]}
 us = 1e6 / steps.clock_freq(dct)
+def stretches(d):
+    """[(start, end)] of the stretches of equal direction."""
+    out, a = [], 0
+    for i in range(1, len(d) + 1):
+        if i == len(d) or d[i] != d[a]:
+            out.append((a, i))
+            a = i
+    return out
+def align(x, y, c):
+    """Pairs of x, y: up to c steps, or per stretch ((sx, sy)).  A stretch
+    that is longer has its extra steps at either end (a turnaround moved
+    across a microstep boundary: before or after it): it is paired at the
+    offset where the step times agree best."""
+    if not isinstance(c, tuple):
+        return x[:c], y[:c]
+    px, py = [], []
+    for (a, b), (cc, d) in zip(*c):
+        n = min(b - a, d - cc)
+        best = None
+        for sh in range(abs((b - a) - (d - cc)) + 1):
+            ox, oy = (sh, 0) if b - a >= d - cc else (0, sh)
+            cost = sum(abs(x[a + ox + k] - y[cc + oy + k]) for k in range(n))
+            if best is None or cost < best[0]:
+                best = (cost, ox, oy)
+        _, ox, oy = best
+        px += x[a + ox:a + ox + n]
+        py += y[cc + oy:cc + oy + n]
+    return px, py
 # batch mode: the print time after homing / a long flush follows the wall
 # clock, so runs of these tests are not comparable with each other
 PER_RUN_ONLY = {"home", "res"}
@@ -204,6 +238,20 @@ for t in tests:
             if len(x) == len(y):
                 cut.append(len(x))
                 continue
+            sx, sy = stretches(dirs[nx][pin]), stretches(dirs[ny][pin])
+            extra = abs(len(x) - len(y))
+            if len(sx) == len(sy) and extra <= max(8, len(y) // 50000) \
+                    and all(abs((b - a) - (d - c)) <= 2
+                            for (a, b), (c, d) in zip(sx, sy)):
+                # the same direction changes, each stretch within a step
+                # or two: a turnaround moved across a microstep boundary
+                moved = sum((b - a) != (d - c)
+                            for (a, b), (c, d) in zip(sx, sy))
+                print("note: %s %s %s: %d extra steps at %d turnarounds "
+                      "(same direction changes), delta per stretch"
+                      % (t, nx, pin, len(x) - len(y), moved))
+                cut.append((sx, sy))
+                continue
             # a few step pairs where the shift is finer than a microstep
             # (the net travel was checked above): compare up to the first
             # differing direction change
@@ -224,8 +272,8 @@ for t in tests:
             cut.append(k)
         if cut is None:
             continue
-        aon, aoff = aon[:cut[0]], aoff[:cut[0]]
-        bon, boff = bon[:cut[1]], boff[:cut[1]]
+        aon, aoff = align(aon, aoff, cut[0])
+        bon, boff = align(bon, boff, cut[1])
         da = [(x - y) * us for x, y in zip(aon, aoff)]
         db = [(x - y) * us for x, y in zip(bon, boff)]
         rms = lambda d: math.sqrt(sum(x * x for x in d) / max(1, len(d)))

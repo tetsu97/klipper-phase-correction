@@ -25,13 +25,27 @@ class Mslut(unittest.TestCase):
         self.assertEqual(mslut.problems(mslut.DEFAULT), [])
         self.assertEqual(mslut.target(), y)
 
+    # black2 [tmc5160 stepper_x] register image as installed in printer.cfg
+    # (the encoder of 2026-12-03), frozen: the reads below were taken with
+    # exactly these registers
+    BLACK2_X = {"mslut0": 2867508692, "mslut1": 1251302570,
+                "mslut2": 608766249, "mslut3": 1065474,
+                "mslut4": 4227856384, "mslut5": 3048961917,
+                "mslut6": 1495881046, "mslut7": 4211234, "w0": 2, "w1": 1,
+                "w2": 1, "w3": 1, "x1": 138, "x2": 255, "x3": 255,
+                "start_sin": 0, "start_sin90": 247}
+
     def test_mscuract_reads(self):
-        # black2 TMC5160 with the table of {4: 0.011878} loaded
-        # (direct-20261203-204209.json): MSCNT -> (sine, cosine) coil
-        f, _ = mslut.table({4: 0.011878})
-        for mscnt, want in ((1002, (-34, 245)), (130, (177, 172)),
-                            (126, (173, 176))):
-            self.assertEqual(mslut.current(f, mscnt), want, mscnt)
+        # DUMP_TMC MSCNT / MSCURACT at settled positions over a whole
+        # period (black2, 2026-12-07): MSCNT -> (cur_a, cur_b)
+        f = self.BLACK2_X
+        self.assertEqual(mslut.problems(f), [])
+        for mscnt, a, b in ((10, 16, 246), (106, 151, 195), (218, 239, 58),
+                            (314, 230, -90), (410, 145, -200),
+                            (522, -17, -247), (618, -152, -196),
+                            (730, -240, -59), (810, -239, 65),
+                            (918, -151, 196), (1002, -34, 245)):
+            self.assertEqual(mslut.current(f, mscnt), (a, b), mscnt)
 
     def test_default_currents(self):
         # the power-on wave: -Q-1 for the negative half, mirrored quarters

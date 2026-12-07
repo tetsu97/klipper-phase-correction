@@ -186,7 +186,8 @@ def _refit_one(store, report, model, n, hs, mine, nt, fp, group):
         store.tables[n][d][h] for d in DIRS)]
     if kept:
         cur = (store.provenance[n] or {}).get("fingerprint")
-        if not fp or not cur or profiles.fingerprint_diff(cur, fp):
+        if not fp or not cur or profiles.fingerprint_diff(cur, fp,
+                                                             both=True):
             raise ProfileError(
                 "%s: the report has no %s, and the current tables of "
                 "these harmonics come from another driver setup - "

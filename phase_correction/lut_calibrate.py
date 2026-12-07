@@ -45,22 +45,30 @@ H = 4
 
 
 def sensorless(pc, name):
-    """True if the rail of this stepper homes on the driver's StallGuard
-    (endstop_pin: tmc...:virtual_endstop in its section or the rail's
-    first one, e.g. stepper_x for stepper_x1)."""
+    """True if this stepper's own driver is a homing endstop
+    (endstop_pin: tmc5160_stepper_x:virtual_endstop in any section: its
+    rail, or a [carriage ...] of generic_cartesian)."""
     try:
         settings = pc.printer.lookup_object("configfile").get_status(
             pc.reactor.monotonic())["settings"]
     except Exception:
         return False
-    base = name.rstrip("0123456789")
-    for sec in (name, base):
-        pin = str(settings.get(sec, {}).get("endstop_pin", ""))
-        # the driver's own pin only (not probe:z_virtual_endstop)
-        if pin.lstrip("^~!").startswith("tmc") and \
-                "virtual_endstop" in pin:
+    st = getattr(pc, "steppers", {}).get(name)
+    # Klipper names the pin chip <driver>_<last word of the section>
+    chip = "%s_%s:virtual_endstop" % (
+        st.driver_name() if st is not None else "", name.split()[-1])
+    for sec in settings.values():
+        pin = str(sec.get("endstop_pin", "")).lstrip("^~!").strip()
+        if pin.endswith(chip) and pin.startswith("tmc"):
             return True
     return False
+
+
+def sg_option(driver):
+    """The config option that sets this driver's StallGuard threshold."""
+    return {"tmc2209": "driver_SGTHRS", "tmc2226": "driver_SGTHRS",
+            "tmc2240": "driver_SG4_THRS (or driver_SGT with sg4 off)",
+            "tmc5262": "driver_SG4_THRS"}.get(driver, "driver_SGT")
 
 
 def weighted_median(xs, ws):
@@ -121,11 +129,13 @@ class LutCalibration(Runner):
                          {H: c - self.step}]
             xs = [LutActuator.offset_of(mslut.table(t)[0] if t else orig)[H]
                   for t in probes[n]]
-            if max(xs) - min(xs) < self.step:
+            xs.sort()
+            if min(b - a for a, b in zip(xs, xs[1:])) < self.step / 2.0:
                 raise self.gcmd.error(
                     "%s: STEP=%g gives tables that differ by only %.1f mrad "
                     "after rounding - use a larger STEP" % (
-                        n, self.step, 1000 * (max(xs) - min(xs))))
+                        n, self.step, 1000 * min(
+                            b - a for a, b in zip(xs, xs[1:]))))
         # only speeds where the accelerometer sees H4
         plans = {n: [(v, dl) for v, dl in self.speeds_for(
             self.motors[n], self.given_speeds, [f / H for f in LUT_F4])
@@ -172,6 +182,7 @@ class LutCalibration(Runner):
                                                     float(np.median(noise))))
                 pc.idle()
                 lut.restore(n)
+                self.reseed_restored(m)
             self.check_stop()
             ok = True
         finally:
@@ -209,9 +220,11 @@ class LutCalibration(Runner):
                 "%s home%s sensorless: a custom table stays in the driver "
                 "while homing and changes the StallGuard reading - after "
                 "putting the lines in, home with a hand on the power switch "
-                "and adjust driver_SGT / driver_SGTHRS if it triggers too "
-                "early or not at all" % (", ".join(homing),
-                                         "s" if len(homing) == 1 else ""))
+                "and adjust %s if it triggers too early or not at all" % (
+                    ", ".join(homing), "s" if len(homing) == 1 else "",
+                    "; ".join(sorted(set(
+                        sg_option(pc.steppers[n].driver_name())
+                        for n in homing)))))
         lines.append("report %s - nothing was changed; put the lines in "
                      "printer.cfg, restart, then PHASE_CORRECTION_CALIBRATE"
                      % path)

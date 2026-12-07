@@ -68,8 +68,10 @@ class DriverNotes(unittest.TestCase):
         self.assertIn("driver_TBL: 2", notes(st)[0])
         auto = notes(fake("tmc2209", {"toff": 1, "tbl": 1}, autotune=True))
         self.assertIn("[autotune_tmc stepper_x]", auto[0])
-        # the 2660 has its own blank time rule
-        self.assertEqual(notes(fake("tmc2660", {"toff": 1, "tbl": 0})), [])
+        # the 2660: TOFF=1 needs >=24 blank clocks, TBL>=1
+        self.assertIn("TBL>=1", notes(fake("tmc2660", {"toff": 1,
+                                                       "tbl": 0}))[0])
+        self.assertEqual(notes(fake("tmc2660", {"toff": 1, "tbl": 1})), [])
 
     def test_multistep_filter_with_dedge(self):
         st = fake("tmc2209", {"toff": 3, "tbl": 2, "multistep_filt": 1,
@@ -128,6 +130,12 @@ class CurrentSource(unittest.TestCase):
         self.assertEqual(m.current_source(fake("tmc2660", {
             "se": 0, "cs": 31}).tmc), ("REG", "se", "cs"))
         self.assertIsNone(m.current_source(fake("tmc2208", {}).tmc))
+
+    def test_cs_from_mode_read(self):
+        # DRV_STATUS read for the mode also yields CS_ACTUAL (2208/2209)
+        m = self.measure
+        self.assertEqual(m.current_source(fake("tmc2209", {
+            "cs_actual": 0, "irun": 31, "stealth": 0}).tmc)[0], "DRV_STATUS")
 
     def test_coolstep_possible(self):
         m = self.measure

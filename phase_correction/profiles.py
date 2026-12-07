@@ -479,13 +479,19 @@ STEALTH_ONLY = ("sg4_angle_offset", "cur_p", "cur_i", "angle_p", "angle_i")
 NOT_COMPARED = ("dedge",)
 
 
-def fingerprint_diff(saved, now):
+def fingerprint_diff(saved, now, both=False):
     """Differences that invalidate a calibration ([] = compatible).
     Keys the calibrating plugin version did not record are skipped (later
-    versions may record more)."""
+    versions may record more).  both: two saved fingerprints (REFIT: the
+    current provenance against an older report) - a key missing on either
+    side is skipped."""
     diffs = []
     spread = not saved.get("en_pwm_mode") and not now.get("en_pwm_mode")
     for key in sorted(saved):
+        if both and key not in now:
+            # not recorded by the other version; the driver itself is
+            # compared
+            continue
         a, b = saved.get(key), now.get(key)
         if key in NOT_COMPARED:
             continue

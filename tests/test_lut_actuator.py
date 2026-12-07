@@ -140,19 +140,6 @@ class Lut(unittest.TestCase):
         finally:
             del REGS["offset_sin90"]
 
-    def test_seed_offset(self):
-        act = actuators.LutActuator(self.pc, ["x"])
-        act.apply_offset("x", {4: 0.012, "sin90": -3, "sin": 2})
-        f, _ = mslut.table({4: 0.012})
-        self.assertEqual(self.tmc.fields.get_field("start_sin90"),
-                         f["start_sin90"] - 3)
-        self.assertEqual(self.tmc.fields.get_field("start_sin"), 2)
-        with self.assertRaises(ValueError):
-            act.apply_offset("x", {"sin": -1})       # START_SIN is 0
-        with self.assertRaises(ValueError):
-            act.apply_offset("x", {"sin90": 9})
-        act.restore("x")
-
 
 @unittest.skipIf(numpy is None, "numpy needed")
 class Sensorless(unittest.TestCase):
@@ -161,14 +148,21 @@ class Sensorless(unittest.TestCase):
         settings = {"stepper_x": {"endstop_pin":
                                   "tmc5160_stepper_x:virtual_endstop"},
                     "stepper_y": {"endstop_pin": "^PG10"},
-                    "stepper_z": {"endstop_pin": "probe:z_virtual_endstop"}}
+                    "stepper_z": {"endstop_pin": "probe:z_virtual_endstop"},
+                    # generic_cartesian: the carriage homes on stepper a
+                    "carriage x": {"endstop_pin": "tmc5160_a:virtual_endstop"}}
         cf = types.SimpleNamespace(
             get_status=lambda t: {"settings": settings})
         pc = types.SimpleNamespace(
             printer=types.SimpleNamespace(lookup_object=lambda n: cf),
-            reactor=types.SimpleNamespace(monotonic=lambda: 0.0))
+            reactor=types.SimpleNamespace(monotonic=lambda: 0.0),
+            steppers={"stepper a": types.SimpleNamespace(
+                driver_name=lambda: "tmc5160")})
         self.assertTrue(lut_calibrate.sensorless(pc, "stepper_x"))
-        self.assertTrue(lut_calibrate.sensorless(pc, "stepper_x1"))
+        self.assertTrue(lut_calibrate.sensorless(pc, "stepper a"))
+        # an AWD partner's own driver is not the endstop
+        self.assertFalse(lut_calibrate.sensorless(pc, "stepper_x1"))
+        self.assertEqual(lut_calibrate.sg_option("tmc2209"), "driver_SGTHRS")
         self.assertFalse(lut_calibrate.sensorless(pc, "stepper_y"))
         self.assertFalse(lut_calibrate.sensorless(pc, "stepper_z1"))
 

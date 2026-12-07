@@ -1007,6 +1007,35 @@ class Runner:
         if first is not None and raising:
             raise first
 
+    def reseed(self, m, start, sgn, span):
+        """Move motor m from start over span (toolhead mm along its
+        direction) and back: more than a whole electrical period, so the
+        driver passes MSCNT 0 and reloads START_SIN / START_SIN90 (after a
+        table write the coil currents are off until then).  A dwell at
+        each end lets a shaped move reach its endpoint (input shaping
+        smooths a short reversing move below its nominal length)."""
+        th, u = self.toolhead, m.u[:2]
+        p = start + u * sgn * span
+        for q in (start, p, start):
+            th.manual_move([float(q[0]), float(q[1]), None],
+                           self.travel_speed)
+            th.dwell(SETTLE_TRAVEL)
+        th.wait_moves()
+        unseeded = getattr(self.pc, "lut_unseeded", None)
+        if unseeded:
+            unseeded.difference_update(m.members)
+
+    def reseed_restored(self, m):
+        """After restoring a motor's table at the end of a measurement:
+        pass MSCNT 0 around the centre, so the original currents are back
+        before the printer is handed over."""
+        span = min(CROSS_PERIODS * m.period,
+                   getattr(self, "last_delta", 0.0) / 2.0)
+        if span <= 0:
+            return
+        c = self.center[:2]
+        self.reseed(m, c - m.u[:2] * span / 2.0, 1, span)
+
     def cruise(self, m, v, sgn, delta, tag=None):
         """Constant speed cruise of motor m at v (motor mm/s).  tag: what
         the caller measured (kept with the raw data, RAW=1)."""
@@ -1016,17 +1045,11 @@ class Runner:
         s0 = c - u * sgn * delta / 2.0
         s1 = c + u * sgn * delta / 2.0
         th = self.toolhead
+        self.last_delta = delta
         unseeded = getattr(self.pc, "lut_unseeded", None)
         if unseeded and unseeded & set(m.members):
-            # a rewritten table: move the motor over more than a whole
-            # electrical period (it passes MSCNT 0, where the driver
-            # reloads the table) inside this stroke, before measuring
-            th.manual_move([float(s0[0]), float(s0[1]), None],
-                           self.travel_speed)
-            p = s0 + u * sgn * min(delta, CROSS_PERIODS * m.period)
-            th.manual_move([float(p[0]), float(p[1]), None],
-                           self.travel_speed)
-            unseeded.difference_update(m.members)
+            # a rewritten table: pass MSCNT 0 inside this stroke first
+            self.reseed(m, s0, sgn, min(delta, CROSS_PERIODS * m.period))
         # no travel when the toolhead is already there (the previous stroke
         # ended at this start: + and - points measured in turn)
         th.manual_move([float(s0[0]), float(s0[1]), None], self.travel_speed)
@@ -1118,9 +1141,13 @@ class Runner:
                 except self.printer.command_error:
                     return reactor.NEVER
                 now = reactor.monotonic()
+                # CS_ACTUAL also from a mode read of the same register
+                # (a SPREAD pin can put a TMC2209 into stealthChop with
+                # CoolStep while en_spreadcycle says otherwise)
                 pts.append((
                     mcu.estimated_print_time(now),
-                    tmc.fields.get_field(src[1], val) if cool else None,
+                    tmc.fields.get_field(src[1], val)
+                    if src is not None and src[0] == reg else None,
                     tmc.fields.get_field("stealth", val)
                     if mode and tmc.fields.lookup_register("stealth") == reg
                     else None))

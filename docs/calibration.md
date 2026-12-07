@@ -500,7 +500,7 @@ How to read the numbers:
 | `h1+h2`, `h4`, ... | the loaded tables, only these harmonics (ablation) |
 | `zero` | a negligible correction (1e-5 rad): only the finer step compression of a corrected motor, no correction |
 | `file:NAME` | the tables of another profile file in the results directory, e.g. one written by `PHASE_CORRECTION_REFIT OUT=`. The file needs tables for every verified motor (use `STEPPER=` for a one-motor file); a file calibrated on another driver setup is refused unless `FORCE=1` |
-| `lut:h4=E` / `lut:h4=E+h8=F` | experimental, drivers with `lut_static` (TMC5160/2160/5262/2130/2240): correction off, the driver's microstep table (MSLUT) gets Klipper's **default** table plus `E·sin(4θ)` (+ `F·sin(8θ)`) rad. Absolute, not added to a custom table already in `printer.cfg`; `lut:h4=0` is the stock table. Written at run time only for this arm and restored afterwards. \|E\| ≤ 0.05 rad; the table resolution is ~4 mrad. To keep a table, use `PHASE_CORRECTION_CALIBRATE_LUT`. `+sin90=N` / `+sin=N` (integer, \|N\| ≤ 8) also move `START_SIN90` / `START_SIN` by N: a DC offset of N LSB on that coil over the whole period (~4 mrad of H1 per LSB), research only; `START_SIN` is 0 by default and cannot go below |
+| `lut:h4=E` / `lut:h4=E+h8=F` | experimental, drivers with `lut_static` (TMC5160/2160/5262/2130/2240): correction off, the driver's microstep table (MSLUT) gets Klipper's **default** table plus `E·sin(4θ)` (+ `F·sin(8θ)`) rad. Absolute, not added to a custom table already in `printer.cfg`; `lut:h4=0` is the stock table. Written at run time only for this arm and restored afterwards. \|E\| ≤ 0.05 rad; the table resolution is ~4 mrad. To keep a table, use `PHASE_CORRECTION_CALIBRATE_LUT`. |
 
 Example: `PHASE_CORRECTION_VERIFY ARMS=off,on,file:static.json` compares the
 table and the static model against no correction in one run. In the report
@@ -574,7 +574,11 @@ squares, combined over the points. About 2–3 minutes per motor. The motion
 is the same as for the calibration. The driver takes over a rewritten
 table fully only after passing MSCNT 0, so after every table change the
 motor first moves over a little more than one electrical period inside the
-stroke before it is measured (also in `lut:` verification arms).
+stroke before it is measured (also in `lut:` verification arms), with a
+short stop at each end so input shaping cannot cut the move short. After
+the original table is written back at the end, the motor makes the same
+move around the centre, so the printer gets the original currents back
+before the next print.
 
 It **changes nothing permanently**: the driver's table is rewritten during
 the measurement and restored at the end (after an emergency stop in the
@@ -597,7 +601,9 @@ the previous driver lines and restart Klipper.
 plugin only mutes the step-timing correction there), and a different
 current wave changes the StallGuard reading. After installing a table on an
 axis that homes sensorless, home once with a hand on the power switch and
-adjust `driver_SGT` (or `driver_SGTHRS`) if it triggers too early or not at
+adjust the StallGuard threshold (`driver_SGTHRS` on TMC2209, `driver_SGT`
+on TMC2130/5160, `driver_SG4_THRS` on TMC2240 with StallGuard4; the
+console names it) if it triggers too early or not at
 all. The command reminds you when the motor's `endstop_pin` is a
 `virtual_endstop`.
 
@@ -635,7 +641,9 @@ phase), and at 8–10 mm/s H4 got 3–10 times larger with every seed offset
 distorts the current at low speed). Overall −8 %, `START_SIN90` ±3 +19 % and
 +50 %. The step-timing correction handles H1 per direction already, and the
 low speeds are the reason for a table in the driver, so the plugin does not
-write seeds; `+sin=N` / `+sin90=N` in `lut:` arms remain for research.
+write seeds (the `+sin=N` / `+sin90=N` arms of that test were removed
+again: a seed offset stays in the driver until the motor next passes
+MSCNT 0).
 
 ## PHASE_CORRECTION_LIVE
 

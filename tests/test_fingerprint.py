@@ -92,7 +92,8 @@ class StealthOnly(unittest.TestCase):
         self.assertEqual(profiles.fingerprint_diff(saved, now), [])
 
     def test_regulator_counts_in_stealthchop(self):
-        r = dict(REGS, en_pwm_mode=1, sg4_angle_offset=1, **self.PI)
+        r = dict(REGS, en_pwm_mode=1, tpwmthrs=117, sg4_angle_offset=1,
+                 **self.PI)
         saved = fp(r, "tmc2240")
         self.assertEqual(saved["sg4_angle_offset"], 1)
         now = fp(dict(r, sg4_angle_offset=0), "tmc2240")
@@ -104,6 +105,27 @@ class StealthOnly(unittest.TestCase):
         saved = fp(r, "tmc5262")
         now = fp(dict(r, cur_p=32), "tmc5262")
         self.assertIn("cur_p 64->32", profiles.fingerprint_diff(saved, now))
+
+    def test_sg4_only_with_a_switch(self):
+        # stealthChop at every speed (TPWMTHRS 0): never switches into
+        # spreadCycle, sg4_angle_offset does nothing
+        r = dict(REGS, en_pwm_mode=1, tpwmthrs=0, sg4_angle_offset=1)
+        self.assertNotIn("sg4_angle_offset", fp(r, "tmc2240"))
+        r = dict(r, tpwmthrs=117)
+        self.assertIn("sg4_angle_offset", fp(r, "tmc2240"))
+
+    def test_older_report_missing_keys(self):
+        # REFIT compares the current provenance against an older report:
+        # keys the report never recorded are not differences
+        now = fp(dict(REGS, multistep_filt=1), "tmc2209")
+        old = dict(now)
+        del old["multistep_filt"]
+        self.assertEqual(profiles.fingerprint_diff(now, old, both=True), [])
+        self.assertEqual(profiles.fingerprint_diff(old, now, both=True), [])
+        self.assertTrue(profiles.fingerprint_diff(
+            now, dict(now, multistep_filt=0), both=True))
+        # the live check keeps a key the driver no longer reports
+        self.assertTrue(profiles.fingerprint_diff(now, old))
 
     def test_filter_recorded_edges_not(self):
         f = fp(dict(REGS, multistep_filt=1, dedge=1), "tmc2209")

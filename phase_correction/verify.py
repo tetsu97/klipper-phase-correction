@@ -141,20 +141,10 @@ class Verification(Runner):
         try:
             for part in arm[4:].split("+"):
                 k, v = part.split("=")
-                k = k.strip().lower()
-                if k in mslut.SEEDS:
-                    eps[k] = int(v)      # START_SIN(90) offset, LSB
-                else:
-                    eps[int(k.lstrip("h"))] = float(v)
+                eps[int(k.strip().lower().lstrip("h"))] = float(v)
         except ValueError:
-            raise gcmd.error("ARMS %s: use lut:h4=0.008[+h8=-0.002]"
-                             "[+sin90=-2]" % arm)
-        harm, seeds = mslut.split_seeds(eps)
-        try:
-            mslut.with_seeds(mslut.DEFAULT, seeds)
-        except ValueError as e:
-            raise gcmd.error("ARMS %s: %s" % (arm, e))
-        for h, e in harm.items():
+            raise gcmd.error("ARMS %s: use lut:h4=0.008[+h8=-0.002]" % arm)
+        for h, e in eps.items():
             if h not in mslut.LUT_HARMONICS:
                 raise gcmd.error("ARMS %s: the driver table can only carry "
                                  "H4/H8" % arm)
@@ -461,7 +451,7 @@ class Verification(Runner):
             for n in self.names:
                 for arm, eps in self.luts.items():
                     try:
-                        mslut.table(mslut.split_seeds(eps)[0])
+                        mslut.table(eps)
                     except ValueError as e:
                         raise self.gcmd.error("ARMS %s: %s" % (arm, e))
         plans = {n: self.speeds_for(
@@ -567,6 +557,13 @@ class Verification(Runner):
                                 "band": round(row["disp_band"], 3)})
                     self.info("%s repeat %d/%d done" % (m.label, rep + 1,
                                                         self.repeats))
+                if self.lut_act is not None:
+                    # the original table, live before the printer is used
+                    pc.idle()
+                    for n in m.members:
+                        if n in self.names:
+                            self.lut_act.restore(n)
+                    self.reseed_restored(m)
             ok = True
         finally:
             def restore():

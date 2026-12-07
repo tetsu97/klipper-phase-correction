@@ -63,7 +63,8 @@
 * **Profile check (fingerprint) extended:** `multistep_filt`,
   the TMC2130/2660 chopper fields `rndtf`, `hdec`, `sync`, `vsense` (not on
   the 2660, where the idle current switches it), and, only while
-  stealthChop can run, the TMC2240's `sg4_angle_offset` and the TMC5262's
+  stealthChop can run, the TMC2240's `sg4_angle_offset` (only with a
+  threshold, where the driver can switch into spreadCycle) and the TMC5262's
   regulator gains. The 5262 gains are ignored in spreadCycle, also in
   older profiles: Klipper PR #7408 would set them there, where they do
   nothing, and that would have switched every 5262 calibration off.
@@ -76,12 +77,21 @@
   `[autotune_tmc ...]` when autotune is loaded.
 * The CoolStep current check counts CoolStep as active only with a
   `coolstep_threshold` (TCOOLTHRS > 0); without it the fast current
-  polling stays off.
+  polling stays off. A mode read of `DRV_STATUS` keeps its `CS_ACTUAL`
+  too. The TOFF=1 note also covers the TMC2660 (`TBL` 0 is below its 24
+  clocks).
 * `PHASE_CORRECTION_CALIBRATE_LUT` measures the installed table as the
   centre again when it is a consistent table without H8 (the result's
   "now" is what the printer has; otherwise the console says the centre was
-  re-encoded), and its sensorless-homing warning no longer fires for a
-  probe's `z_virtual_endstop`.
+  re-encoded); three probes that round to two different tables are
+  refused. Its sensorless-homing warning looks for the motor's own driver
+  pin in any section (also `[carriage ...]` of generic_cartesian, no longer
+  a probe's `z_virtual_endstop` or an AWD partner) and names the
+  StallGuard option of that driver (`driver_SG4_THRS` on the TMC2240).
+* After `CALIBRATE_LUT` and `lut:` verification arms the motor passes
+  MSCNT 0 once more with the restored table before the printer is handed
+  back; the moves over MSCNT 0 stop briefly at each end (a shaped short
+  reversing move fell short of one electrical period).
 * Driver tables (`lut:` arms, `CALIBRATE_LUT`): H4+H8 combinations that
   the table cannot carry within 4 mrad are refused; the fit had returned
   tables up to ~70 mrad off for about one random pair in fifty.

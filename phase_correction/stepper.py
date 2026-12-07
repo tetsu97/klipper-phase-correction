@@ -470,6 +470,10 @@ class CorrectedStepper:
                     fp[f] = fields.get_field(f)
             if fp.get("en_pwm_mode"):
                 for f in FP_STEALTH_FIELDS:
+                    # sg4_angle_offset acts when switching into spreadCycle:
+                    # not with stealthChop at every speed (TPWMTHRS 0)
+                    if f == "sg4_angle_offset" and not fp.get("tpwmthrs"):
+                        continue
                     if has_field(self.tmc, f):
                         fp[f] = fields.get_field(f)
             if (fp.get("vhighfs") or fp.get("vhighchm")) and has_field(
@@ -510,13 +514,16 @@ class CorrectedStepper:
             # disabled without an enable pin: the configured value
             helper = getattr(self.tmc.get_phase_offset, "__self__", None)
             toff = getattr(helper, "toff", None) or toff
-        if name != "tmc2660" and toff == 1 and tbl is not None and tbl < 2:
+        # TOFF=1 needs TBL>=2 (2660: >=24 clocks, TBL>=1)
+        if toff == 1 and tbl is not None and tbl < (
+                1 if name == "tmc2660" else 2):
             pc = getattr(self, "pc", None)
             auto = pc is not None and pc.printer.lookup_object(
                 "autotune_tmc " + self.name, None) is not None
             out.append("TOFF=1 with TBL=%d: the data sheet allows TOFF=1 "
-                       "only with TBL>=2 - %s and recalibrate" % (
-                           tbl, "set tbl: 2 in [autotune_tmc %s] (autotune "
+                       "only with TBL>=%d - %s and recalibrate" % (
+                           tbl, 1 if name == "tmc2660" else 2,
+                           "set tbl: 2 in [autotune_tmc %s] (autotune "
                            "rewrites the driver section at every start)"
                            % self.name if auto else
                            "set driver_TBL: 2 or driver_TOFF: 3"))

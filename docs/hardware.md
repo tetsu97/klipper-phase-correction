@@ -358,7 +358,9 @@ but the plugin moves steps and goes through that path.
     a Pi 4 and `high_precision_step_compress` hit it; `compression_error:
     0.000005` and dropping H8 are the levers today.
   * Prefer USB to CAN for an MCU with corrected motors: CAN carries far
-    fewer messages per second ([link budget](#link-budget)).
+    fewer messages per second ([link budget](#link-budget)); the link
+    guard coarsens the compression while the link cannot keep up instead
+    of a shutdown ([troubleshooting](troubleshooting.md#while-printing)).
   * Slow MCUs (STM32F103, RP2040 at high microsteps) should watch
     `klippy.log` for `Timer too close`.
 * **High microstep counts (256):** up to 0.13.0-beta.5 the correction

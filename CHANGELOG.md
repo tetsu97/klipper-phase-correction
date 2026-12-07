@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+* **Fix: `Timer too close` on CAN at 130-260 mm/s (link guard).** The fine
+  step compression of corrected motors makes the host send 20-40x the stock
+  step data with H4 in the profile; on a CoreXY that is 35-45 KB/s per
+  MCU, more than a 1 Mbit/s CAN bus carries through an MCP2515 HAT
+  (~33 KB/s). Bed mesh travel and infill in that band shut the printer
+  down. A new link guard watches each MCU with corrected motors (host send
+  backlog, and on CAN the data rate against `link_budget`, default 28 KB/s
+  per Mbit/s) and coarsens their compression, up to the stock 25 us, only
+  while the link cannot keep up; it comes back down when the load drops.
+  Replayed on a CoreXY profile with H1/H2/H4 at 150 mm/s: 36 -> 24 KB/s at
+  5.3 us, ~85 % of the shift kept. On the printer that reported it
+  (Octopus H723 on an MCP2515 HAT): bed mesh and a 96 min print with no
+  shutdown, the correction at 3 us or finer for 85 % of the print. New
+  options `link_guard` and `link_budget`; `PHASE_CORRECTION_STATUS` shows
+  the guard.
 * **Full correction from 2.4 mm/s instead of 10 mm/s.** The fade-in at
   low speed now runs from 0.625 to 3 Hz electrical (0.5 to 2.4 mm/s at a
   0.8 mm period, was 2.5 to 12.5 Hz), and the direction tables blend

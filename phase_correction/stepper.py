@@ -382,7 +382,7 @@ class CorrectedStepper:
             self.attached = True
             self.pushed = None
             self.pushed_mute = None
-            self.set_max_error(self.pc.compression_error)
+            self.set_max_error(self.pc.link_error(self))
             rescan = True
         if self.plib.phase_sk_presync(self.wrapper):
             rescan = True

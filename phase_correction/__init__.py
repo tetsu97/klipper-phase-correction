@@ -22,8 +22,8 @@ import logging
 import os
 import time
 
-from . import (accel, core, groups, models, plots, profiles, prompt,
-               settings, speeds, tables)
+from . import (accel, core, groups, linkguard, models, plots, profiles,
+               prompt, settings, speeds, tables)
 from .actuators import capabilities
 from .plain import plain
 from .webhook import safe_webhook
@@ -90,6 +90,17 @@ class PhaseCorrection:
         self.compression_error = config.getfloat(
             "compression_error", 0.000002, minval=0.0000005,
             maxval=STOCK_MAX_ERROR)
+        # the link guard raises the tolerance up to this when an MCU's link
+        # cannot carry the corrected step stream (linkguard.py)
+        self.max_compression_error = STOCK_MAX_ERROR
+        try:
+            self.link_budget = linkguard.parse_budget(
+                config.get("link_budget", "auto"))
+        except ValueError as e:
+            raise config.error("phase_correction: %s" % e)
+        self.link_guard_on = config.getboolean("link_guard", True)
+        self._fileconfig = config.fileconfig
+        self.guard = None
         self.auto_enable = config.getboolean("auto_enable", True)
         # default next to printer.cfg, so multiple instances stay separate
         cfg_dir = os.path.dirname(os.path.abspath(os.path.expanduser(
@@ -468,6 +479,15 @@ class PhaseCorrection:
         self._orig_check_windows = orig_check
         self.mq.check_step_generation_scan_windows = check_windows
         self._find_groups()
+        if self.link_guard_on:
+            self.guard = linkguard.LinkGuard(self, self.link_budget)
+            self.guard.setup()
+            for name, g in self.guard.guards.items():
+                logging.info("phase_correction: link guard on MCU '%s': "
+                             "budget %s, tolerance %.1f..%.1f us", name,
+                             "%.1f KB/s" % (g.budget / 1000.0) if g.budget
+                             else "none (backlog only)",
+                             g.base * 1e6, g.max * 1e6)
         # a bad or missing profile must never stop klippy from starting
         try:
             self._load_profile(missing_ok=True)
@@ -800,6 +820,32 @@ class PhaseCorrection:
                 rescan = True
         if rescan:
             self._orig_check_windows()
+        if self.guard is not None:
+            try:
+                self.guard.update(flush_time)
+            except Exception:
+                # never let the guard break step generation
+                logging.exception("phase_correction: link guard")
+                self.guard = None
+
+    # link guard ------------------------------------------------------------
+    def mcu_is_can(self, mcu_name):
+        """Is this MCU reached over CAN (canbus_uuid in its section)?"""
+        sec = "mcu" if mcu_name == "mcu" else "mcu " + mcu_name
+        try:
+            return self._fileconfig.has_option(sec, "canbus_uuid")
+        except Exception:
+            return False
+
+    def link_error(self, st):
+        """Compression tolerance for a stepper that attaches now."""
+        if self.guard is None:
+            return self.compression_error
+        return self.guard.error_for(st)
+
+    def notify(self, msg):
+        """Console message from a flush callback (not from inside it)."""
+        self.reactor.register_callback(lambda e: self._respond(msg))
 
     # helpers ---------------------------------------------------------------
     def _push(self, name):
@@ -1041,6 +1087,18 @@ class PhaseCorrection:
             " (FORCE)" if self.forced else "", self.profile_path, saved)]
         if self.profile_error:
             lines.append("profile NOT loaded: %s" % self.profile_error)
+        if self.guard is not None:
+            for name, g in sorted(self.guard.guards.items()):
+                lines.append(
+                    "link guard MCU '%s': step compression %.1f us (base %.1f,"
+                    " peak %.1f, %d changes), %.1f KB/s, budget %s, backlog"
+                    " %d B" % (
+                        name, g.error * 1e6, g.base * 1e6,
+                        g.peak_error * 1e6, g.changes, g.rate / 1000.0,
+                        "%.1f KB/s" % (g.budget / 1000.0) if g.budget
+                        else "none (backlog only)", g.backlog))
+        elif not self.link_guard_on:
+            lines.append("link guard off (link_guard: False)")
         frames = self.group_frames()
         for g in self.groups:
             if len(g) > 1:
@@ -1870,6 +1928,7 @@ class PhaseCorrection:
                              if st.reversed],
                 "saved": (self.profile or {}).get("saved"),
                 "broken": self.broken,
+                "link": self.guard.status() if self.guard else {},
                 "progress": self.progress,
                 "recent": self.recent,
                 "live": self.live,

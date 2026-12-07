@@ -319,18 +319,48 @@ causes and lets Moonraker look for an update once:
 
 ## While printing
 
-**`Timer too close` / MCU overload at high speed**
-Raise `compression_error` (for example `0.000005`). This makes the step
-data coarser for the corrected motors at all speeds. Lowering `fade_start`
-and `fade_end` removes the correction at high speed but keeps the fine
-tolerance.
+**`Timer too close` / MCU overload at high speed (link guard)**
+The correction needs the step data of the corrected motors at a fine
+tolerance (`compression_error`, 2 µs). With H4 in the profile a CoreXY
+sends 20-40x the stock amount between about 130 and 260 mm/s: 35-45 KB/s
+for X and Y on one MCU. A CAN bus at 1 Mbit/s carries about 33 KB/s
+through an MCP2515 HAT (the bus is never "1 MB/s" of payload: each 8-byte
+frame costs ~130 bits). When the link falls behind, the host's queue grows
+until a step arrives late and the MCU shuts down with `Timer too close`,
+typically during bed mesh travel or infill at 150-250 mm/s while slower and
+faster moves are fine.
+
+The link guard prevents that: when an MCU's send backlog grows,
+or on CAN the step data exceeds `link_budget`, it coarsens the tolerance of
+the corrected motors on that MCU (log and console: `link ... step
+compression 2.0 -> 5.3 us`) and lowers it again when the load drops. At
+150 mm/s 5 µs still keeps about 85 % of the shift. `PHASE_CORRECTION_STATUS`
+shows the current value, the peak, the number of changes, the rate and the
+send backlog. Normal on a busy CAN link: a few changes per minute between
+2 and ~3.5 µs as the print moves between fast and slow features, and short
+backlog spikes at the start of a move after a pause. Tools that sample
+the send queue once a second (`ready_bytes` in klippy.log `Stats` lines)
+often show 1-3 KB on a busy, healthy link: steps leave the host in a
+chunk per motion flush. The guard reads the queue just before each flush
+(what did not get out in time) and only while the link is busy. If it
+still happens:
+
+* a lower `link_budget` (e.g. `20000`) reacts earlier;
+* `fade_start: 100` / `fade_end: 130` ends the correction below the dense
+  band;
+* run the MCU as USB-CAN bridge or over USB (several MB/s);
+* raise `compression_error` (e.g. `0.000005`) for coarser data at all
+  speeds.
 
 **`Timer too close` a few seconds into long moves at medium speed (CAN)**
 The corrected step data needs more than the link to the MCU carries (an
 SPI CAN HAT: about 33 KB/s). `PHASE_CORRECTION_VERIFY` prints the data
-rate per speed and warns from which speed it gets close; set
-`fade_start`/`fade_end` below that speed, or `compression_error:
-0.00001`, or connect that MCU over USB: [link budget](hardware.md#link-budget).
+rate per speed and warns from which speed it gets close. The link guard
+(`link_guard: True`, the default) coarsens the compression of that MCU's
+motors while its link cannot keep up instead of a shutdown; see the link
+guard entry above. If it still happens, set `fade_start`/`fade_end` below
+that speed, or `compression_error: 0.00001`, or connect that MCU over USB:
+[link budget](hardware.md#link-budget).
 
 ## After an experimental command
 

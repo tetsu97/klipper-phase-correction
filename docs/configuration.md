@@ -128,8 +128,22 @@ steppers: stepper_x, stepper_y
 #   The correction moves each step by (shift / speed): about 60 us at
 #   20 mm/s but only 4-5 us at 280 mm/s, less than the stock tolerance,
 #   which would flatten it at high speed. The finer tolerance makes the
-#   host send about 10x more step data for these motors. Raise it only if
-#   a slow MCU reports "Timer too close".
+#   host send about 10x more step data for these motors (20-40x with H4
+#   at 130-260 mm/s). The link guard (below) raises it by itself while a
+#   link cannot keep up.
+#link_guard: True
+#   Watches the link of every MCU with a corrected motor and coarsens the
+#   step compression of those motors (up to the stock 25 us) while the
+#   link cannot carry the step data, instead of a "Timer too close"
+#   shutdown; it comes back down when the load drops. It reacts to the
+#   host's send backlog on every link, and on CAN also to the data rate
+#   (link_budget). PHASE_CORRECTION_STATUS shows its state. See
+#   troubleshooting.md, "Timer too close".
+#link_budget: auto
+#   Step data rate (bytes/s) the guard keeps each MCU below. auto: 28 KB/s
+#   per Mbit/s of CAN bus speed (CANBUS_FREQUENCY of the firmware) for CAN
+#   MCUs, none for USB/UART (backlog only). A number applies to every MCU
+#   with a corrected motor; 0 = no rate budget (backlog only).
 
 #debug: False
 #   Enables PHASE_CORRECTION_SET / _TABLE / _REF / _DIRECT_TEST (manual

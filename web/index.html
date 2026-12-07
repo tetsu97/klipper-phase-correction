@@ -1490,7 +1490,7 @@ function verNotes(data, n) {
   }
   for (const [mcu, l] of Object.entries((data && data.link) || {})) {
     if (l.warn_from == null) continue;
-    h += `<div class="warnbox"><b>Link to MCU '${esc(mcu)}' (${esc(l.kind)}):</b> from about ${esc(String(l.warn_from))} mm/s the corrected step data needs more than 60 % of what the link carries (about ${esc(String(l.budget_kBs))} KB/s${l.kind === "CAN" ? "; an MCU that is itself the USB-CAN bridge carries more" : ""}). Printing at those speeds can stop with <code>Timer too close</code>. Raise <code>compression_error</code> or lower <code>fade_start</code>/<code>fade_end</code> (<a href="${REPO}/blob/main/docs/hardware.md#link-budget" target="_blank" rel="noopener">link budget</a>).<div class="small muted">${l.speeds.map((v, i) => `${v} mm/s ${l.kBs[i]} KB/s`).join(" · ")}</div></div>`;
+    h += `<div class="warnbox"><b>Link to MCU '${esc(mcu)}' (${esc(l.kind)}):</b> from about ${esc(String(l.warn_from))} mm/s the corrected step data needs more than 60 % of what the link carries (about ${esc(String(l.budget_kBs))} KB/s). Printing at those speeds can stop with <code>Timer too close</code>. Raise <code>compression_error</code> or lower <code>fade_start</code>/<code>fade_end</code> (<a href="${REPO}/blob/main/docs/hardware.md#link-budget" target="_blank" rel="noopener">link budget</a>).<div class="small muted">${l.speeds.map((v, i) => `${v} mm/s ${l.kBs[i]} KB/s`).join(" · ")}</div></div>`;
   }
   return h;
 }

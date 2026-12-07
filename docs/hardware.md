@@ -409,9 +409,9 @@ host→MCU bytes of each stroke, prints what the correction adds per speed
 for each MCU (`link to MCU ...`, all corrected motors on it turning) and
 warns when that passes 60 % of what the link carries (CAN: 30 KB/s
 assumed, USB 500, UART baud / 10). The panel shows the same warning in
-the verification view. An MCU that is itself the USB-CAN bridge carries
-more than the 30 KB/s assumed for CAN, so on such an MCU the warning is
-cautious.
+the verification view. An MCU that is itself the USB-CAN bridge
+(`CANBUS_BRIDGE` in its firmware) talks to the host over USB, not over the
+CAN bus, and counts as USB.
 
 **What to do on a slow link**, in this order:
 

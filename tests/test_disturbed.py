@@ -84,6 +84,10 @@ class Disturbed(unittest.TestCase):
 class Link(unittest.TestCase):
     def test_kind(self):
         self.assertEqual(verify.link_kind({"canbus_uuid": "abc"})[0], "CAN")
+        # black2: the main MCU is the USB-CAN bridge itself
+        self.assertEqual(verify.link_kind({"canbus_uuid": "d7080b765aa8"},
+                                          {"CANBUS_BRIDGE": 1})[0],
+                         "USB-CAN bridge")
         self.assertEqual(verify.link_kind(
             {"serial": "/dev/serial/by-id/usb-Klipper_stm32h723xx-if00"})[0],
             "USB")

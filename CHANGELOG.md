@@ -14,7 +14,8 @@
   the bytes it already measured per stroke into what the correction adds
   per speed for each MCU (`link to MCU ...`, all corrected motors on it
   turning) and warns when that passes 60 % of what the link carries (CAN
-  30 KB/s, USB 500, UART baud / 10): on a CAN link, an SPI CAN HAT in
+  30 KB/s, USB and the USB-CAN bridge MCU itself 500, UART baud / 10): on
+  a CAN link, an SPI CAN HAT in
   particular, the corrected step data at 100-300 mm/s can exceed it and
   stop the printer with `Timer too close` (#26). The panel shows the
   warning; docs/hardware.md has a link budget section with simulated data

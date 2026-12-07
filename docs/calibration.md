@@ -467,7 +467,8 @@ warning.
 
 **Link to the MCU.** From `tx_bytes` the verification prints what the
 correction adds to the host→MCU data per speed for each MCU and warns when
-that gets close to what its link carries ([link budget](hardware.md#link-budget)).
+that gets close to what its link carries ([link budget](hardware.md#link-budget);
+the USB-CAN bridge MCU itself counts as USB).
 
 ![verification example](img/verify-example.png)
 

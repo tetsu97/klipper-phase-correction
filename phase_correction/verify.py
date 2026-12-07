@@ -333,16 +333,22 @@ class Verification(Runner):
         out.update(off_um=float(np.mean(offs)), on_um=float(np.mean(ons)))
         return out
 
-    def link_kind(self, mcu_name):
-        """(kind, KB/s the link carries) of an MCU from its config section:
-        CAN (canbus_uuid), USB (serial over USB), UART (baud / 10)."""
+    def link_kind(self, mcu):
+        """(kind, KB/s the link carries) of an MCU from its config section
+        and firmware constants: CAN (canbus_uuid), USB (serial over USB, or
+        the USB-CAN bridge MCU itself), UART (baud / 10)."""
+        name = mcu.get_name()
         try:
             st = self.printer.lookup_object("configfile").get_status()
-            sec = st["settings"].get("mcu" if mcu_name == "mcu"
-                                     else "mcu " + mcu_name, {})
+            sec = st["settings"].get("mcu" if name == "mcu"
+                                     else "mcu " + name, {})
         except Exception:
             sec = {}
-        return link_kind(sec)
+        try:
+            consts = mcu.get_constants()
+        except Exception:
+            consts = {}
+        return link_kind(sec, consts)
 
     def link_report(self, plans, rows):
         """Host->MCU bytes per second that the correction adds, per MCU and
@@ -350,12 +356,14 @@ class Verification(Runner):
         over the stroke's cruise time, summed over the measured motors on
         that MCU.  {mcu: {kind, budget_kBs, speeds, kBs, warn_from}}"""
         ref = self.arms[0]
-        per_mcu = {}
+        per_mcu, mcus = {}, {}
         for name in self.leaders:
             try:
-                mcu_name = self.motors[name].st.stepper.get_mcu().get_name()
+                mcu = self.motors[name].st.stepper.get_mcu()
+                mcu_name = mcu.get_name()
             except Exception:
                 continue
+            mcus[mcu_name] = mcu
             rates = {}
             for v, delta in plans[name]:
                 tx = {}
@@ -373,7 +381,7 @@ class Verification(Runner):
         for mcu_name, lst in per_mcu.items():
             speeds = sorted(set.intersection(*[set(r) for r in lst]))
             kbs = [round(sum(r[v] for r in lst), 1) for v in speeds]
-            kind, budget = self.link_kind(mcu_name)
+            kind, budget = self.link_kind(mcus[mcu_name])
             warn = [v for v, k in zip(speeds, kbs) if k > LINK_WARN * budget]
             out[mcu_name] = {"kind": kind, "budget_kBs": budget,
                              "speeds": speeds, "kBs": kbs,
@@ -741,13 +749,11 @@ class Verification(Runner):
                 lines.append(
                     "WARNING link to MCU '%s' (%s): from about %g mm/s the "
                     "corrected step data needs more than %d%% of what the "
-                    "link carries%s. Printing at those speeds can stop with "
+                    "link carries. Printing at those speeds can stop with "
                     "'Timer too close'. Raise compression_error or lower "
                     "fade_start/fade_end: docs/hardware.md (link budget)"
                     % (mcu_name, lk["kind"], lk["warn_from"],
-                       100 * LINK_WARN,
-                       " (an MCU that is itself the USB-CAN bridge carries "
-                       "more)" if lk["kind"] == "CAN" else ""))
+                       100 * LINK_WARN))
                 pc.prompt_lines.append(
                     "WARNING: the step data to MCU '%s' gets close to what "
                     "its %s link carries from about %g mm/s - see the console"
@@ -815,9 +821,13 @@ def sweep_curves(rows, name, speeds, hs, arms):
     return out
 
 
-def link_kind(sec):
-    """(kind, KB/s) of an MCU link from its [mcu] settings."""
+def link_kind(sec, consts=None):
+    """(kind, KB/s) of an MCU link from its [mcu] settings and firmware
+    constants.  The USB-CAN bridge MCU has a canbus_uuid too, but its own
+    messages go over USB, not the CAN bus (CANBUS_BRIDGE)."""
     if sec.get("canbus_uuid"):
+        if (consts or {}).get("CANBUS_BRIDGE"):
+            return "USB-CAN bridge", LINK_USB_KBS
         return "CAN", LINK_CAN_KBS
     serial = str(sec.get("serial", ""))
     if "usb" in serial.lower() or "ttyACM" in serial:

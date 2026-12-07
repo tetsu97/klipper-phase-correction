@@ -118,9 +118,6 @@ class PhaseCorrection:
         self.results_root = (None, None) if rel.startswith("..") \
             else ("config", rel)
         self.debug = config.getboolean("debug", False)
-        # colours of the report PNGs (light or dark page)
-        plots.THEME = config.getchoice(
-            "plot_theme", {t: t for t in plots.THEMES}, "light")
         # pop-up with the result after a calibration / verification
         # (action:prompt: Mainsail, Fluidd, KlipperScreen)
         self.end_prompt = config.getboolean("end_prompt", True)
@@ -190,6 +187,10 @@ class PhaseCorrection:
              config.getchoice("vibration_test",
                               {t: t for t in settings.VIBRATION_TOOLS},
                               "auto"))
+        # colours of the report PNGs (light or dark page)
+        base("plot_theme",
+             config.getchoice("plot_theme",
+                              {t: t for t in settings.PLOT_THEMES}, "light"))
         self.settings_path = os.path.join(self.results_dir, settings.FILE)
         self.overrides, self.settings_problem = settings.load(
             self.settings_path)
@@ -312,6 +313,7 @@ class PhaseCorrection:
         self.live_speed = v["live_speed"]
         self.live_strokes = v["live_strokes"]
         self.vibration_test = v["vibration_test"]
+        plots.THEME = v["plot_theme"]
         self._speed_status = None
 
     def change_settings(self, values=None, reset=()):
@@ -357,6 +359,15 @@ class PhaseCorrection:
             self.overrides = new
             self.settings_problem = None
             self.apply_settings()
+            if "plot_theme" in changed:
+                # the recent PNGs in the new colours (background; without
+                # matplotlib nothing to redraw)
+                try:
+                    plots.plot_reports(self.results_dir, [
+                        os.path.basename(p) for p in
+                        plots.recent(self.results_dir)])
+                except ValueError as e:
+                    logging.info("phase_correction: no redraw: %s", e)
         return changed
 
     def settings_status(self):

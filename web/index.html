@@ -2475,6 +2475,8 @@ const SET_FIELDS = {
   keep_raw: { label: "Keep raw data", hint: "Every measurement also writes raw-*.npz (5–15 MB each) for tools/raw_lockin.py." },
   live_speed: { label: "Live view speed", unit: "mm/s", step: 5, min: 1, hint: "Motor speed of the Live button's dialog." },
   live_strokes: { label: "Live view strokes", step: 2, min: 2, max: 400, hint: "Strokes of the Live button's dialog." },
+  plot_theme: { label: "Report PNG colours", options: ["light", "dark"],
+    hint: "Light or dark page for the report images. Saving redraws the recent ones in the background (a few seconds each)." },
 };
 const SET_SPEEDS = { calibration_speeds: "calibration", verify_speeds: "verify" };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -2584,10 +2586,10 @@ function viewSettings() {
   const c = d.calibration_center;
   // the rest is rarely changed: folded, open when something in it differs from the default
   h += accelCard(st, d);
-  const ADV = ["calibration_accel", "calibration_travel_speed", "calibration_margin", "calibration_center", "calibration_z_height", "calibration_model", "keep_raw", "live_speed", "live_strokes", "vibration_test"];
+  const ADV = ["calibration_accel", "calibration_travel_speed", "calibration_margin", "calibration_center", "calibration_z_height", "calibration_model", "keep_raw", "live_speed", "live_strokes", "vibration_test", "plot_theme"];
   const advSet = ADV.filter(k => st.sources[k] !== "default" || !same(st.values[k], d[k]));
   const advOpen = S.setAdvOpen != null ? S.setAdvOpen : advSet.length > 0;
-  h += `<details class="adv" id="set-adv" ${advOpen ? "open" : ""}><summary>Advanced: motion, data, live view, vibration test${advSet.length ? ` <span class="muted">(${advSet.length} changed)</span>` : ""}</summary>`;
+  h += `<details class="adv" id="set-adv" ${advOpen ? "open" : ""}><summary>Advanced: motion, data, report images, live view, vibration test${advSet.length ? ` <span class="muted">(${advSet.length} changed)</span>` : ""}</summary>`;
   h += `<div class="grid2"><div class="card"><h3>Motion</h3>
     ${fld("calibration_accel", numIn("calibration_accel", d.calibration_accel))}
     ${fld("calibration_travel_speed", numIn("calibration_travel_speed", d.calibration_travel_speed))}
@@ -2598,6 +2600,7 @@ function viewSettings() {
   </div><div class="card"><h3>Analysis and data</h3>
     ${fld("calibration_model", `<select data-k="calibration_model">${SET_FIELDS.calibration_model.options.map(o => `<option ${o === d.calibration_model ? "selected" : ""}>${o}</option>`).join("")}</select>`)}
     ${fld("keep_raw", `<label class="toggle"><input type="checkbox" data-k="keep_raw" ${d.keep_raw ? "checked" : ""}> write raw data</label>`)}
+    ${fld("plot_theme", `<select data-k="plot_theme">${SET_FIELDS.plot_theme.options.map(o => `<option ${o === d.plot_theme ? "selected" : ""}>${o}</option>`).join("")}</select>`)}
     <h3 style="margin-top:12px">Live view</h3>
     ${fld("live_speed", numIn("live_speed", d.live_speed))}
     ${fld("live_strokes", numIn("live_strokes", d.live_strokes))}

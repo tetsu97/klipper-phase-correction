@@ -93,8 +93,8 @@ steppers: stepper_x, stepper_y
 #   Verify / Disable button. False: console messages only.
 #plot_theme: light
 #   Colours of the report PNGs: light or dark (for a dark interface).
-#   Redraw the recent ones in the other theme with
-#   PHASE_CORRECTION_PLOT THEME=dark.
+#   Also in the web panel (Settings, Advanced), which redraws the recent
+#   PNGs when it changes; or PHASE_CORRECTION_PLOT THEME=dark.
 #keep_raw: False
 #   Keep the raw accelerometer data of every measurement (RAW=1 on each
 #   command) as raw-<type>-<session>.npz next to the report, for a later

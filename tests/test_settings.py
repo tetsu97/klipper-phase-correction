@@ -45,6 +45,9 @@ class Validate(unittest.TestCase):
         self.assertIs(settings.validate("keep_raw", False), False)
         self.assertEqual(settings.validate("accel_chip", " adxl345   toolhead"),
                          "adxl345 toolhead")
+        self.assertEqual(settings.validate("plot_theme", "dark"), "dark")
+        with self.assertRaises(settings.SettingsError):
+            settings.validate("plot_theme", "blue")
         self.assertEqual(settings.validate("vibration_test", "wobblescope"),
                          "wobblescope")
         for key, bad in (("vibration_test", "both"), ("vibration_test", None),

@@ -15,6 +15,7 @@ FILE = "settings.json"
 MAX_POINTS = 15         # = speeds.MAX_SPEEDS (no import: keep this light)
 MODELS = ("table", "static")
 VIBRATION_TOOLS = ("auto", "shaketune", "wobblescope")
+PLOT_THEMES = ("light", "dark")     # = plots.THEMES (no import)
 
 
 class SettingsError(ValueError):
@@ -150,6 +151,7 @@ SCHEMA = {
     "live_speed": (_num(above=0.0, hi=1000.0), False),
     "live_strokes": (_num(lo=2, hi=400, integer=True), False),
     "vibration_test": (_choice(VIBRATION_TOOLS), False),
+    "plot_theme": (_choice(PLOT_THEMES), False),
 }
 
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 (2026-12-07)
 
 * **Joint calibration keeps fewer marginal points.** A speed point is
   kept only when it improves the moves by at least 30 % (was: any

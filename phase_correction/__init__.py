@@ -778,6 +778,11 @@ class PhaseCorrection:
                 msg = "phase_correction: %s" % self.note_text()
                 logging.info(msg)
                 self._respond(msg)
+            drv = self.driver_note_text()
+            if drv:
+                msg = "phase_correction: driver setup: %s" % drv
+                logging.info(msg)
+                self._respond(msg)
         except Exception:
             logging.exception("phase_correction: auto enable failed")
         self._start_watch()
@@ -1019,6 +1024,19 @@ class PhaseCorrection:
         self.profile_problems = problems
         self.profile_notes = notes
 
+    def driver_note_text(self):
+        """Driver settings the data sheets warn against, all motors
+        (STATUS lists them per motor)."""
+        parts = []
+        for n in self.names:
+            try:
+                notes = self.steppers[n].driver_notes()
+            except Exception:
+                logging.exception("phase_correction: driver notes %s", n)
+                continue
+            parts += ["%s: %s" % (n, t) for t in notes]
+        return "; ".join(parts)
+
     def _stale_note(self, n):
         """[note] when n's H1/H2 tables start at zero (built before 0.12)."""
         low = profiles.zero_low_end(self.store.tables[n], self.harmonics)
@@ -1255,6 +1273,8 @@ class PhaseCorrection:
             if model:
                 line += ", model %s" % model
             lines.append(line)
+            for note in st.driver_notes():
+                lines.append("  driver: %s" % note)
             lines.append("  capabilities: %s" % ", ".join(
                 k if v is True else "no %s (%s)" % (k, v)
                 for k, v in capabilities(st).items()))

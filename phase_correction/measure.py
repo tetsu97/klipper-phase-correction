@@ -1089,6 +1089,12 @@ class Runner:
                 out = [xs[0], xs[len(xs) // 2]]
         return out
 
+    def driver_note(self):
+        """Console note on driver settings the data sheets warn against
+        (also listed by PHASE_CORRECTION_STATUS), else None."""
+        text = getattr(self.pc, "driver_note_text", lambda: "")()
+        return self._warn("note: driver setup: %s" % text) if text else None
+
     def current_note(self):
         """Console note if CoolStep lowered a motor's current below IRUN
         during the measurement, else None."""

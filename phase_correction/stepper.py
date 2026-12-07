@@ -471,6 +471,37 @@ class CorrectedStepper:
             pass                 # driver module without run_current status
         return fp
 
+    def driver_notes(self):
+        """Driver settings the data sheets warn against (cached register
+        values, no bus traffic): [text]."""
+        fields = getattr(self.tmc, "fields", None)
+        if fields is None:
+            return []
+        name = self.driver_name()
+        out = []
+
+        def get(f):
+            return int(fields.get_field(f)) if has_field(self.tmc, f) \
+                else None
+        toff, tbl = get("toff"), get("tbl")
+        if toff == 0:
+            # disabled without an enable pin: the configured value
+            helper = getattr(self.tmc.get_phase_offset, "__self__", None)
+            toff = getattr(helper, "toff", None) or toff
+        if name != "tmc2660" and toff == 1 and tbl is not None and tbl < 2:
+            out.append("TOFF=1 with TBL=%d: the data sheet allows TOFF=1 "
+                       "only with TBL>=2 (klipper_tmc_autotune sets 1/1 on "
+                       "some drivers) - set driver_TBL: 2 or driver_TOFF: 3 "
+                       "and recalibrate" % tbl)
+        if name in ("tmc2208", "tmc2209") and get("multistep_filt") and \
+                get("dedge"):
+            out.append("multistep_filt with dedge (Klipper's default on "
+                       "this MCU): the data sheet calls them incompatible; "
+                       "the filter acts above ~750 full steps/s, %.0f mm/s "
+                       "on this motor - untested whether it matters here"
+                       % (750 * self.period() / 4.0))
+        return out
+
     def driver_name(self):
         # module name (tmc5160, tmc2209, ...); tmc.name is the stepper name
         # on mainline Klipper

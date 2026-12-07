@@ -42,6 +42,24 @@ The profile file is damaged, from a newer plugin version, not a profile, or
 contains values outside the safe limits. Klipper starts normally with the
 correction off. Fix or delete the file, or recalibrate.
 
+**"driver setup: stepper_x: TOFF=1 with TBL=1 ..."**
+The chopper off time `TOFF=1` is allowed only with a blank time `TBL` of 2
+or more (every TMC data sheet, e.g. TMC2209 Rev 1.09 p.34).
+klipper_tmc_autotune computes exactly that 1/1 pair on some drivers
+(TMC2209 at its default target frequency). Set `driver_TBL: 2` (or
+`driver_TOFF: 3`) in the `[tmc...]` section, or let autotune use another
+target, restart and recalibrate. The note is a data-sheet check; whether
+the pair weakens the correction on your printer is not measured.
+
+**"driver setup: stepper_x: multistep_filt with dedge ..."**
+TMC2208/2209/2224/2225/2226 only. Klipper switches on both the step
+filter (`multistep_filt`) and stepping on both edges (`dedge`, when the MCU
+steps that way); these data sheets call the pair incompatible. The filter
+acts above about 750 full steps/s (150 mm/s at a 0.8 mm electrical period),
+inside the calibrated range. Untested with this plugin; reports of a
+verification with `driver_MULTISTEP_FILT: False` (recalibrated) are
+welcome.
+
 **Klipper does not start: a configuration error from `phase_correction`**
 The section itself cannot work, so Klipper stops until it is fixed or
 removed (comment out `[phase_correction]` to get the printer back):

@@ -36,6 +36,12 @@
   the table at MSCNT 0) before it is measured. `CALIBRATE_LUT` now warns
   that a table changes sensorless homing (StallGuard). Found by a review of
   the TMC datasheets.
+* **Notes on driver settings the data sheets warn against**, at startup,
+  in `PHASE_CORRECTION_STATUS` and with the calibration / verification
+  result: `TOFF=1` with `TBL` below 2 (klipper_tmc_autotune computes 1/1 on
+  TMC2209; three community calibrations had it) and, on TMC2208/2209/2225/
+  2226, `multistep_filt` together with `dedge` (Klipper's default on MCUs
+  that step on both edges). Nothing is switched off.
 * **Web panel behind HTTPS** (a reverse proxy with a domain, e.g.
   Caddy): the panel did not load there, Mainsail's PWA service worker
   answered `/phase-correction/` with Mainsail. The panel is now at

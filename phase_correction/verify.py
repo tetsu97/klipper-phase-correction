@@ -791,7 +791,8 @@ class Verification(Runner):
             lines.append("report %s (+ .png)" % path)
         except self.printer.command_error as e:
             lines.append("report NOT WRITTEN (%s)" % e)
-        for note in (self.current_note(), self.axes_note()):
+        for note in (self.current_note(), self.driver_note(),
+                     self.axes_note()):
             if note:
                 lines.append(note)
         self.info("\n".join(lines))

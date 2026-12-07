@@ -844,7 +844,8 @@ class Calibration(Runner):
         if pc.profile_problems:
             lines.append("correction stays off for %s (profile mismatch)"
                          % pc.problem_text())
-        for note in (self.current_note(), self.axes_note()):
+        for note in (self.current_note(), self.driver_note(),
+                     self.axes_note()):
             if note:
                 lines.append(note)
         lines.append("PHASE_CORRECTION_VERIFY measures the real effect "

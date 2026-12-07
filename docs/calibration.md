@@ -619,8 +619,22 @@ The status is in Moonraker as the `phase_correction` object; see
 
 ## Tips
 
-* Run it at roughly your printing chamber temperature. Motor resistance and
-  the load angle change a little with temperature (not measured yet).
+* Temperature: calibrate in the state you print in, warmed up and after a
+  few minutes of moving. Measured so far:
+  * black2 (Voron Trident, 0.13.1): calibrated cold (toolhead board 36 °C),
+    then verified after 35 min with the bed at 110 °C and the motors warmed
+    by a speed test (toolhead board 59-64 °C). The motors' own error grew
+    (up to +55 % at one speed), but the cold profile still removed −85 % (X)
+    / −91 % (Y), against −81 / −89 % cold. A hot recalibration (toolhead
+    board 69 °C) gave the same −85 / −92 %.
+  * A Trident with TMC2209
+    ([#6](https://github.com/tetsu97/klipper-phase-correction/issues/6)):
+    the first verification after 14 h switched off removed only −24 % on X
+    (−62 % on Y). One verification later, with the same profile, it was back
+    at −79 / −78 %, so the first minutes of a cold machine can differ.
+  * So far a change of chamber temperature has not needed a recalibration.
+    If `PHASE_CORRECTION_VERIFY` gets clearly worse at printing temperature,
+    recalibrate warm.
 * Long commands sent through Moonraker's HTTP API (`curl`) or a reverse
   proxy may time out before the measurement ends, but the command keeps
   running. Check the console or the status before sending it again.

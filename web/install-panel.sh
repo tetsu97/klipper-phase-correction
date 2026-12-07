@@ -19,7 +19,13 @@ WEB_PATH=$(cd "$(dirname "$0")" && pwd)
 MOONRAKER=${MOONRAKER:-"http://localhost:7125"}
 CONFIG_DIR=${CONFIG_DIR:-"${HOME}/printer_data/config"}
 NAVI="${CONFIG_DIR}/.theme/navi.json"
-URL_PATH=/phase-correction/
+# Under /server/: Mainsail's (and Fluidd's) PWA service worker answers every
+# page navigation with its own index.html except the API paths, so on HTTPS
+# (a reverse proxy with a domain) /phase-correction/ showed Mainsail. nginx
+# serves this path itself (^~ beats the interface's /server regex location);
+# Moonraker never sees it. The old path stays for plain-http bookmarks.
+URL_PATH=/server/phase-correction/
+LEGACY_PATH=/phase-correction/
 NAME="Phase correction"
 MARK="# phase_correction panel"
 # mdi "sine-wave"
@@ -45,14 +51,15 @@ for c in json.load(sys.stdin)["result"]["webcams"]:
 
 # add (1) or remove (0) the sidebar entry, keeping other entries
 navi() {
-    python3 - "${NAVI}" "$1" "${NAME}" "${URL_PATH}" "${ICON}" <<'EOF'
+    python3 - "${NAVI}" "$1" "${NAME}" "${URL_PATH}" "${ICON}" \
+        "${LEGACY_PATH}" <<'EOF'
 import json, os, sys
-path, add, name, url, icon = sys.argv[1:]
+path, add, name, url, icon, legacy = sys.argv[1:]
 items = []
 if os.path.exists(path):
     with open(path) as f:
         items = json.load(f)
-items = [i for i in items if i.get("href") != url]
+items = [i for i in items if i.get("href") not in (url, legacy)]
 if add == "1":
     items.append({"title": name, "href": url, "target": "_self",
                   "icon": icon, "position": 25})
@@ -115,33 +122,53 @@ if ! sudo -u www-data test -r "${WEB_PATH}/index.html" 2>/dev/null; then
 fi
 
 for SITE in "${SITES[@]}"; do
-if grep -q "${MARK}" "${SITE}"; then
+if grep -qF "location ^~ ${URL_PATH}" "${SITE}"; then
     echo "[OK] nginx location already present in ${SITE}"
-else
-    BAK="${SITE}.bak-phase-correction-$(date +%Y%m%d-%H%M%S)"
-    sudo cp "${SITE}" "${BAK}"
-    TMP=$(mktemp)
-    python3 - "${SITE}" "${TMP}" "${WEB_PATH}" "${URL_PATH}" "${MARK}" <<'EOF'
-import re, sys
-site, out, web, url, mark = sys.argv[1:]
-s = open(site).read()
-block = ("    %s begin\n"
-         "    location %s {\n"
-         "        alias %s/;\n"
-         "        index index.html;\n"
-         "        add_header Cache-Control \"no-cache\";\n"
-         "    }\n"
-         "    %s end\n\n") % (mark, url, web.rstrip("/"), mark)
-m = re.search(r"^[ \t]*location\s+/\s*\{", s, re.M)
-if not m:
-    sys.exit("no 'location / {' in " + site)
-open(out, "w").write(s[:m.start()] + block + s[m.start():])
-EOF
-    sudo cp "${TMP}" "${SITE}"
-    rm -f "${TMP}"
-    reload_nginx "${SITE}" "${BAK}"
-    echo "[INSTALL] nginx (${SITE}): ${URL_PATH} -> ${WEB_PATH} (backup ${BAK})"
+    continue
 fi
+if grep -q "${MARK}" "${SITE}" && ! awk -v b="${MARK} begin" \
+        -v e="${MARK} end" 'index($0, b) {o = 1} index($0, e) && o {ok = 1}
+        END {exit !ok}' "${SITE}"; then
+    echo "[ERROR] ${SITE}: '${MARK} begin' without a following" \
+         "'${MARK} end' - edit it by hand"; continue
+fi
+BAK="${SITE}.bak-phase-correction-$(date +%Y%m%d-%H%M%S)"
+sudo cp "${SITE}" "${BAK}"
+TMP=$(mktemp)
+python3 - "${SITE}" "${TMP}" "${WEB_PATH}" "${URL_PATH}" "${MARK}" \
+    "${LEGACY_PATH}" <<'EOF'
+import re, sys
+site, out, web, url, mark, legacy = sys.argv[1:]
+s = open(site).read()
+web = web.rstrip("/")
+
+
+def loc(path, prefix):
+    return ("    location %s%s {\n"
+            "        alias %s/;\n"
+            "        index index.html;\n"
+            "        add_header Cache-Control \"no-cache\";\n"
+            "    }\n") % (prefix, path, web)
+
+
+end = "    %s end\n" % mark
+i = s.find(end)
+if i >= 0:
+    # installed before: add the new location to the existing block
+    s = s[:i] + loc(url, "^~ ") + s[i:]
+else:
+    block = ("    %s begin\n" % mark + loc(url, "^~ ") + loc(legacy, "")
+             + end + "\n")
+    m = re.search(r"^[ \t]*location\s+/\s*\{", s, re.M)
+    if not m:
+        sys.exit("no 'location / {' in " + site)
+    s = s[:m.start()] + block + s[m.start():]
+open(out, "w").write(s)
+EOF
+sudo cp "${TMP}" "${SITE}"
+rm -f "${TMP}"
+reload_nginx "${SITE}" "${BAK}"
+echo "[INSTALL] nginx (${SITE}): ${URL_PATH} -> ${WEB_PATH} (backup ${BAK})"
 done
 
 if [ -z "${NO_NAVI:-}" ]; then
@@ -150,6 +177,11 @@ if [ -z "${NO_NAVI:-}" ]; then
 fi
 
 if [ -n "${WEBCAM:-}" ]; then
+    # an entry from before points at the old path: replace it
+    if [ -n "$(cam_uid)" ] && ! curl -fsS "${MOONRAKER}/server/webcams/list" \
+            2>/dev/null | grep -qF "\"${URL_PATH}\""; then
+        remove_cam
+    fi
     if [ -n "$(cam_uid)" ]; then
         echo "[OK] webcam entry '${NAME}' already present"
     else

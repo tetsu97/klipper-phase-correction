@@ -65,12 +65,12 @@ def messages(run, lines, enabled):
 # ---------------------------------------------------------------- guide
 # PHASE_CORRECTION_GUIDE: the web panel's first calibration guide as a
 # pop-up, for Mainsail, Fluidd and KlipperScreen.  Text only; the page
-# (/phase-correction/?guide=0) has the animations.  Nothing here moves the
+# (/server/phase-correction/?guide=0) has the animations.  Nothing here moves the
 # printer: Home and Calibrate each ask once more before they run.
 GUIDE = "PHASE_CORRECTION_GUIDE"
 GUIDE_STEPS = 5
 WEB = ("With animations: the Phase correction page next to Mainsail or "
-       "Fluidd, /phase-correction/?guide=0")
+       "Fluidd, /server/phase-correction/?guide=0")
 LEVEL = {"ok": "OK", "block": "FIX", "warn": "CHECK", "info": "NOTE"}
 
 

@@ -257,7 +257,7 @@ Moonraker's database), unless a theme was chosen with `?theme=light|dark`.
 
 ## Fluidd
 
-The panel works the same in Fluidd, at `http://<printer>/phase-correction/`
+The panel works the same in Fluidd, at `http://<printer>/server/phase-correction/`
 on Fluidd's address. When Mainsail and Fluidd are both installed (e.g.
 Mainsail on port 80, Fluidd on port 81), both nginx sites get it. Fluidd
 has no custom sidebar items, so open the address directly or bookmark it.
@@ -274,7 +274,8 @@ skips it). To install it separately, e.g. on another nginx site:
 
 The script (uses `sudo` for the nginx part):
 
-1. adds `location /phase-correction/` to every Mainsail and Fluidd nginx site,
+1. adds `location ^~ /server/phase-correction/` (and the older
+   `/phase-correction/`) to every Mainsail and Fluidd nginx site,
    serving `~/klipper-phase-correction/web/`, after backing the site file up
    next to itself (`*.bak-phase-correction-<date>`), then tests and reloads
    nginx (it restores the backup if the test fails);
@@ -282,7 +283,19 @@ The script (uses `sudo` for the nginx part):
    `~/printer_data/config/.theme/navi.json` (other entries in that file are
    kept). Reload Mainsail to see it.
 
-Open it from the sidebar, or directly at `http://<printer>/phase-correction/`.
+Open it from the sidebar, or directly at
+`http://<printer>/server/phase-correction/`.
+
+**Why under `/server/`:** Mainsail and Fluidd are PWAs. Over HTTPS (e.g. a
+reverse proxy such as Caddy with a domain) their service worker answers
+every page navigation on that address with the interface's own page,
+except the Moonraker API paths. At `/phase-correction/` you then get
+Mainsail instead of the panel; over plain `http://<IP>` there is no service
+worker, so it worked there. `/server/phase-correction/` is served by nginx
+itself (`^~` takes it before the `/server` API location), Moonraker never
+sees it. After updating from an older version, run `install-panel.sh` once
+more: it adds the new location and moves the sidebar item. On an old
+bookmark, Ctrl+Shift+R loads the page past the service worker.
 URL parameters: `?theme=light` for the light theme, `?tab=overview|calibration|verify|settings|history|how`,
 `?guide=0` for the first calibration guide,
 and `?verify=<file>.json` / `?calibration=<file>.json` to open a given report (the overview shows it first).
@@ -345,7 +358,7 @@ by your home directory), then `sudo nginx -t && sudo systemctl reload nginx`:
 
 ```nginx
 # phase_correction panel begin
-location /phase-correction/ {
+location ^~ /server/phase-correction/ {
     alias /home/pi/klipper-phase-correction/web/;
     index index.html;
     add_header Cache-Control "no-cache";
@@ -358,7 +371,7 @@ Then add the sidebar item to `~/printer_data/config/.theme/navi.json`; for a
 new file:
 
 ```json
-[{"title": "Phase correction", "href": "/phase-correction/", "target": "_self", "position": 25}]
+[{"title": "Phase correction", "href": "/server/phase-correction/", "target": "_self", "position": 25}]
 ```
 
 If the file exists, append the object to its array.

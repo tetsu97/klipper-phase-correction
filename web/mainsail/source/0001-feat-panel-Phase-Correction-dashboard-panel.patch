@@ -502,7 +502,7 @@ index 0000000..1a3f395
 +} from '@mdi/js'
 +
 +const LOADING_TOGGLE = 'phaseCorrectionToggle'
-+const REPORTS_URL = '/phase-correction/'
++const REPORTS_URL = '/server/phase-correction/'
 +const REPORT_SCAN_LIMIT = 8
 +// categorical palette in fixed order (validated for colour vision deficiency)
 +// one per harmonic (up to 8), the same order as the plugin's web panel

@@ -278,7 +278,7 @@ All commands and options: [calibration and verification](docs/calibration.md),
 </p>
 
 Live progress while calibrating, interactive reports and enable / verify / calibrate
-buttons, as its own item in the Mainsail sidebar (or at `http://<printer>/phase-correction/`),
+buttons, as its own item in the Mainsail sidebar (or at `http://<printer>/server/phase-correction/`),
 installed by `install.sh`. The *How it works* tab draws the picture above live from your
 own profile: the correction per motor, speed and direction, the step timing, and the
 measured off/on harmonics. A Mainsail build with a native

@@ -20,6 +20,13 @@
   records the new angle.
 * Docs: the "own" frame is independent of the angle only for motors with
   the same error (hardware.md).
+* **Web panel behind HTTPS** (a reverse proxy with a domain, e.g.
+  Caddy): the panel did not load there, Mainsail's PWA service worker
+  answered `/phase-correction/` with Mainsail. The panel is now at
+  `/server/phase-correction/`, which the service worker leaves alone (nginx
+  serves it; Moonraker never sees it). Run `install-panel.sh` once more
+  after updating: it adds the new location and moves the sidebar item; the
+  old address keeps working over plain http.
 * Dark report PNGs: `plot_theme: dark` in `[phase_correction]` or in the
   web panel (Settings, Advanced; saving redraws the recent PNGs), or
   `PHASE_CORRECTION_PLOT THEME=dark` to redraw the recent reports. A long

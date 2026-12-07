@@ -546,6 +546,10 @@ class Runner:
         self.machine_accel = float(st["max_accel"])
         self.machine_velocity = float(st["max_velocity"])
         self.pc.idle()
+        # the angles between the motors of each group at the start (the
+        # report also keeps them at its end)
+        self.offsets_start = (self.pc.group_offsets()
+                              if hasattr(self.pc, "group_offsets") else None)
         self.pc.measure_fine_all()
         for n in self.names:
             why = self.pc.steppers[n].ref_problem()
@@ -1285,6 +1289,11 @@ class Runner:
         # (restored by then), so a panel can tell whether a report belongs
         # to the tables in use (status tables_id)
         data.setdefault("tables_id", self.pc.tables_ids())
+        offsets = getattr(self.pc, "group_offsets", None)
+        end = offsets() if offsets is not None else None
+        if end or getattr(self, "offsets_start", None):
+            data.setdefault("group_offsets", {
+                "start": getattr(self, "offsets_start", None), "end": end})
         if self.raw is not None and self.raw.cruises:
             raw_path = os.path.join(self.pc.results_dir, "raw-%s-%s.npz"
                                     % (prefix, self.session))

@@ -577,6 +577,21 @@ class PhaseCorrection:
                 out[m] = (groups.frame_of(ls, ms), 1 if ls == ms else -1)
         return out
 
+    def group_offsets(self):
+        """{member: {"leader", "rel", "offset"}} of every group member
+        after its leader, now (offset None without a valid angle): the
+        angle between the motors of a group, for the reports (whether it
+        moved between sessions, a homing or a motor sync)."""
+        out = {}
+        frames = self.group_frames()
+        for g in self.groups:
+            for mb in g[1:]:
+                rel = frames[mb][1]
+                off = self.group_offset(g[0], mb, rel)
+                out[mb] = {"leader": g[0], "rel": rel,
+                           "offset": None if off is None else round(off, 6)}
+        return out
+
     def group_offset(self, leader, member, rel):
         """Current electrical-angle offset between two members (groups.py),
         None without a valid angle of both."""

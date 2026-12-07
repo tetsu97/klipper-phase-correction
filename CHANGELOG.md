@@ -20,6 +20,9 @@
   records the new angle.
 * Docs: the "own" frame is independent of the angle only for motors with
   the same error (hardware.md).
+* Reports (calibration, joint, verification) keep the angle between the
+  motors of every group at the start and the end (`group_offsets`), so a
+  change between sessions (a homing, a motor sync, a power cycle) shows.
 * **Custom wave table (MSLUT): H4 below the lowest calibration speed.**
   When H4 was measured down to the lowest calibration speed, it was held
   at that value further down. With a custom MSLUT H4 shrinks with speed,

@@ -607,6 +607,24 @@ printer (Voron Trident, OMC 17HS19-2504S-H, 64 µsteps):
 
 Other motors need other values: measure, do not copy.
 
+**H1 through `START_SIN` / `START_SIN90`: tried, not used.** The two seed
+fields are where the driver's current accumulator starts at MSCNT 0; it
+then only adds the table's steps. Moving one by n LSB puts a DC offset of n
+LSB on that coil for the whole period (black2, TMC5160: coil current reads
+over a period at `START_SIN90` 249 / 245 and `START_SIN` 2 were off by
+exactly +2 / −2 / +2 on that coil only). That is an H1 angle error of about
+4 mrad per LSB, so it can cancel a static H1 in the driver. On black2
+(verification arms `lut:h4=0.012+sin=3` etc., correction off, 8–64 mm/s)
+`START_SIN` +3 cut H1 in one direction by 60–92 % from 14.5 mm/s up (at the
+40 mm/s resonance 9.4 → 0.7 µm), but only partly in the other direction
+(9.5 → 7.2 µm: H1 differs between the directions, the offset is one fixed
+phase), and at 8–10 mm/s H4 got 3–10 times larger with every seed offset
+(the offset moves the coil's zero crossing, probably where the chopper
+distorts the current at low speed). Overall −8 %, `START_SIN90` ±3 +19 % and
++50 %. The step-timing correction handles H1 per direction already, and the
+low speeds are the reason for a table in the driver, so the plugin does not
+write seeds; `+sin=N` / `+sin90=N` in `lut:` arms remain for research.
+
 ## PHASE_CORRECTION_LIVE
 
 ```

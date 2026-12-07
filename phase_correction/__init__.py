@@ -405,6 +405,12 @@ class PhaseCorrection:
 
     def _connect(self):
         self.toolhead = self.printer.lookup_object("toolhead")
+        # the reports' directory from the first start, so a panel finds it
+        # (empty) before the first measurement instead of an error
+        try:
+            os.makedirs(self.results_dir, exist_ok=True)
+        except OSError:
+            logging.exception("phase_correction: %s", self.results_dir)
         self._accel_chips = self._find_accel_chips()
         self._motor_axes = {}         # filled at ready (kinematics)
         kin = {s.get_name(): s

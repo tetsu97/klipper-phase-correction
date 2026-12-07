@@ -20,6 +20,9 @@
   records the new angle.
 * Docs: the "own" frame is independent of the angle only for motors with
   the same error (hardware.md).
+* The reports directory is created at the first start, and the web panel
+  shows "No reports yet" instead of an error before the first
+  measurement ("Directory does not exist").
 * Reports (calibration, joint, verification) keep the angle between the
   motors of every group at the start and the end (`group_offsets`), so a
   change between sessions (a homing, a motor sync, a power cycle) shows.

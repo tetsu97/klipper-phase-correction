@@ -506,7 +506,12 @@ async function refreshFiles() {
       if (!S.sel[t] || !S.files.some(f => f.filename === S.sel[t]))
         S.sel[t] = (S.files.find(f => f.filename.startsWith(t + "-")) || {}).filename || null;
     S.filesError = null;
-  } catch (e) { S.files = []; S.filesError = String(e.message || e); }
+  } catch (e) {
+    S.files = []; S.allFiles = [];
+    const msg = String(e.message || e);
+    // no directory yet: nothing measured so far, not an error
+    S.filesError = /does not exist/i.test(msg) ? null : msg;
+  }
 }
 function maybeRefreshFiles(p) {
   const dir = resultsDir();
@@ -1278,7 +1283,8 @@ async function fillOverview() {
     const p = pc(), dir = resultsDir();
     el.innerHTML = !dir ? `<div class="card empty">Reports are written outside the config directory (results_dir), so the panel cannot read them.</div>`
       : S.filesError ? `<div class="errbox">Could not list the reports in ${esc(dir)}: ${esc(S.filesError)} <a href="#" id="ov-retry">Retry</a></div>`
-      : p.saved ? `<div class="card empty">A profile is loaded (saved ${esc(p.saved)}), but there are no reports in ${esc(dir)}.</div>` : "";
+      : p.saved ? `<div class="card empty">A profile is loaded (saved ${esc(p.saved)}), but there are no reports in ${esc(dir)}.</div>`
+      : `<div class="card empty">No reports yet: the first calibration writes them to ${esc(dir)}.</div>`;
     const r = document.getElementById("ov-retry");
     if (r) r.onclick = e => { e.preventDefault(); refreshFiles().then(render); };
     return;

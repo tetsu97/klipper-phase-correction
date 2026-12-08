@@ -14,6 +14,8 @@ electrical period), TMC2240 at 1.6 A with autotune, outer wall 50 mm/s at
 3000 mm/s². Without the correction some facets show a fine diagonal
 texture; with it they are plain.
 
+![close-up of one facet, correction off (left) and on (right)](img/print-ab-closeup.jpg)
+
 ![the same facets without (left) and with (right) the correction](img/print-ab-facets.jpg)
 
 ![a second facet, without (left) and with (right) the correction](img/print-ab-facets-2.jpg)

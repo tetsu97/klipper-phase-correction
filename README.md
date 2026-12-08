@@ -42,8 +42,17 @@ Trinamic drivers and an accelerometer, through step timing instead of coil curre
 
 ## Results
 
-Voron Trident, CoreXY, TMC5160 at 64 microsteps, ADXL345. Correction ON vs OFF,
-20–280 mm/s motor speed:
+<p align="center">
+  <img src="docs/img/print-ab-closeup.jpg" width="880"
+       alt="The same facet of a test print without the correction (a diagonal woven texture) and with it (plain lines)">
+  <br>
+  <sub>The same facet of a test print: without the correction a diagonal, woven texture
+  from the motors' ripple; with it only the layer lines. A tester's Voron 2.4 350
+  (TMC2240, outer wall 50 mm/s). <a href="docs/results.md#print-comparison-voron-24-350-8-dec-2026">More photos and why only some facets show it</a>.</sub>
+</p>
+
+Measured with the accelerometer: Voron Trident, CoreXY, TMC5160 at 64 microsteps,
+ADXL345. Correction ON vs OFF, 20–280 mm/s motor speed:
 
 | | Motor A (`stepper_x`) | Motor B (`stepper_y`) |
 |---|---|---|
@@ -62,7 +71,7 @@ Voron Trident, CoreXY, TMC5160 at 64 microsteps, ADXL345. Correction ON vs OFF,
 * **Biggest gains at 20–70 mm/s** (outer walls): motor A at 40 mm/s drops from 9.6 to
   1.0 µm, motor B at 20 mm/s from 11.5 to 1.0 µm.
 * **Below 20 mm/s** the default calibration does not measure; the correction is
-  extrapolated and fades out towards 2 mm/s.
+  extrapolated and fades out towards standstill (zero below about 0.5 mm/s).
 * **Mostly accelerometer measurements of idle moves.** One A/B print so far
   ([faceted part, diagonal texture gone](docs/results.md#print-comparison-voron-24-350-8-dec-2026)),
   no sound measurement yet (one tester: "you could really hear the difference").

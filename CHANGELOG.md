@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.2 (2026-12-08)
 
 * **Fix: `PHASE_CORRECTION_TRIM` in `PRINT_START` stopped the print.**
   A print from the SD card is already "printing" in `PRINT_START`, and the

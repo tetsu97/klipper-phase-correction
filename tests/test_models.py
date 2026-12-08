@@ -65,6 +65,63 @@ class TableModel(unittest.TestCase):
                                models.low_hold({"wavetable": "custom-1"}))
         self.assertEqual(tabs[(4, 1)][0], (30, 0.0, 0.5))
 
+    def test_hold_not_across_failed_speeds(self):
+        # #35: H4 measured at 20-50 mm/s but its correction failed ("no
+        # improvement"), accepted only at 60: no hold below 60, a ramp from
+        # zero at the highest failed speed; a speed skipped as weak (20)
+        # does not count
+        pts = [(60, c(.021, 1.8)), (80, c(.012, 1.9))]
+        plan = [20, 30, 40, 50, 60, 80]
+        hold = (1, 2, 4)
+        t = models.table_model(pts, plan, 80, 4, hold)
+        self.assertEqual(t[0], (60, 0.021, 1.8))         # held as before
+        t = models.table_model(pts, plan, 80, 4, hold, [30, 40, 50])
+        self.assertEqual(t[0], (50, 0.0, 1.8))
+        self.assertEqual(t[1], (60, 0.021, 1.8))
+        # failed speeds above the first accepted one change nothing here
+        t = models.table_model(pts, plan, 80, 4, hold, [70])
+        self.assertEqual(t[0], (60, 0.021, 1.8))
+        m = {(4, 0): [(80, c(.007, 2.0), 1.0)]}
+        tabs, _ = models.build("table", m, plan, 80, hold,
+                               {(4, 0): [20, 60], (4, 1): [30]})
+        self.assertEqual(tabs[(4, 0)][0], (60, 0.0, 2.0))
+
+    def test_failed_from_report(self):
+        rows = [
+            {"h": 4, "dir": 1, "speed": 30, "ok": False,
+             "why": "no improvement"},
+            {"h": 4, "dir": -1, "speed": 20, "ok": False,
+             "why": "inconsistent probes twice"},
+            {"h": 4, "dir": 1, "speed": 20, "ok": False,
+             "why": "weak probe response"},
+            {"h": 1, "dir": 1, "speed": 20, "ok": False,
+             "why": "below noise"},
+            {"h": 4, "dir": 1, "speed": 40, "ok": False,
+             "why": "correction too large"},
+            {"h": 4, "dir": 1, "speed": 60, "ok": True, "why": None},
+        ]
+        self.assertEqual(models.failed_from_report(rows, [1, 2, 4]),
+                         {(4, 1): [30.0, 40.0], (4, 0): [20.0]})
+        # SPLIT=1: a member's own reason, or the row's when the row failed
+        split = [
+            {"h": 4, "dir": 1, "speed": 30, "ok": False,
+             "why": "no improvement", "split": {"members": {
+                 "y": {"ok": False, "why": None},
+                 "y1": {"ok": False, "why": None}}}},
+            {"h": 4, "dir": 1, "speed": 40, "ok": True, "why": None,
+             "split": {"members": {
+                 "y": {"ok": False, "why": "correction too large"},
+                 "y1": {"ok": True, "why": None}}}},
+            {"h": 4, "dir": 1, "speed": 20, "ok": True, "why": None,
+             "split": {"members": {
+                 "y": {"ok": False, "why": "below noise"},
+                 "y1": {"ok": True, "why": None}}}},
+        ]
+        self.assertEqual(models.failed_from_report(split, [4], "y"),
+                         {(4, 1): [30.0, 40.0]})
+        self.assertEqual(models.failed_from_report(split, [4], "y1"),
+                         {(4, 1): [30.0]})
+
     def test_h4_ramps_below_lowest_speed_on_custom_wave(self):
         # measured down to the lowest planned speed: a custom MSLUT's H4
         # ramps toward zero (half the value at half the speed), the stock

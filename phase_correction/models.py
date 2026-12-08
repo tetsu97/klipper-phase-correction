@@ -54,6 +54,15 @@ LOW_HOLD_STOCK_WAVE = (1, 2, 4)
 # mm/s with an RSS error of 0.0030 rad ramped, 0.0056 held, 0.0070 with no
 # correction; from >= 30 mm/s 0.0055 ramped, 0.0144 held (worse than none).
 LOW_RAMP_HARMONICS = (4,)
+# A held harmonic is held only across speeds the calibration could not
+# measure (weak probe response, below noise).  Where a lower speed was
+# measured and its correction failed (these reasons), the table ramps in
+# from zero at the highest such speed instead.  #35 (dual-Y, TMC2240,
+# SPLIT=1): H4 rejected at 20-50 mm/s ("no improvement", "inconsistent
+# probes"), accepted only at 60 / 80 mm/s; held down from there it took H4
+# at 30 mm/s from 0.69 to 1.55 um (- direction, only an 80 mm/s point) and
+# 0.75 to 1.80 um (+) in all six verifications.
+FAILED_WHY = ("no improvement", "inconsistent probes", "correction too large")
 
 
 def low_hold(fingerprint):
@@ -85,10 +94,12 @@ def _phase_unwrapped(points):
     return out
 
 
-def table_model(points, plan_speeds, vtop, h=None, hold=LOW_HOLD_HARMONICS):
+def table_model(points, plan_speeds, vtop, h=None, hold=LOW_HOLD_HARMONICS,
+                failed=()):
     """points: [(speed, complex c)] accepted; plan_speeds: all measured;
     h: the harmonic (those in hold keep their lowest value below the first
-    accepted speed, see low_hold(); the runtime holds end values)."""
+    accepted speed, see low_hold(); the runtime holds end values); failed:
+    speeds measured whose correction failed (FAILED_WHY): not held across."""
     pts = sorted(points, key=lambda x: x[0])
     if not pts:
         return []
@@ -102,6 +113,10 @@ def table_model(points, plan_speeds, vtop, h=None, hold=LOW_HOLD_HARMONICS):
         # the highest rejected speed instead of holding a value measured at
         # a different load angle down to speed_min
         out.insert(0, (round(max(below), 2), 0.0, out[0][2]))
+    elif h in hold:
+        fail_below = [v for v in failed if v < pts[0][0] - 1e-6]
+        if fail_below and round(max(fail_below), 2) < out[0][0]:
+            out.insert(0, (round(max(fail_below), 2), 0.0, out[0][2]))
     if out[-1][0] < vtop - 1.0:
         # not measurable up to top speed -> taper to zero
         out.append((round(min(out[-1][0] * TAPER, vtop), 2), 0.0,
@@ -161,8 +176,10 @@ def static_value(points):
         set(p[0] for p in pts) - set(p[0] for p in used))
 
 
-def build(model, measured, plan_speeds, vtop, hold=LOW_HOLD_HARMONICS):
-    """measured: {(h, d): [(speed, complex c, weight)]} of accepted points.
+def build(model, measured, plan_speeds, vtop, hold=LOW_HOLD_HARMONICS,
+          failed=None):
+    """measured: {(h, d): [(speed, complex c, weight)]} of accepted points;
+    failed: {(h, d): [speeds]} whose correction failed (failed_from_report).
     Returns (tables {(h, d): [...]}, notes {(h, d): str})."""
     if model not in MODELS:
         raise ValueError("unknown model %r (use %s)" % (model,
@@ -189,9 +206,38 @@ def build(model, measured, plan_speeds, vtop, hold=LOW_HOLD_HARMONICS):
                         "%g" % v for v in dropped) if dropped else "")
                 continue
         tables[(h, d)] = table_model([(v, c) for v, c, _ in pts],
-                                     plan_speeds, vtop, h, hold)
+                                     plan_speeds, vtop, h, hold,
+                                     (failed or {}).get((h, d), ()))
         notes[(h, d)] = "table, %d speeds" % len(pts)
     return tables, notes
+
+
+def _failed(why):
+    return bool(why) and str(why).startswith(FAILED_WHY)
+
+
+def failed_from_report(report, harmonics, member=None):
+    """{(h, d): [speeds]} measured but whose correction failed (FAILED_WHY)
+    in calibration report rows; member: that motor of a SPLIT=1 row (its
+    own reason, or the row's when the row failed)."""
+    out = {}
+    for x in report:
+        if x.get("h") not in harmonics:
+            continue
+        if member is not None:
+            mm = ((x.get("split") or {}).get("members") or {}).get(member)
+            if mm is None or (mm.get("ok") and x.get("ok")):
+                continue
+            bad = _failed(mm.get("why")) or (not x.get("ok")
+                                             and _failed(x.get("why")))
+        else:
+            if x.get("ok"):
+                continue
+            bad = _failed(x.get("why"))
+        if bad:
+            out.setdefault((x["h"], 1 if x["dir"] > 0 else 0), []).append(
+                float(x["speed"]))
+    return out
 
 
 def points_from_report(report, harmonics):

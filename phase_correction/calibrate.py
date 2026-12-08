@@ -578,7 +578,8 @@ class Calibration(Runner):
         vtop = max(v for v, _ in plan)
         tables, notes = models.build(
             self.model, measured, [v for v, _ in plan], vtop,
-            models.low_hold(self.pc.steppers[m.name].fingerprint()))
+            models.low_hold(self.pc.steppers[m.name].fingerprint()),
+            models.failed_from_report(report, self.hs))
         return tables, report, notes
 
     def run(self):

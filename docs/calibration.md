@@ -212,7 +212,14 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
   microstep wave (also every driver without a wave table, e.g. TMC2209):
   on the community calibrations it is just as flat in speed. With a custom
   wave table (MSLUT) H4 changes with speed, so there H4 and H8 ramp in
-  from zero at the highest skipped speed instead. If H4 was accepted down
+  from zero at the highest skipped speed instead. A held value is held
+  only across speeds the probes could not measure (weak probe response,
+  below noise): where a lower speed was measured and its correction
+  failed (no improvement, inconsistent probes, correction too large), the
+  table ramps in from zero at the highest such speed instead. On a dual-Y
+  SPLIT=1 calibration (#35) H4 failed at 20–50 mm/s and was accepted only
+  at 60 / 80 mm/s; held down from there it more than doubled H4 at
+  30 mm/s (0.7 → 1.6–1.9 µm). If H4 was accepted down
   to the lowest speed, it ramps toward zero below that speed: half the
   value at half the speed (on black2 the held value overcorrected H4 at
   8–14.5 mm/s). With a custom wave table, add one or two lower speeds

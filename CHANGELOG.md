@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+* **Fix: a held H4 (or H1/H2) is no longer carried across speeds where
+  its correction failed**
+  ([#35](https://github.com/tetsu97/klipper-phase-correction/issues/35)).
+  Below the first accepted speed H1, H2 and (on the stock wave) H4 hold
+  their lowest value, meant for speeds the probes cannot measure. On a
+  dual-Y SPLIT=1 calibration (TMC2240) H4 was measured at 20–50 mm/s but
+  rejected (no improvement, inconsistent probes) and accepted only at
+  60 / 80 mm/s; held down from there, every one of six verifications had
+  H4 at 30 mm/s 0.69 → 1.55 µm (−) and 0.75 → 1.80 µm (+). The table now
+  ramps in from zero at the highest such failed speed; speeds skipped as
+  weak or below noise are held across as before. Applies to new
+  calibrations, SPLIT=1 and REFIT. Of 193 tables in 13 calibration
+  reports 6 change, all H4.
+
 * **Fix: a homing macro with a lower homing current could leave the
   correction off for the next print**
   ([#38](https://github.com/tetsu97/klipper-phase-correction/issues/38)).

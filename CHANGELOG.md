@@ -46,6 +46,9 @@
   kept only when no speed gets worse: on black2 warm one gain did not fit
   (x1.14 at 21 mm/s, x1.04 at 44 mm/s) and the verification went from
   −85 to −83 %, so a gain is refused when the error changed in shape.
+  black2 with the correction detuned to x0.85 (verification −78 / −80 %):
+  `TRIM` fitted and kept x1.04 / x1.02 and the verification was back at
+  −87 / −90 % (−87 / −89 % before detuning).
   `GAIN=` sets it by hand or from a temperature macro, `RESET=1` ends it;
   a restart or a new calibration ends it too, the profile is not changed.
 

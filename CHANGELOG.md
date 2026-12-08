@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+* **README restructured** (about a third shorter): the print photo and the
+  definition of "motor vibration" lead the results, Quick start is four
+  numbered steps, the commands table shows the everyday commands. The
+  update steps moved to [installation](docs/installation.md#updates), what
+  to attach to a report to
+  [troubleshooting](docs/troubleshooting.md#reporting-a-problem), the
+  homing / print-safety details to
+  [how it works](docs/how_it_works.md#safety-properties).
+
 ## 0.14.3 (2026-12-08)
 
 * **Fix: a verification followed by `PHASE_CORRECTION_SAVE` dropped the

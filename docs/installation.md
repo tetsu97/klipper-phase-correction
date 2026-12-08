@@ -116,6 +116,25 @@ with a dashboard panel.
 
 ### With Moonraker
 
+1. Wait until the printer is **idle** (not printing, no measurement running).
+2. Open the update list: **Mainsail** → *Machine* → *Update Manager*;
+   **Fluidd** → *Settings* → *Software Updates*.
+3. Press the **refresh** button (circular arrow): Moonraker looks for new
+   versions by itself only every few weeks.
+4. At **phase_correction** press **Update**. Moonraker downloads it and
+   restarts Klipper by itself.
+5. Reload the web panel page (Ctrl+F5 / Cmd+Shift+R); its header shows the
+   new version.
+6. Read the [release notes](https://github.com/tetsu97/klipper-phase-correction/releases):
+   they say when a recalibration is needed. Usually it is not; your profile
+   stays.
+
+**phase_correction is not in the list?** Run `~/klipper-phase-correction/install.sh`
+once more; it adds the entry and keeps your profile, results and settings
+(it may ask for `sudo` for the web panel and whether to install matplotlib).
+If you installed a release with `--version`, Moonraker stays on it until
+`--version main` (see above).
+
 `install.sh` adds the entry for you. To add it by hand instead (or with
 `--no-moonraker`), put this in `moonraker.conf` and restart Moonraker. The
 same snippet is in `moonraker-update.conf`. Adapt `path` if your checkout is

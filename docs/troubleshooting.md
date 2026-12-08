@@ -446,3 +446,45 @@ other reasons, still stops with `Timer too close`. If it still happens:
 Run `G28` before printing; the position may be off by up to two full steps.
 If the command stopped with an error, run `FIRMWARE_RESTART` first so the
 driver is reinitialised.
+
+## Reporting a problem
+
+* **Web panel (easiest, no account):** *Past tests* → tick the tests → **Report**
+  (with nothing ticked: *Report a problem*). Fill in the printer and a title, tick
+  `klippy.log` for an error, look at what is in it and send it **only to the developer**
+  (private: the ZIP is deleted after 90 days or when you delete it, and the details in
+  the developer's private issue are blanked then; GitHub keeps that issue's edit history,
+  which only the developer can see) or **public on GitHub** (after the developer's check,
+  without your contact). The panel replaces home directories, IP and MAC addresses,
+  serial device names and the printer's host name in the text files, cuts the
+  `printer.cfg` in `klippy.log` down to the motor, driver and accelerometer sections,
+  and points out anything that looks like a password or token. Images are sent as they
+  are: untick any that show something you do not want to send. You get a report code;
+  mention it if you write about it. Details: [web panel](web_panel.md).
+* **GitHub (results stay findable):**
+  [open an issue](https://github.com/tetsu97/klipper-phase-correction/issues/new/choose).
+  For a measurement use the *Test report* template; the link in the web panel's
+  verification tab fills in the versions, motors and result of that report
+  (they go to GitHub with the link when you open it; nothing else is sent).
+* **Voron Discord:** the **klipper-phase-correction** thread in the **#voc_works** forum
+  (VOC section) of the [Voron Discord](https://discord.gg/voron), for questions and quick
+  results.
+
+Attach (drag and drop into the issue or the Discord message; *Report* → *Save ZIP* in the
+web panel packs the reports, the plugin's state and a cleaned `klippy.log` into one file):
+
+| File | Where |
+|---|---|
+| `verify-*.json` / `calibration-*.json` (+ `.png`) | `printer_data/config/phase_correction/`, or *Past tests* in the web panel |
+| `klippy.log` (zip it if it is big) | Mainsail: *Machine* → *Logs*; Fluidd: *Configuration* → *logs*; or `printer_data/logs/` |
+| `report.log`, if a PNG is missing | `printer_data/config/phase_correction/` |
+| The output of `PHASE_CORRECTION_STATUS` | the console |
+| Printer, board, drivers, firmware (Klipper/Kalico version) | if the report does not have them already |
+
+For an error, `klippy.log` from the same session matters most: it holds the traceback and
+the MCU statistics. A result without improvement is as useful as a good one.
+
+**Issues and Discord are public.** `klippy.log` contains your whole `printer.cfg`
+including macros: search it for passwords, API keys and tokens (Telegram, Discord,
+webhooks, MQTT) and delete those lines before you attach it. Never attach the whole
+config folder or `moonraker.conf`.

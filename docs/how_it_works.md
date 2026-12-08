@@ -155,8 +155,17 @@ travel); Kalico is not affected.
 * The wrapper struct layout is checked when the wrapper attaches; a
   mismatch disables the correction. The helper is rebuilt when the
   firmware headers change.
+* At standstill the shift is exactly zero; it fades in with the motor's
+  electrical frequency (zero below 0.625 Hz, full from 3 Hz: with a 0.8 mm
+  period zero below 0.5 mm/s motor speed, full from 2.4 mm/s). Homing and
+  probing moves are never corrected (since 0.12.0), so endstop and probe
+  triggers are not shifted.
 * Switching the correction on or off, loading or clearing a profile and
-  all measurements are refused while a print is running or paused.
+  all measurements are refused while a print from the SD card is running
+  or paused, unless the command says `ALLOW_PRINT=1` (ENABLE / DISABLE at
+  a layer change, `PHASE_CORRECTION_TRIM` in `PRINT_START`). A print
+  streamed by the host (OctoPrint) is not seen as printing until it is
+  paused.
 * If the saved calibration does not match, or the runtime check of the
   firmware's internal structures fails, the printer runs stock and says
   why. If the section cannot work at all (unsupported Klipper version, no

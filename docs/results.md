@@ -1,9 +1,33 @@
 # Results
 
 Everything measured so far, with the details behind the summary in the
-[README](../README.md#results). All numbers are accelerometer measurements
-of idle moves; **there is no print comparison yet**. Print tests are welcome
-([tools](tools.md)).
+[README](../README.md#results). The numbers are accelerometer measurements
+of idle moves; one [print comparison](#print-comparison-voron-24-350-8-dec-2026)
+so far. More print tests are welcome ([tools](tools.md)).
+
+## Print comparison, Voron 2.4 350, 8 Dec 2026
+
+The first A/B print, by a tester: the same faceted part (a Stealthburner
+mock-up) printed without (left) and with the correction (right). Voron 2.4
+350 with Monolith 9 mm 2WD gantry, LDO 42STH48-2504AH (1.8°, 0.8 mm
+electrical period), TMC2240 at 1.6 A with autotune, outer wall 50 mm/s at
+3000 mm/s². Without the correction some facets show a fine diagonal
+texture; with it they are plain.
+
+![the same facets without (left) and with (right) the correction](img/print-ab-facets.jpg)
+
+![a second facet, without (left) and with (right) the correction](img/print-ab-facets-2.jpg)
+
+Why only some facets: on a CoreXY each motor runs at v·|cos θ ± sin θ|
+for a wall at angle θ to X, so at 50 mm/s a motor runs anywhere from 0 to
+71 mm/s depending on the facet. This printer's verification
+([#24](https://github.com/tetsu97/klipper-phase-correction/issues/24),
+the same machine) has its largest motor vibration at 24 and 36 mm/s
+motor speed (X: 16.7 and 15.0 µm without the correction, 1.1 and 0.4 µm
+with it), which a 50 mm/s wall reaches at about 15–25° from the X or Y
+axis (or the same angle mirrored); facets at other angles run the motors
+where they vibrate less. That link between facet angle and motor speed is
+derived, not measured on the part.
 
 ## Community test reports
 

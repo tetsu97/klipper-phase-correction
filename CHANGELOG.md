@@ -33,6 +33,9 @@
   whose report has no chart (TRIM, JOINT) links its file instead of saying
   "report not written".
 
+* **Docs: the first print comparison** (a faceted part with and without
+  the correction, a tester's Voron 2.4 350) in
+  [results](docs/results.md#print-comparison-voron-24-350-8-dec-2026).
 * **Report PNGs: speed labels no longer run together.** With more than
   about ten speeds the labels at the high end of a log speed axis (and
   under the change bars) overlapped into one string (133150193225...).

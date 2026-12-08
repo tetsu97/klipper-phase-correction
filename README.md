@@ -31,7 +31,7 @@
 > **Public test release.** Developed on a Voron Trident 300 (CoreXY, TMC5160, Kalico) and a
 > Phoenix MINI (hybrid CoreXY IDEX with AWD, mainline Klipper); testers report results from
 > Vorons with TMC2209 and TMC2240 ([issues](https://github.com/tetsu97/klipper-phase-correction/issues)).
-> All results are accelerometer measurements; there is no print comparison yet. [Test reports](#help-test-it) are very welcome,
+> Results are accelerometer measurements, plus [one A/B print](docs/results.md#print-comparison-voron-24-350-8-dec-2026) so far. [Test reports](#help-test-it) are very welcome,
 > including "it did not help".
 
 Stepper motors do not follow the commanded microstep angle perfectly: the rotor runs a
@@ -63,8 +63,9 @@ Voron Trident, CoreXY, TMC5160 at 64 microsteps, ADXL345. Correction ON vs OFF,
   1.0 µm, motor B at 20 mm/s from 11.5 to 1.0 µm.
 * **Below 20 mm/s** the default calibration does not measure; the correction is
   extrapolated and fades out towards 2 mm/s.
-* **Accelerometer measurements of idle moves only. No print comparison and no sound
-  measurement yet** (one tester: "you could really hear the difference").
+* **Mostly accelerometer measurements of idle moves.** One A/B print so far
+  ([faceted part, diagonal texture gone](docs/results.md#print-comparison-voron-24-350-8-dec-2026)),
+  no sound measurement yet (one tester: "you could really hear the difference").
 
 **Community test reports**, a selection (`PHASE_CORRECTION_VERIFY`, the motors
 as reported, 20–280 mm/s; different plugin versions):

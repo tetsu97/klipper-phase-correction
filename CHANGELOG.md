@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+* **Fix: a verification followed by `PHASE_CORRECTION_SAVE` dropped the
+  harmonics the config leaves out** (e.g. H8 of a profile made before 0.13
+  under `harmonics: 1, 2, 4`) from the profile on disk, and the status
+  lost `tables_id_profile`. A verification swaps the tables and puts them
+  back; the left-out tables now stay as long as the motor's tables are the
+  ones loaded. A `LOAD FILE=` of one motor no longer takes the other
+  motors' left-out tables away at the next save.
+* **Broken profile files:** a profile that is valid JSON but no object, an
+  entry that is `null` / `[]`, or a number too large for a float now gives
+  a clear error instead of an internal error (Klipper shutdown) at `SAVE`
+  or an empty motor at `LOAD`. With a profile that failed to load at
+  startup, the driver watch now runs as well once a repaired profile is
+  loaded, and a successful `SAVE` clears the old load error.
+* **Driver checks at startup:** the first check waits until no G-code
+  command runs (a startup macro may set a homing current for a while), and
+  a homing before that check no longer samples the drivers (#38 follow-up).
+* **`install.sh --version`** refuses to move a checkout with commits that
+  are on no remote branch or tag (the reset would have lost them).
+* **Report relay:** the daily clean-up of private details after 90 days
+  continues where it stopped (it read only the first 1000 issues and gave
+  up at a pull request); a delete during a publish undoes the publication;
+  a report that could not be stored completely is removed. The panel
+  refuses to send more files than the relay takes (63) and remembers the
+  delete links of the last 1000 reports instead of 200.
+
 ## 0.14.2 (2026-12-08)
 
 * **Fix: `PHASE_CORRECTION_TRIM` in `PRINT_START` stopped the print.**

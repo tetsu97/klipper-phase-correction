@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+* **Fix: a homing macro with a lower homing current could leave the
+  correction off for the next print**
+  ([#38](https://github.com/tetsu97/klipper-phase-correction/issues/38)).
+  A `homing_override` that homes at a lower current and sets the run
+  current back at its end (Two Trees SK1: X/Y at 60 %, also during
+  `G28 Z`) switched the motors off ("correction off ... run_current").
+  The cause was the check after every homing (added for an AWD pair's
+  angle offset, and run also during a print): inside such a macro each
+  `G28` ends with X/Y still at the homing current, so it switched the
+  motors off; when that `G28` was in `PRINT_START` the whole print ran
+  uncorrected, since the driver watch does not run during a print.
+  Reproduced on black2 (X/Y at 60 % during `G28 Z` in one command: off,
+  the next moves uncorrected). The check after homing now weighs only the
+  motor groups' angle; the driver setup is judged by the watch, which now
+  also skips while a G-code command runs (the G-code mutex, as
+  idle_timeout checks it), so only settings that stay after a command
+  count. Same test after the fix: the correction stays on; a lasting
+  `SET_TMC_CURRENT` from the console still switches it off and back.
+
 * **New (experimental): `PHASE_CORRECTION_TRIM`, the correction scaled to
   the motor's error now.** A heated-chamber series (TMC2240, motors up to
   87 °C) showed that heat does not move the motor's error, it shrinks it:

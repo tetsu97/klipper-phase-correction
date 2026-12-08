@@ -41,10 +41,12 @@ steppers: stepper_x, stepper_y
 #auto_enable: True
 #   Enable at startup when a profile exists. Motors whose fingerprint does
 #   not match the current driver setup stay uncorrected. The driver setup is
-#   checked again every few seconds while the printer stands still (not
-#   during a print): a later SET_TMC_CURRENT / SET_TMC_FIELD that changes
-#   the fingerprint switches the correction off for that motor (and on
-#   again when the setup matches again), with a console message.
+#   checked again every few seconds while the printer stands still and no
+#   G-code command runs (not during a print or inside a macro): a later
+#   SET_TMC_CURRENT / SET_TMC_FIELD that changes the fingerprint switches
+#   the correction off for that motor (and on again when the setup matches
+#   again), with a console message. A macro that lowers the current and
+#   restores it before it ends (sensorless homing) does not count.
 
 #results_dir: <directory of printer.cfg>/phase_correction
 #   Where reports (JSON, PNG for calibration/verification) are written.

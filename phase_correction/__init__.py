@@ -220,6 +220,7 @@ class PhaseCorrection:
         self.profile = None           # last loaded/saved profile dict
         self.profile_error = None     # why the profile could not be loaded
         self.profile_problems = {}    # name -> list of fingerprint diffs
+        self.driver_diffs = {}        # name -> the driver part of it
         self.profile_notes = {}       # name -> [text]: worth a look, still on
         # live progress for Moonraker clients (web panel); replaced, never
         # mutated, so that klippy's status diffing sees every change
@@ -704,10 +705,13 @@ class PhaseCorrection:
         # the homing gave the motors their angle references (after a power
         # cycle the first ones): weigh an AWD pair's angle offset against
         # its tables now, still muted at a standstill - not only after
-        # the print (the watch skips prints)
+        # the print (the watch skips prints).  Only that: the driver setup
+        # may still be at a homing current here (a homing_override sets it
+        # back after its G28s, issue #38), the watch judges the driver
+        # setup once no command runs
         try:
             if self.store.has() and not self.broken:
-                self._check_and_report()
+                self._check_and_report(drivers=False)
         except Exception:
             logging.exception("phase_correction: check after homing")
         self._homing_reset()
@@ -815,18 +819,32 @@ class PhaseCorrection:
         try:
             if self.broken:
                 return self.reactor.NEVER
-            if not self.store.has() or not self.at_standstill(eventtime):
+            if not self.store.has() or not self.at_standstill(eventtime) \
+                    or self.gcode_busy():
                 return eventtime + WATCH_S
             self._check_and_report()
         except Exception:
             logging.exception("phase_correction: profile watch failed")
         return eventtime + WATCH_S
 
-    def _check_and_report(self):
+    def gcode_busy(self):
+        """A G-code command is running (the G-code mutex is held, as
+        idle_timeout checks it): a macro may change a driver setting for a
+        while and back, e.g. a homing_override at a homing current during
+        G28 Z (issue #38: the watch saw that at a probing standstill, the
+        correction stayed off after the macro and a print that started
+        right after it ran uncorrected).  Only settings that stay after
+        the command count."""
+        try:
+            return self.printer.lookup_object("gcode").get_mutex().test()
+        except Exception:
+            return False
+
+    def _check_and_report(self, drivers=True):
         """check_profile() and say what changed (no yield)."""
         before = dict(self.profile_problems)
         notes_before = dict(self.profile_notes)
-        self.check_profile()      # no yield: still at the standstill
+        self.check_profile(drivers)   # no yield: still at the standstill
         new_notes = {n: d for n, d in self.profile_notes.items()
                      if notes_before.get(n) is None}
         if new_notes and self.enabled:
@@ -1014,9 +1032,11 @@ class PhaseCorrection:
         self.idle()
 
     # profile ---------------------------------------------------------------
-    def check_profile(self):
+    def check_profile(self, drivers=True):
         """Compare each stepper's calibration provenance with the live
-        driver setup (cheap: cached register values)."""
+        driver setup (cheap: cached register values).  drivers=False keeps
+        the driver part from the last full check and weighs only the motor
+        groups (after a homing)."""
         problems, notes = {}, {}
         for n in self.names:
             if not self.store.has(n):
@@ -1025,8 +1045,10 @@ class PhaseCorrection:
             if not saved:
                 problems[n] = ["no fingerprint (imported or set by hand)"]
                 continue
-            d = profiles.fingerprint_diff(saved,
-                                          self.steppers[n].fingerprint())
+            if drivers or n not in self.driver_diffs:
+                self.driver_diffs[n] = profiles.fingerprint_diff(
+                    saved, self.steppers[n].fingerprint())
+            d = list(self.driver_diffs[n])
             gp, gn = self._group_problems(n)
             d += gp
             if d:

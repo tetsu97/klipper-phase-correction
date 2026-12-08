@@ -18,10 +18,13 @@ uncorrected; the others work. Either:
   profile. `ADOPT=1` applies to **every** motor with tables; read all
   listed differences first.
 
-The check runs at startup and again while the printer stands still, so
-the message also appears after a `SET_TMC_CURRENT` or `SET_TMC_FIELD`
-(from the console or a macro) that changed a recorded setting. A change
-made during a print is noticed when the print has ended.
+The check runs at startup and again while the printer stands still and no
+G-code command runs, so the message also appears after a `SET_TMC_CURRENT`
+or `SET_TMC_FIELD` (from the console or a macro) that changed a recorded
+setting and left it changed. A macro that changes the current for a while
+and restores it before it ends (a sensorless `homing_override` at a homing
+current) is not seen. A change made during a print is noticed when the
+print has ended.
 
 **"angle offset to stepper_y changed by ... rad since the calibration"**:
 a motor pair whose tables depend on the angle between its motors (opposite

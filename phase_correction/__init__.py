@@ -1626,7 +1626,7 @@ class PhaseCorrection:
         self._measure(gcmd, "verify", "Verification")
 
     cmd_TRIM_help = ("Scale the correction to the motor's error now, e.g. "
-                     "after a heat soak (moves the printer, ~2 min): "
+                     "after a heat soak (moves the printer, 2-4 min): "
                      "[STEPPER=] [SPEEDS=] [REPEATS=2] | GAIN=0.95 | "
                      "RESET=1")
 

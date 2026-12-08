@@ -27,6 +27,15 @@ TRIM_VMAX = 60.0
 TRIM_N = 4
 MIN_SNR = 3.0          # uncorrected harmonic over its noise
 MIN_EFFECT = 0.3       # |C| / |off|: the correction must act there
+# the fitted gain is checked back to back against the current one and kept
+# only when the sum improves and no speed/direction gets worse (the joint
+# calibration's rule): one gain fits when the motor's error changed in
+# size (heated-chamber series: x0.91-0.92 at every speed), not when the
+# tables miss at one speed (black2 X: x1.14 at 21 mm/s, x1.04 at 44 mm/s;
+# the fit x1.095 took 44 mm/s from 0.45 to 0.89 um)
+WORSE_RATIO = 1.25
+WORSE_NOISE = 2.0
+NO_CHANGE = 0.02       # |g/g0 - 1| below this: the correction already fits
 
 
 def trim_speeds(base):
@@ -55,6 +64,35 @@ def _h(d, h):
     """Per-harmonic value: int keys in the live rows, str in a report."""
     d = d or {}
     return d.get(h, d.get(str(h)))
+
+
+def judge(rows, name):
+    """Back-to-back rows of arms "on" (current gain) and "trim" (fitted)
+    -> (keep, rss_on, rss_trim, [worse cells "speed+/-"])."""
+    cells = {}
+    for r in rows:
+        if r["stepper"] != name or r["arm"] not in ("on", "trim"):
+            continue
+        c = cells.setdefault((r["speed"], r["dir"]), {"on": [], "trim": [],
+                                                      "noise": []})
+        c[r["arm"]].append(r["disp_harm"])
+        nz = r.get("noise_h") or {}
+        c["noise"].append(math.sqrt(sum(x * x for x in nz.values())))
+    s_on = s_tr = 0.0
+    worse = []
+    for (v, d), c in sorted(cells.items()):
+        if not c["on"] or not c["trim"]:
+            continue
+        a = sum(c["trim"]) / len(c["trim"])
+        b = sum(c["on"]) / len(c["on"])
+        n = sum(c["noise"]) / len(c["noise"])
+        s_on += b * b
+        s_tr += a * a
+        if a > WORSE_RATIO * b + WORSE_NOISE * n:
+            worse.append("%g%s" % (v, "+" if d > 0 else "-"))
+    rss_on, rss_tr = math.sqrt(s_on), math.sqrt(s_tr)
+    return (s_on > 0 and rss_tr < rss_on and not worse, rss_on, rss_tr,
+            worse)
 
 
 def cells_of(rows, name, harmonics):
@@ -111,6 +149,20 @@ class Trim(Verification):
                                                         default_fe))
         return Verification.speeds_for(self, m, given, default_fe)
 
+    def arm_tables(self, arm, name):
+        # "trim": the current tables at the fitted gain (set_arm)
+        return Verification.arm_tables(self, "on" if arm == "trim" else arm,
+                                       name)
+
+    def set_arm(self, arm, arm_tabs):
+        if arm in ("on", "trim"):
+            # the tables are pushed by set_arm's replace() with this gain
+            gains = self.fitted if arm == "trim" else self.g0
+            for n in self.names:
+                self.pc.store.set_trim(n, gains.get(n, self.g0[n]),
+                                       push=False)
+        Verification.set_arm(self, arm, arm_tabs)
+
     def run(self):
         self.check_ready()
         if self.by_moves or self.sweep:
@@ -118,11 +170,22 @@ class Trim(Verification):
         plans, arm_tabs = self.prepare()
         pc = self.pc
         # the on arm runs with the current gain
-        g0 = dict((n, pc.trim_gain(n)) for n in self.names)
+        self.g0 = dict((n, pc.trim_gain(n)) for n in self.names)
+        self.fitted = {}
+        self.final = {}
+        try:
+            self._run(plans, arm_tabs)
+        finally:
+            # whatever happened: the gains from before, unless one is kept
+            pc.idle()
+            for n in self.names:
+                pc.set_trim(n, self.final.get(n, self.g0[n]))
+
+    def _run(self, plans, arm_tabs):
+        pc, g0 = self.pc, self.g0
         rows, _ = self.measure_arms(plans, arm_tabs)
         self.check_stop()
-        lines, result = [], {}
-        pc.idle()
+        lines, result, fits = [], {}, {}
         for lead in self.leaders:
             m = self.motors[lead]
             members = [n for n in m.members if n in self.names] or [lead]
@@ -136,23 +199,54 @@ class Trim(Verification):
                 continue
             f, before, after = fit
             g = g0[lead] * f
-            clamped = min(max(g, TRIM_MIN), TRIM_MAX)
-            for n in members:
-                pc.set_trim(n, round(clamped, 4))
-            result[lead] = {"gain": round(clamped, 4),
-                            "fitted": round(g, 4), "previous": g0[lead],
-                            "members": members,
+            clamped = round(min(max(g, TRIM_MIN), TRIM_MAX), 4)
+            result[lead] = {"fitted": round(g, 4), "previous": g0[lead],
+                            "gain": g0[lead], "members": members,
                             "residual_um": [round(before, 3),
                                             round(after, 3)]}
+            if abs(clamped / g0[lead] - 1.0) < NO_CHANGE:
+                lines.append("%s: fits as it is (fit x%.3f, x%.3f stays)"
+                             % (m.label, g, g0[lead]))
+                continue
+            fits[lead] = (clamped, g, members)
+            for n in members:
+                self.fitted[n] = clamped
+        check = []
+        if fits:
+            # back to back: the current gain against the fitted one
+            self.arms = ["on", "trim"]
+            leaders, self.leaders = self.leaders, [n for n in self.leaders
+                                                   if n in fits]
+            try:
+                check, _ = self.measure_arms(
+                    plans, {(a, n): self.arm_tables(a, n)
+                            for a in self.arms for n in self.names})
+            finally:
+                self.leaders = leaders
+            self.check_stop()
+        for lead, (clamped, g, members) in fits.items():
+            m = self.motors[lead]
+            keep, r_on, r_tr, worse = judge(check, lead)
+            result[lead].update(gain=clamped if keep else g0[lead],
+                                check_um=[round(r_on, 3), round(r_tr, 3)],
+                                worse=worse)
+            if keep:
+                for n in members:
+                    self.final[n] = clamped
             lines.append(
-                "%s: correction x%.3f (was x%.3f%s); motor harmonics at "
-                "these speeds %.2f -> ~%.2f um" % (
-                    m.label, clamped, g0[lead],
-                    "" if clamped == g else ", fit x%.3f outside %.2f..%.2f"
-                    % (g, TRIM_MIN, TRIM_MAX), before, after))
+                "%s: fit x%.3f%s; check %.2f -> %.2f um%s: %s" % (
+                    m.label, g, "" if clamped == round(g, 4) else
+                    " (limited to x%.3f)" % clamped, r_on, r_tr,
+                    ", worse at %s mm/s" % " ".join(worse) if worse else "",
+                    "correction x%.3f (was x%.3f)" % (clamped, g0[lead])
+                    if keep else
+                    "not kept, x%.3f stays - the motor's error changed in "
+                    "shape, not only in size (recalibrate if the "
+                    "verification got worse)" % g0[lead]))
         try:
             path = self.write_json("trim", {
                 "steppers": list(self.names), "rows": rows,
+                "check_rows": check,
                 "speeds": {n: [v for v, _ in p] for n, p in plans.items()},
                 "result": result})
         except self.printer.command_error as e:

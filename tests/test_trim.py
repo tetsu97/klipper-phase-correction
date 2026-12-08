@@ -74,6 +74,53 @@ class Gain(unittest.TestCase):
         self.assertEqual(self.trim.cells_of(rows, "stepper_x", [2]), [])
 
 
+def check_rows(on, trim, noise=0.05, speeds=(10.0, 21.0, 44.0)):
+    out = []
+    for v, a, b in zip(speeds, on, trim):
+        for d in (1, -1):
+            for arm, x in (("on", a), ("trim", b)):
+                out.append({"stepper": "stepper_x", "speed": v, "dir": d,
+                            "arm": arm, "disp_harm": x,
+                            "noise_h": {2: noise}})
+    return out
+
+
+@unittest.skipIf(numpy is None, "numpy needed")
+class Judge(unittest.TestCase):
+    def setUp(self):
+        self.trim = load("trim")
+
+    def test_better_everywhere(self):
+        keep, a, b, worse = self.trim.judge(
+            check_rows([1.0, 2.0, 0.5], [0.8, 1.5, 0.45]), "stepper_x")
+        self.assertTrue(keep)
+        self.assertEqual(worse, [])
+        self.assertLess(b, a)
+
+    def test_one_speed_worse(self):
+        # black2 X warm: 21 mm/s better, 44 mm/s 0.45 -> 0.89 um
+        keep, a, b, worse = self.trim.judge(
+            check_rows([0.9, 1.26, 0.45], [0.9, 1.12, 0.89]), "stepper_x")
+        self.assertFalse(keep)
+        self.assertEqual(sorted(worse), ["44+", "44-"])
+
+    def test_noise_allows(self):
+        # 0.1 -> 0.2 um at a noise of 0.1 um is not "worse"
+        keep, _, _, worse = self.trim.judge(
+            check_rows([1.0, 2.0, 0.1], [0.8, 1.5, 0.2], noise=0.1),
+            "stepper_x")
+        self.assertTrue(keep)
+
+    def test_sum_must_improve(self):
+        keep, _, _, worse = self.trim.judge(
+            check_rows([1.0, 1.0, 1.0], [1.05, 1.05, 1.05]), "stepper_x")
+        self.assertFalse(keep)
+        self.assertEqual(worse, [])
+
+    def test_no_rows(self):
+        self.assertFalse(self.trim.judge([], "stepper_x")[0])
+
+
 class Scale(unittest.TestCase):
     """The gain follows the tables it was measured with."""
 

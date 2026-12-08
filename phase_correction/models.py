@@ -62,7 +62,8 @@ LOW_RAMP_HARMONICS = (4,)
 # probes"), accepted only at 60 / 80 mm/s; held down from there it took H4
 # at 30 mm/s from 0.69 to 1.55 um (- direction, only an 80 mm/s point) and
 # 0.75 to 1.80 um (+) in all six verifications.
-FAILED_WHY = ("no improvement", "inconsistent probes", "correction too large")
+FAILED_WHY = ("no improvement", "inconsistent probes", "correction too large",
+              "model does not fit")
 
 
 def low_hold(fingerprint):

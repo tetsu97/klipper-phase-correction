@@ -132,7 +132,7 @@ class Pc:
     def measure_fine_all(self):
         pass
 
-    def check_not_printing(self, gcmd):
+    def check_not_printing(self, gcmd, allow=False):
         pass
 
     def group_frames(self):

@@ -1154,6 +1154,7 @@ function runOutcome(p, mode) {
     : r.stopped ? `<b>stopped on request</b> ${esc(r.finished || "")}${r.mode === "calibration" ? " · the previous calibration is kept" : r.mode === "verification" ? " · no report, correction state restored" : ""}`
     : `<span style="color:var(--crit)"><b>failed</b></span> ${esc(r.finished || "")}: ${esc(r.error || "")}`;
   if (r.report && /^(calibration|verify)-/.test(r.report)) h += ` · <a href="#" data-goto="${tab}" data-file="${esc(r.report)}">open the report</a>`;
+  else if (r.report) h += ` · report ${esc(r.report)}`;
   else if (r.ok && !r.stopped && r.mode !== "live" && r.mode !== "lut") h += " · <b>report not written</b> (see the console)";
   for (const w of r.warnings || []) h += `<div class="warnbox" style="margin-top:6px">${esc(w)}</div>`;
   return h;
@@ -1789,9 +1790,9 @@ const NO_CANCEL = () => canStop()
 // Moonraker's file upload); the report files themselves are never renamed,
 // so links, REFIT REPORT= and the plugin keep finding them.
 const LABELS = "labels.json";
-const RUN_RE = /^(raw-calibration|raw-verify|calibration|verify|joint|shaketune|wobblescope|lut|direct)-(\d{8}-\d{6})/;
+const RUN_RE = /^(raw-calibration|raw-verify|calibration|verify|joint|trim|shaketune|wobblescope|lut|direct)-(\d{8}-\d{6})/;
 const RUN_KIND = { "raw-calibration": "calibration", "raw-verify": "verify" };
-const KIND_NAME = { calibration: "Calibration", verify: "Verification", joint: "Joint calibration", shaketune: "Shake&Tune", wobblescope: "Wobblescope", lut: "LUT", direct: "Direct test" };
+const KIND_NAME = { calibration: "Calibration", verify: "Verification", joint: "Joint calibration", trim: "Trim", shaketune: "Shake&Tune", wobblescope: "Wobblescope", lut: "LUT", direct: "Direct test" };
 function runKey(name) {
   const m = RUN_RE.exec(name || "");
   return m ? (RUN_KIND[m[1]] || m[1]) + "-" + m[2] : null;

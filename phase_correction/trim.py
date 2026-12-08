@@ -131,6 +131,9 @@ def cells_of(rows, name, harmonics):
 
 
 class Trim(Verification):
+    PRINT_OK = True          # ALLOW_PRINT=1: in PRINT_START after a soak
+    MIN_REPEATS = 1
+
     def __init__(self, pc, gcmd):
         if gcmd.get("ARMS", None) is not None:
             raise gcmd.error("TRIM measures off and on; no ARMS=")

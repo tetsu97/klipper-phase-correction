@@ -159,6 +159,34 @@ class Scale(unittest.TestCase):
         with self.assertRaises(profiles.ProfileError):
             st.set_trim("x", 1.3)       # past the table limits
 
+    def test_bad_gain(self):
+        st, profiles = self.store()
+        for g in (float("nan"), float("inf"), 0.5, 1.5):
+            with self.assertRaises(profiles.ProfileError):
+                st.set_trim("x", g)
+        self.assertEqual(st.trim, {})
+
+    def test_no_tables(self):
+        # a gain on empty tables would scale the next calibration's probes
+        tables, profiles = load("tables", "profiles")
+        st = tables.TableStore(["x"], [2], error=profiles.ProfileError)
+        with self.assertRaises(profiles.ProfileError):
+            st.set_trim("x", 0.9)
+        st.set_trim("x", 1.0)           # RESET is always fine
+
+    def test_replacement_scaled_within_limits(self):
+        # audit: a gain kept for other tables (same provenance) must not
+        # take them past the limits
+        st, profiles = self.store()
+        st.set_trim("x", 1.3)
+        with self.assertRaises(profiles.ProfileError):
+            st.replace("x", {d: {2: [(10.0, 0.16, 0.0)]} for d in (0, 1)})
+        self.assertEqual(st.tables["x"][0][2], [(10.0, 0.01, 0.0)])
+        # other provenance: the gain does not apply, the table is fine
+        st.replace("x", {d: {2: [(10.0, 0.16, 0.0)]} for d in (0, 1)},
+                   {"calibrated": "t2", "source": "s2"})
+        self.assertEqual(st.trim_gain("x"), 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

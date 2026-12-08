@@ -77,6 +77,8 @@ def arm_name(text):
     return a.lower()
 
 class Verification(Runner):
+    MIN_REPEATS = 2          # on/off pairs per point (TRIM: 1)
+
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
         # MOVES=1: verify X and Y moves (all motors that turn with them)
@@ -92,7 +94,8 @@ class Verification(Runner):
         self.given_speeds = None if self.sweep else parse_speeds(
             gcmd, "SPEEDS", self.cfg["verify_speeds"])
         self.repeats = gcmd.get_int("REPEATS", 1 if self.sweep else 3,
-                                    minval=1 if self.sweep else 2,
+                                    minval=1 if self.sweep
+                                    else self.MIN_REPEATS,
                                     maxval=10)
         self.arms = [arm_name(a) for a in
                      gcmd.get("ARMS", "off,on").split(",") if a.strip()]
@@ -122,7 +125,8 @@ class Verification(Runner):
         except ValueError:
             raise gcmd.error("SWEEP: 1 or FROM:TO:STEP in mm/s, e.g. "
                              "SWEEP=16:120:2")
-        if not (0 < lo < hi and step > 0) or \
+        if not all(math.isfinite(x) for x in (lo, hi, step)) or \
+                not (0 < lo < hi and step > 0) or \
                 (hi - lo) / step + 1 > SWEEP_MAX:
             raise gcmd.error("SWEEP: FROM < TO, STEP > 0, at most %d "
                              "speeds" % SWEEP_MAX)

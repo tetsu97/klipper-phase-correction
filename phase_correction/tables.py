@@ -15,6 +15,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import cmath
+import math
 
 from . import groups, models, profiles
 from .profiles import ProfileError
@@ -42,28 +43,48 @@ class TableStore:
         names = [name] if name else self.names
         return any(profiles.has_tables(self.tables[n]) for n in names)
 
-    def trim_key(self, name):
-        p = self.provenance.get(name) or {}
+    def trim_key(self, name, provenance=None):
+        p = (self.provenance.get(name) if provenance is None
+             else provenance) or {}
         return (p.get("calibrated"), p.get("source"))
 
-    def trim_gain(self, name):
+    def trim_gain(self, name, provenance=None):
         """Scale of this motor's correction (TRIM), 1.0 = as calibrated;
-        a new calibration or profile ends it."""
+        a new calibration or profile ends it.  provenance: the gain the
+        tables with that provenance would get."""
         t = self.trim.get(name)
-        return t[0] if t is not None and t[1] == self.trim_key(name) else 1.0
+        return (t[0] if t is not None
+                and t[1] == self.trim_key(name, provenance) else 1.0)
+
+    def _check_scaled(self, name, tables, gain, what):
+        if gain == 1.0:
+            return
+        try:
+            profiles.check_limits(
+                {d: {h: [(v, m * gain, p) for v, m, p in tables[d][h]]
+                     for h in self.harmonics} for d in DIRS},
+                self.harmonics, what)
+        except ProfileError as e:
+            raise self.error(str(e))
+
+    def check_trim(self, name, gain):
+        """Would this gain be accepted?  Raises self.error."""
+        if not isinstance(gain, (int, float)) or not math.isfinite(gain) \
+                or not profiles.TRIM_MIN <= gain <= profiles.TRIM_MAX:
+            raise self.error("%s: trim gain %r outside %g..%g" % (
+                name, gain, profiles.TRIM_MIN, profiles.TRIM_MAX))
+        if gain != 1.0 and not self.has(name):
+            # nothing to scale; a gain kept for the empty tables would
+            # scale the probes of the next calibration
+            raise self.error("%s: no correction tables to trim" % name)
+        self._check_scaled(name, self.tables[name], gain,
+                           "%s x%.3f" % (name, gain))
 
     def set_trim(self, name, gain, push=True):
         """Scale the whole correction of a stepper.  push=True copies the
         tables to C now (caller: flushed standstill); push=False leaves it
         to the caller (next flush)."""
-        t = self.tables[name]
-        try:
-            profiles.check_limits(
-                {d: {h: [(v, m * gain, p) for v, m, p in t[d][h]]
-                     for h in self.harmonics} for d in DIRS},
-                self.harmonics, "%s x%.3f" % (name, gain))
-        except ProfileError as e:
-            raise self.error(str(e))
+        self.check_trim(name, gain)
         if gain == 1.0:
             self.trim.pop(name, None)
         else:
@@ -94,6 +115,11 @@ class TableStore:
             profiles.check_limits(new, self.harmonics, name)
         except ProfileError as e:
             raise self.error(str(e))
+        # with a TRIM gain these tables would run scaled: within the
+        # limits as well
+        prov = self.provenance[name] if provenance is KEEP else provenance
+        g = self.trim_gain(name, prov or {})
+        self._check_scaled(name, new, g, "%s x%.3f (trim)" % (name, g))
         self.tables[name] = new
         if provenance is not KEEP:
             self.provenance[name] = provenance

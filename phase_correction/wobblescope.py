@@ -514,8 +514,9 @@ class WobblescopeComparison:
         with (mutex() if mutex else _NoLock()):
             if self.pc.is_printing():
                 # a print started meanwhile: switching would stop it for
-                # a flush; leave the state and say so
-                self.say("phase correction left %s (a print is running); "
+                # a flush; leave the state and say so (this runs in the
+                # reactor: say() would wait for the reactor, itself)
+                self.gcode.respond_info("phase correction left %s (a print is running); "
                          "it was %s before the comparison" % (
                              "on" if self.pc.enabled else "off",
                              "on" if self.was_enabled else "off"))

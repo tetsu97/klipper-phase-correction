@@ -493,6 +493,9 @@ class Runner:
     # alone.  A joint calibration or move verification sets it False:
     # motors that cannot are measured in X / Y moves together with others.
     isolate = True
+    # also during a print with ALLOW_PRINT=1 (TRIM in PRINT_START: the
+    # print's own G-code moves the head anyway)
+    PRINT_OK = False
 
     def __init__(self, pc, gcmd):
         self.pc = pc
@@ -505,7 +508,7 @@ class Runner:
         self.printer = pc.printer
         self.toolhead = pc.toolhead
         self.cfg = pc.cal_cfg
-        pc.check_not_printing(gcmd)
+        pc.check_not_printing(gcmd, allow=self.PRINT_OK)
         if pc.calibrating is not None:
             raise gcmd.error("phase correction measurement already running")
         # every cruise of a calibration with its 3-axis lock-in (report
@@ -586,7 +589,7 @@ class Runner:
         st = self.toolhead.get_status(self.now())
         if any(a not in st["homed_axes"] for a in "xyz"):
             raise self.gcmd.error("home all axes first (G28)")
-        self.pc.check_not_printing(self.gcmd)
+        self.pc.check_not_printing(self.gcmd, allow=self.PRINT_OK)
         # the machine's own limits: never exceed them, restore them after
         self.orig_limits = (st["max_accel"], st["minimum_cruise_ratio"])
         self.machine_accel = float(st["max_accel"])

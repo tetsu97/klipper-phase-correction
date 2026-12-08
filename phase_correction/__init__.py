@@ -977,8 +977,8 @@ class PhaseCorrection:
     def set_trim(self, name, gain, defer=False):
         """Caller: flushed standstill; defer=True: any time, also while
         printing - the stepper copies its tables to C before its next step
-        generation (the shift changes there by at most |1 - ratio| of its
-        size, under a microstep within the trim limits)."""
+        generation (the shift changes there by |1 - ratio| of its size: up
+        to about a microstep at 64 microsteps for a large table)."""
         self.store.set_trim(name, gain, push=not defer)
         st = self.steppers.get(name)
         if defer and st is not None:
@@ -1074,19 +1074,56 @@ class PhaseCorrection:
 
     def _stale_note(self, n):
         """[note] when n's H1/H2 tables start at zero (built before 0.12)."""
-        low = profiles.zero_low_end(self.store.tables[n], self.harmonics)
+        tables = self.store.tables[n]
+        if not profiles.zero_low_end(tables, self.harmonics):
+            return []
+        src = (self.store.provenance[n] or {}).get("source")
+        report = "calibration-%s.json" % src if src else None
+        path = os.path.join(self.results_dir, report) if report else None
+        failed = self._failed_speeds(n, path) if path else None
+        if failed is not None:
+            # since 0.14.1 a table starts from zero at a lower speed whose
+            # correction failed there (#35): that is not an old table
+            tables = {d: {h: (pts[1:] if pts and pts[0][1] == 0.0 and round(
+                pts[0][0], 2) in failed.get((h, d), ()) else pts)
+                for h, pts in tables[d].items()} for d in (0, 1)}
+        low = profiles.zero_low_end(tables, self.harmonics)
         if not low:
             return []
         what = ", ".join("H%d below %g mm/s" % hv for hv in low)
-        src = (self.store.provenance[n] or {}).get("source")
-        report = "calibration-%s.json" % src if src else None
-        if report and os.path.exists(os.path.join(self.results_dir, report)):
+        if failed is not None:
             fix = ("PHASE_CORRECTION_REFIT REPORT=%s MODEL=table, then "
                    "PHASE_CORRECTION_SAVE (or recalibrate)" % report)
         else:
             fix = "recalibrate"
         return ["no correction for %s (tables from before 0.12): %s"
                 % (what, fix)]
+
+    def _failed_speeds(self, n, path):
+        """{(h, d): {speed}} whose correction failed in n's calibration
+        report (models.FAILED_WHY), None without a readable report; cached
+        per file (the watch asks every few seconds)."""
+        try:
+            key = (n, path, os.stat(path).st_mtime)
+        except OSError:
+            return None
+        cache = getattr(self, "_failed_cache", {})
+        if key not in cache:
+            out = None
+            try:
+                data = profiles.read(path)
+                for leader, st in (data.get("steppers") or {}).items():
+                    if n == leader or n in (st.get("members") or []):
+                        f = models.failed_from_report(
+                            st.get("report") or [], self.harmonics,
+                            n if st.get("split") else None)
+                        out = {k: {round(v, 2) for v in vs}
+                               for k, vs in f.items()}
+                        break
+            except Exception:
+                logging.exception("phase_correction: reading %s", path)
+            self._failed_cache = cache = {key: out}
+        return cache[key]
 
     def _group_problems(self, n):
         """Does the stepper's calibration fit its motor group?
@@ -1172,6 +1209,7 @@ class PhaseCorrection:
             prov = {k: p[k] for k in ("fingerprint", "calibrated", "adopted",
                                       "model", "source", "group")} \
                 if profiles.has_tables(p["tables"]) else None
+            self.store.trim.pop(n, None)    # a loaded profile ends a TRIM
             self.store.replace(n, p["tables"], prov)
         self._profile_ids.update(profiles.profile_tables_ids(
             data, [n for n in self.names
@@ -1436,6 +1474,9 @@ class PhaseCorrection:
                "stepper": gcmd.get("STEPPER", None)}
         before = self.last_report
         self._not_in_background(gcmd)
+        # before the link guard hold: a measurement refused during a print
+        # must leave the print's guard as it is
+        self.check_not_printing(gcmd, allow=(cls == "Trim"))
         self.run_warnings = []
         self.prompt_lines = []
         self.stop_request = False
@@ -1649,8 +1690,8 @@ class PhaseCorrection:
 
     cmd_TRIM_help = ("Scale the correction to the motor's error now, e.g. "
                      "after a heat soak (moves the printer, 2-4 min): "
-                     "[STEPPER=] [SPEEDS=] [REPEATS=2] | GAIN=0.95 | "
-                     "RESET=1")
+                     "[STEPPER=] [SPEEDS=] [REPEATS=2] [ALLOW_PRINT=1 in "
+                     "PRINT_START] | GAIN=0.95 | RESET=1")
 
     def cmd_TRIM(self, gcmd):
         names = self._trim_names(gcmd)
@@ -1660,6 +1701,14 @@ class PhaseCorrection:
             # by hand / from a macro (e.g. a temperature slope), also while
             # printing: no wait for the motion queue, the tables change at
             # the next step generation
+            if gain != 1.0 and gcmd.get("STEPPER", None) is None:
+                names = [n for n in names if self.store.has(n)]
+                if not names:
+                    raise gcmd.error("phase correction: no calibrated motor "
+                                     "to trim")
+            # every motor first: a group changes together or not at all
+            for n in names:
+                self.store.check_trim(n, gain)
             for n in names:
                 self.set_trim(n, gain, defer=True)
             gcmd.respond_info("phase correction trim x%.3f: %s"
@@ -2120,6 +2169,11 @@ class PhaseCorrection:
         for n, st in self.steppers.items():
             fp = st.fingerprint()
             fp["period_mm"] = round(st.period(), 4)
+            g = self.trim_gain(n)
+            if g != 1.0:
+                # the tables ran scaled (TRIM); tables_id names the
+                # unscaled tables
+                fp["trim"] = round(g, 4)
             steppers[n] = fp
         return {"time": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "plugin": VERSION,

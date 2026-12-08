@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+* **Fix: `PHASE_CORRECTION_TRIM` in `PRINT_START` stopped the print.**
+  A print from the SD card is already "printing" in `PRINT_START`, and the
+  measured TRIM was refused there like a calibration. It now runs with
+  `PHASE_CORRECTION_TRIM ALLOW_PRINT=1` (after the heat soak and homing);
+  without it the refusal is the same as before. `REPEATS=1` works now (the
+  verification's own minimum of 2 refused it).
+* **TRIM gains are checked harder.** `GAIN=` refuses a value that is not
+  a number in 0.7–1.3 (`nan` slipped through Klipper's range check) and a
+  motor without tables (a gain on empty tables scaled the next
+  calibration's probes); a group changes together or not at all (before,
+  a later motor past its limits left the first one changed). Tables put in
+  while a gain applies to them (a verification arm) must stay within the
+  limits with the gain. `LOAD` ends a gain. Reports record the gain in
+  effect per motor (`meta.steppers.<motor>.trim`).
+* **Fix: "tables from before 0.12" for tables of 0.14.1.** A table that
+  starts from zero at a lower speed whose correction failed (the #35 rule)
+  was taken for an old table and the console suggested REFIT, which did
+  not change it. The check now reads the calibration report and leaves
+  those out. SPLIT=1's "model does not fit (other sense fits better)" now
+  counts as a failed speed as well.
+* **Fix: Wobblescope could stall Klipper for 10 s** when a print started
+  during the comparison: the message at the end waited for the reactor
+  from inside the reactor.
+* **Verification: `SWEEP=` with `inf` gave an internal error** (and a
+  Klipper shutdown); non-finite values are refused now. A measurement
+  refused during a print no longer resets the link guard's raised
+  compression.
+* **Web panel:** `trim-*.json` reports show in the history, and a run
+  whose report has no chart (TRIM, JOINT) links its file instead of saying
+  "report not written".
+
 * **Report PNGs: speed labels no longer run together.** With more than
   about ten speeds the labels at the high end of a log speed axis (and
   under the change bars) overlapped into one string (133150193225...).

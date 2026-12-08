@@ -86,6 +86,13 @@ class TableModel(unittest.TestCase):
                                {(4, 0): [20, 60], (4, 1): [30]})
         self.assertEqual(tabs[(4, 0)][0], (60, 0.0, 2.0))
 
+    def test_failed_split_model_reason(self):
+        # SPLIT=1 rejects a row with either wording of its residual gate
+        m = models
+        self.assertTrue(m._failed("model does not fit (other sense fits "
+                                  "better)"))
+        self.assertFalse(m._failed("weak probe response"))
+
     def test_failed_from_report(self):
         rows = [
             {"h": 4, "dir": 1, "speed": 30, "ok": False,

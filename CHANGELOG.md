@@ -8,6 +8,9 @@
   `PHASE_CORRECTION_TRIM ALLOW_PRINT=1` (after the heat soak and homing);
   without it the refusal is the same as before. `REPEATS=1` works now (the
   verification's own minimum of 2 refused it).
+  Tested on black2 as a print from the SD card: `G28`, then
+  `PHASE_CORRECTION_TRIM ALLOW_PRINT=1` measured and the print completed;
+  without `ALLOW_PRINT=1` the print stopped with the refusal.
 * **TRIM gains are checked harder.** `GAIN=` refuses a value that is not
   a number in 0.7–1.3 (`nan` slipped through Klipper's range check) and a
   motor without tables (a gain on empty tables scaled the next

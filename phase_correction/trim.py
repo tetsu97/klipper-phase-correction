@@ -6,7 +6,8 @@
 # minus the uncorrected error, H2 4 % and 9 % smaller, about -0.13 %/C,
 # close to the remanence coefficient of NdFeB magnets).  A short off/on
 # measurement finds the scale of the whole correction that fits now; it is
-# kept until a restart or a new calibration (the profile is not changed).
+# kept until a restart, LOAD or a new calibration (the profile is not
+# changed).
 #
 # Per motor (group), speed, direction and harmonic: off = the motor's error
 # e (through the mechanics), C = on - off = what the correction does at the
@@ -254,6 +255,6 @@ class Trim(Verification):
                 "result": result})
         except self.printer.command_error as e:
             path = "NOT WRITTEN (%s)" % e
-        lines.append("kept until a restart or a new calibration (profile "
-                     "unchanged); report %s" % path)
+        lines.append("kept until a restart, LOAD or a new calibration "
+                     "(profile unchanged); report %s" % path)
         self.info("phase correction trim:\n" + "\n".join(lines))

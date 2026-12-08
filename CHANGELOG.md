@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.1 (2026-12-08)
 
 * **Fix: a held H4 (or H1/H2) is no longer carried across speeds where
   its correction failed**

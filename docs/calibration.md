@@ -230,7 +230,14 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
   to get measured points there, e.g.
   `SPEEDS=10,14.5,20,30,40,52,64,80,100,120,150,180,220,280`: on black2
   that took H4 at 8–14.5 mm/s from 0.36–0.89 µm to 0.04–0.21 µm. A harmonic whose last accepted point is
-  well below the top speed tapers to zero above it. Speeds the bed could not fit are not
+  well below the top speed tapers to zero above it. A calibration whose
+  speeds all start above about 100 Hz electrical (40 mm/s on a 0.9°
+  motor, 80 mm/s on a 1.8°) holds nothing: every table ramps in from zero
+  just below its lowest speed, and the calibration warns that the slow
+  speeds stay uncorrected. A tester's 150–300 mm/s-only calibration held
+  H1 from 150 mm/s down to 5 mm/s and made H1 at 31.8 mm/s 3.1 → 11.9 µm.
+  Calibrate slow and fast speeds in one run: a calibration replaces the
+  motor's whole profile. Speeds the bed could not fit are not
   in the plan at all. Separately, the whole correction fades out above
   1.05–1.25× the highest stored speed (`fade_start`/`fade_end`).
 * If a motor gets no usable point at all, its previous calibration is
@@ -501,7 +508,13 @@ How to read the numbers:
   within each repeat), so it is not exactly `on/off` of the means.
 * Brackets / whiskers show the 95 % confidence interval over the repeats.
   An interval that crosses 0 % means that speed showed no clear change.
-* The headline ("motor vibration removed", `total` in the report) compares
+* When at least a third of the speeds lie far outside the calibrated
+  speeds (below half the lowest stored speed, or above the fade-out end),
+  the verification says so: there it tests held or faded values, not the
+  calibration. A correction that makes only such speeds worse is reported
+  as outside the calibrated speeds, not as a changed motor error.
+* The headline ("motor vibration change", `total` in the report; negative
+  is less vibration) compares
   the vibration averaged over the speed range on a log speed axis: the
   shaded area between the off and on curves. Large vibration weighs more
   than small, one speed cannot carry it. Its confidence interval comes from

@@ -109,8 +109,8 @@ below).
   limit does. A sweep report does not count as a verification of the
   profile. See [fine sweep](calibration.md#phase_correction_verify).
 
-* **Numbers**: the headline is the vibration removed over the whole speed
-  range (the shaded area between off and on), always next to the per-speed
+* **Numbers**: the headline is the change in motor vibration over the
+  whole speed range (negative = less vibration) (the shaded area between off and on), always next to the per-speed
   range and the weakest speed; see
   [calibration.md](calibration.md#phase_correction_verify).
 * **Calibration reports**: first one graph of all motor harmonics before

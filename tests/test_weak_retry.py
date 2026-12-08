@@ -130,5 +130,23 @@ class WeakRetry(unittest.TestCase):
             self.assertTrue(res[h]["warm"])
 
 
+@unittest.skipIf(np is None, "numpy not installed")
+class HighPlanNote(unittest.TestCase):
+    def test_note(self):
+        # 0.8 mm: tables may be held down from 80 mm/s at most
+        f = calibrate.high_plan_note
+        self.assertIsNone(f(M, [10, 20, 40, 140]))
+        self.assertIsNone(f(M, [80, 120]))
+        self.assertIsNone(f(M, []))
+        n = f(M, [150, 200, 300])
+        self.assertIn("start at 150 mm/s", n)
+        self.assertIn("below about 130 mm/s", n)
+        self.assertNotIn("reaches down", n)
+        cur = {0: {1: [(15, .01, .1), (140, .01, .1)], 4: []},
+               1: {1: [(10, 0.0, .1), (20, .01, .1)]}}
+        self.assertIn("now it reaches down to 15 mm/s",
+                      f(M, [150, 200], cur))
+
+
 if __name__ == "__main__":
     unittest.main()

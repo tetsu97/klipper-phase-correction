@@ -64,6 +64,29 @@ LOW_RAMP_HARMONICS = (4,)
 # 0.75 to 1.80 um (+) in all six verifications.
 FAILED_WHY = ("no improvement", "inconsistent probes", "correction too large",
               "model does not fit")
+# A plan that starts above this electrical frequency (40 mm/s at a 0.4 mm
+# period, 80 mm/s at 0.8 mm) measured nothing near the slow speeds: no
+# table is held down from it, every harmonic ramps in from zero (at the
+# highest planned speed below its first accepted one, or at the plan's
+# lowest speed / TAPER).  Discord 8. 12. 2026 (0.9 deg motors, a
+# calibration of 150-300 mm/s only): Y H1 held from 150 mm/s (22-24 mrad,
+# about opposite in phase to the 8-9 mrad measured at 40 and 110 mm/s the
+# same day) took H1 at 31.8 mm/s from 3.1 to 11.9 um and at 96.7 mm/s from
+# 1.1 to 4.2 um.  A plan that starts low keeps the hold even when H1 is
+# first accepted far up (weak below): in 5 verifications (dl33, #6, #22,
+# #39, this one) H1 held from 75-150 mm/s helped at the slower speeds about
+# as often as it hurt (dl33 X+ -32..-78 %, #39 X+ +37..+189 %).
+LOW_HOLD_MAX_HZ = 100.0
+
+
+def hold_max(period):
+    """Highest lowest plan speed (mm/s) a table may hold its value below,
+    for a motor with this electrical period (mm); None: no limit."""
+    try:
+        p = float(period)
+    except (TypeError, ValueError):
+        return None
+    return LOW_HOLD_MAX_HZ * p if p > 0 and math.isfinite(p) else None
 
 
 def low_hold(fingerprint):
@@ -96,11 +119,13 @@ def _phase_unwrapped(points):
 
 
 def table_model(points, plan_speeds, vtop, h=None, hold=LOW_HOLD_HARMONICS,
-                failed=()):
+                failed=(), vhold=None):
     """points: [(speed, complex c)] accepted; plan_speeds: all measured;
     h: the harmonic (those in hold keep their lowest value below the first
     accepted speed, see low_hold(); the runtime holds end values); failed:
-    speeds measured whose correction failed (FAILED_WHY): not held across."""
+    speeds measured whose correction failed (FAILED_WHY): not held across;
+    vhold: hold_max() - a plan starting above it holds nothing (any
+    harmonic)."""
     pts = sorted(points, key=lambda x: x[0])
     if not pts:
         return []
@@ -108,13 +133,15 @@ def table_model(points, plan_speeds, vtop, h=None, hold=LOW_HOLD_HARMONICS,
            for v, m, ph in _phase_unwrapped(pts)]
     # compare unrounded speeds: a rounded point must not count as "below"
     below = [v for v in plan_speeds if v < pts[0][0] - 1e-6]
+    high = vhold is not None and bool(plan_speeds) \
+        and min(plan_speeds) > vhold + 1e-6
     if below and round(max(below), 2) < out[0][0] \
-            and h not in hold:
+            and (h not in hold or high):
         # the lowest speeds were measured but rejected: ramp in from zero at
         # the highest rejected speed instead of holding a value measured at
         # a different load angle down to speed_min
         out.insert(0, (round(max(below), 2), 0.0, out[0][2]))
-    elif h in hold:
+    elif h in hold and not high:
         fail_below = [v for v in failed if v < pts[0][0] - 1e-6]
         if fail_below and round(max(fail_below), 2) < out[0][0]:
             out.insert(0, (round(max(fail_below), 2), 0.0, out[0][2]))
@@ -122,7 +149,15 @@ def table_model(points, plan_speeds, vtop, h=None, hold=LOW_HOLD_HARMONICS,
         # not measurable up to top speed -> taper to zero
         out.append((round(min(out[-1][0] * TAPER, vtop), 2), 0.0,
                     out[-1][2]))
-    if not below and h in LOW_RAMP_HARMONICS and h not in hold \
+    if not below and high and out[0][1] > 0:
+        # the plan starts above the hold range: nothing measured below, so
+        # ramp in from zero just below it (like the taper at the top)
+        v0, _, p0 = out[0]
+        if len(out) < NSPD:
+            out.insert(0, (round(v0 / TAPER, 2), 0.0, p0))
+        else:
+            out[0] = (v0, 0.0, p0)
+    elif not below and h in LOW_RAMP_HARMONICS and h not in hold \
             and out[0][1] > 0 and len(out) < NSPD:
         # measured down to the lowest planned speed: ramp toward zero below
         # it (LOW_RAMP_HARMONICS); keeps the taper point when the table is
@@ -178,9 +213,10 @@ def static_value(points):
 
 
 def build(model, measured, plan_speeds, vtop, hold=LOW_HOLD_HARMONICS,
-          failed=None):
+          failed=None, vhold=None):
     """measured: {(h, d): [(speed, complex c, weight)]} of accepted points;
-    failed: {(h, d): [speeds]} whose correction failed (failed_from_report).
+    failed: {(h, d): [speeds]} whose correction failed (failed_from_report);
+    vhold: hold_max() of the motor (None: no limit).
     Returns (tables {(h, d): [...]}, notes {(h, d): str})."""
     if model not in MODELS:
         raise ValueError("unknown model %r (use %s)" % (model,
@@ -196,8 +232,12 @@ def build(model, measured, plan_speeds, vtop, hold=LOW_HOLD_HARMONICS,
                 # follows the calibrated top speed
                 mag, pha = round(abs(c), 5), round(cmath.phase(c), 4)
                 top = max(v for v, _, _ in pts)
-                t = [(round(min(plan_speeds), 2), mag, pha),
-                     (round(top, 2), mag, pha)]
+                lo = min(plan_speeds)
+                t = [(round(lo, 2), mag, pha), (round(top, 2), mag, pha)]
+                if vhold is not None and lo > vhold + 1e-6:
+                    # nothing measured near the slow speeds: not applied
+                    # there (table_model)
+                    t.insert(0, (round(lo / TAPER, 2), 0.0, pha))
                 if top < vtop - 1.0:
                     # not accepted up to the top speed: taper like a table
                     t.append((round(min(top * TAPER, vtop), 2), 0.0, pha))
@@ -208,7 +248,7 @@ def build(model, measured, plan_speeds, vtop, hold=LOW_HOLD_HARMONICS,
                 continue
         tables[(h, d)] = table_model([(v, c) for v, c, _ in pts],
                                      plan_speeds, vtop, h, hold,
-                                     (failed or {}).get((h, d), ()))
+                                     (failed or {}).get((h, d), ()), vhold)
         notes[(h, d)] = "table, %d speeds" % len(pts)
     return tables, notes
 

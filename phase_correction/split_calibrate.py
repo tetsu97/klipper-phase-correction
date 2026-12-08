@@ -568,7 +568,8 @@ def calibrate_group(cal, m, plan):
         tables[mb], notes[mb] = models.build(
             cal.model, measured[mb], [v for v, _ in plan], vtop,
             models.low_hold(pc.steppers[mb].fingerprint()),
-            models.failed_from_report(report, cal.hs, mb))
+            models.failed_from_report(report, cal.hs, mb),
+            models.hold_max(m.period))
     points = {mb: sum(len(p) for p in measured[mb].values())
               for mb in m.members}
     info = {"member": sh.member, "shift_mm": round(sh.mm, 6),

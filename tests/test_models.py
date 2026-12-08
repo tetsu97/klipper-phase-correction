@@ -86,6 +86,58 @@ class TableModel(unittest.TestCase):
                                {(4, 0): [20, 60], (4, 1): [30]})
         self.assertEqual(tabs[(4, 0)][0], (60, 0.0, 2.0))
 
+    def test_hold_only_from_slow_speeds(self):
+        # Discord 8. 12. 2026 (0.9 deg, 0.4 mm): a calibration of 150-300
+        # mm/s only; Y H1 held from 150 mm/s made H1 at 31.8 mm/s 3.1 ->
+        # 11.9 um.  Above hold_max (100 Hz: 40 mm/s here) nothing is held
+        self.assertAlmostEqual(models.hold_max(0.4), 40.0)
+        self.assertAlmostEqual(models.hold_max(0.8), 80.0)
+        for p in (None, 0, "x", float("nan")):
+            self.assertIsNone(models.hold_max(p))
+        vh = models.hold_max(0.4)
+        plan = [150, 160, 181, 219, 300]
+        pts = [(150, c(.022, -.14)), (181, c(.013, -.4))]
+        for h in (1, 2, 4):
+            t = models.table_model(pts, plan, 300, h, (1, 2, 4), (), vh)
+            self.assertEqual(t[0], (130.43, 0.0, -.14))   # 150 / TAPER
+            self.assertEqual(t[1], (150, 0.022, -.14))
+            # no limit (old callers): held as before
+            t = models.table_model(pts, plan, 300, h, (1, 2, 4))
+            self.assertEqual(t[0], (150, 0.022, -.14))
+        # a high plan, first accepted above its start: a ramp from the
+        # planned speed below it, held harmonic or not
+        pts = [(181, c(.012, -.1)), (219, c(.02, 2.5))]
+        t = models.table_model(pts, plan, 300, 2, (1, 2, 4), (), vh)
+        self.assertEqual(t[0], (160, 0.0, -.1))
+        # a plan starting low holds as before, also from far up (weak below)
+        plan = [10, 20, 30, 50, 75, 90]
+        pts = [(75, c(.005, .3)), (90, c(.005, .3))]
+        t = models.table_model(pts, plan, 90, 1, (1, 2), (), vh)
+        self.assertEqual(t[0], (75, 0.005, .3))
+        pts = [(40, c(.008, 3.0)), (90, c(.009, 3.1))]
+        t = models.table_model(pts, plan, 90, 1, (1, 2), (), vh)
+        self.assertEqual(t[0], (40, 0.008, 3.0))
+        # a full table keeps NSPD points: the first one becomes the zero
+        pts = [(150 + 10 * i, c(.01, .2)) for i in range(16)]
+        t = models.table_model(pts, [v for v, _ in pts], 300, 1, (1, 2), (),
+                               vh)
+        self.assertEqual(len(t), models.NSPD)
+        self.assertEqual(t[0], (150, 0.0, .2))
+
+    def test_build_passes_hold_limit(self):
+        m = {(1, 1): [(150, c(.02, .1), 1.0), (200, c(.02, .1), 1.0)]}
+        tabs, _ = models.build("table", m, [150, 200, 300], 300,
+                               (1, 2, 4), None, 40.0)
+        self.assertEqual(tabs[(1, 1)][0], (130.43, 0.0, .1))
+        # static: the constant is not applied far below a high plan
+        tabs, _ = models.build("static", m, [150, 200, 300], 300,
+                               (1, 2, 4), None, 40.0)
+        self.assertEqual(tabs[(1, 1)][0][1], 0.0)
+        self.assertEqual([p[0] for p in tabs[(1, 1)]],
+                         [130.43, 150, 200, 230.0])
+        tabs, _ = models.build("static", m, [150, 200, 300], 300)
+        self.assertEqual([p[0] for p in tabs[(1, 1)]], [150, 200, 230.0])
+
     def test_failed_split_model_reason(self):
         # SPLIT=1 rejects a row with either wording of its residual gate
         m = models

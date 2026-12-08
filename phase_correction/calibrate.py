@@ -82,6 +82,27 @@ def probe_sign(harmonics, h):
     return 1 if sorted(harmonics).index(h) % 2 == 0 else -1
 
 
+def high_plan_note(m, speeds, current=None):
+    """Warning text when a calibration plan starts above the speeds a
+    table may be held down from (models.hold_max): it replaces the motor's
+    whole profile and leaves the slow speeds uncorrected.  current: the
+    motor's tables now ({d: {h: [...]}}), to say what is replaced."""
+    vh = models.hold_max(m.period)
+    if not speeds or vh is None or min(speeds) <= vh + 1e-6:
+        return None
+    lo = min(speeds)
+    knots = sorted(p[0] for t in (current or {}).values()
+                   for pts in t.values() for p in pts or () if p[1] > 0)
+    old = knots and knots[0] < lo - 1e-6
+    return ("%s: the speeds start at %g mm/s. A calibration replaces the "
+            "motor's whole profile%s, and below about %.0f mm/s nothing is "
+            "measured, so the correction is off there. Calibrate slow and "
+            "fast speeds in one run (PHASE_CORRECTION_RESTORE brings the "
+            "previous profile back)." % (
+                m.label, lo, " (now it reaches down to %g mm/s)" % knots[0]
+                if old else "", lo / models.TAPER))
+
+
 class Calibration(Runner):
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
@@ -579,7 +600,8 @@ class Calibration(Runner):
         tables, notes = models.build(
             self.model, measured, [v for v, _ in plan], vtop,
             models.low_hold(self.pc.steppers[m.name].fingerprint()),
-            models.failed_from_report(report, self.hs))
+            models.failed_from_report(report, self.hs),
+            models.hold_max(m.period))
         return tables, report, notes
 
     def run(self):
@@ -617,6 +639,13 @@ class Calibration(Runner):
                       "per motor group (IDEX)" if self.idex is not None
                       else "%.1f,%.1f" % (self.center[0], self.center[1]),
                       self.z, est / 60.0))
+        for n in self.leaders:
+            note = high_plan_note(self.motors[n], [v for v, _ in plans[n]],
+                                  pc.store.copy(n) if pc.store.has(n)
+                                  else None)
+            if note:
+                self.info("WARNING " + note)
+                pc.prompt_lines.append("WARNING " + note)
         for n in self.leaders:
             if len(self.motors[n].members) > 1 and not self.split:
                 self.info("%s turn together: calibrated as one group (the "

@@ -370,7 +370,7 @@ def plot_verify(plt, data, title):
         s = summary[n]
         th, tb = verify_total(s["disp_harm"]), verify_total(s["disp_band"])
         if th:
-            kpis.append(("%s motor vibration removed" % n, pct(th["change"]),
+            kpis.append(("%s motor vibration change" % n, pct(th["change"]),
                          "per speed %s .. %s\nall vibration %s" % (
                              pct(th["worst"]["change"]),
                              pct(th["best"]["change"]),

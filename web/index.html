@@ -1611,7 +1611,7 @@ function verifyHelp(an) {
   return `<details class="card explain" style="margin-bottom:12px"><summary><b>How to read this report</b></summary>
   <ul class="small">
     <li><b>µm = how far the toolhead shakes</b> along the motor's direction, measured by the accelerometer during the steady part of each test move. For each motor harmonic (H1, H2, H4, H8 of the electrical cycle) the plugin finds the sine amplitude of the motion (peak, not RMS) and adds the harmonics up (root of the sum of squares). The number is averaged over both directions and the repeats. It is <i>not</i> the correction the plugin applies (that is in the calibration report, <i>Correction profile</i>).</li>
-    <li><b>Motor vibration removed</b> compares the two curves on the left averaged over the whole speed range (the shaded area, speed on a log axis); <b>Per speed</b> gives the weakest and best speed. <b>All vibration</b> is the RMS of everything the accelerometer sees ≥20 Hz, frame resonances included: the plugin can only remove the motor's own part, so it falls less.</li>
+    <li><b>Motor vibration change</b> (negative = less vibration) compares the two curves on the left averaged over the whole speed range (the shaded area, speed on a log axis); <b>Per speed</b> gives the weakest and best speed. <b>All vibration</b> is the RMS of everything the accelerometer sees ≥20 Hz, frame resonances included: the plugin can only remove the motor's own part, so it falls less.</li>
     <li><b>${esc(an[0])} / ${esc(an[1])} in random order:</b> each speed is measured with the correction off and on, back to back, in a random order. If off always came first, anything that changes while the printer runs (motors and belts warming up, vibration from the previous move) would look like an effect of the correction. The repeats give the 95 % intervals (whiskers); a faded bar has an interval that includes zero.</li>
     <li><b>Input shaper:</b> the correction is added after the input shaper, to the motor position the shaper already produced, so both work together; calibrate the input shaper first. The test moves here are steady cruises where the shaper does not change the motion. A controlled print / ringing test with the shaper and the correction on and off has not been done yet.</li>
   </ul></details>`;
@@ -1623,7 +1623,7 @@ function viewVerify(data, n) {
   h = axesWarn(data, n) + verNotes(data, n) + h;
   if (kh) {
     const ci = kh.ci && kh.ci[0] != null ? ` · 95 % CI ${pct(kh.ci[0])} … ${pct(kh.ci[1])}` : "";
-    h += tile("Motor vibration removed", pct(kh.change), `average over ${kh.lo}–${kh.hi} mm/s: ${fmt(kh.off_um)} → ${fmt(kh.on_um)} µm${ci}`, kh.change < 0);
+    h += tile("Motor vibration change", pct(kh.change), `average over ${kh.lo}–${kh.hi} mm/s: ${fmt(kh.off_um)} → ${fmt(kh.on_um)} µm${ci}`, kh.change < 0);
   }
   if (kb) h += tile("All vibration", pct(kb.change), "≥20 Hz up to the accelerometer band, includes frame resonances", kb.change < 0);
   if (kh) h += tile("Per speed", `${pctRange(kh.worst.change, kh.best.change)}`, `weakest ${kh.worst.speed} mm/s (${fmt(kh.worst.off_um)} → ${fmt(kh.worst.on_um)} µm)${kh.typical != null ? ` · typical ${pct(kh.typical)}` : ""}`, kh.worst.change < 0);

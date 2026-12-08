@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+* **A calibration of fast speeds only no longer corrects the slow ones.**
+  A tester calibrated 150–300 mm/s only, on a printer calibrated at
+  10–140 mm/s earlier that day. The calibration replaced the whole profile, and
+  H1/H2 held their 150 mm/s values down to the slowest speeds. Y H1 there
+  was 22–24 mrad, about opposite in phase to what the first calibration
+  measured at 40 / 110 mm/s, and the verification at 5–140 mm/s went from
+  −20 % to +11 % (H1 at 31.8 mm/s 3.1 → 11.9 µm). Now a plan that starts
+  above about 100 Hz electrical (40 mm/s at 0.9°, 80 mm/s at 1.8°) holds
+  no table: each one ramps in from zero below its lowest speed. The calibration warns
+  before it starts that the slow speeds stay uncorrected and that the
+  profile is replaced (with how far down the current one reaches). A plan
+  that starts low keeps the hold even when H1 is accepted only far up.
+  Across 5 community verifications, that hold helped about as often as it
+  hurt. `REFIT` applies the same rule.
+* **Verification: speeds outside the calibration are named.** When at
+  least a third of the verified speeds are far outside the calibrated ones
+  (below half the lowest, above the fade-out end), the console says so,
+  and a worse result at only such speeds is put down to that instead of
+  "the motor's error changed since the calibration".
+* **"Motor vibration change"** instead of "motor vibration removed" on the
+  verification chart and in the panel: the number is signed, and +11 %
+  read as "11 % removed".
 * **SPLIT=1 re-measures rejected points** ([#35](https://github.com/tetsu97/klipper-phase-correction/issues/35)):
   a point the fit rejects (`inconsistent probes`, `model does not fit`)
   with at least 0.5 µm of vibration is identified once more, like the group

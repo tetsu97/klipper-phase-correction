@@ -677,6 +677,25 @@ class Verification(Runner):
                                  % (c["speed"], c["off_um"], c["on_um"],
                                     pct(c["change"]), pct(c["ci"][0]),
                                     pct(c["ci"][1])))
+        cal_range, outside = {}, {}
+        for name in self.leaders:
+            if not self.sweep and pc.store.has(name):
+                rng = calibrated_range(pc.store.copy(name))
+                if rng:
+                    cal_range[name] = rng
+                    out = outside_range([v for v, _ in plans[name]], rng)
+                    if out:
+                        outside[name] = out
+                        lines.append(
+                            "WARNING %s: %d of %d speeds (%s mm/s) are "
+                            "outside the calibrated speeds %g-%g mm/s: "
+                            "this checks the held or faded values there, "
+                            "not the calibration. Calibrate the speeds you "
+                            "verify in one run." % (
+                                self.motors[name].label, len(out),
+                                len(plans[name]),
+                                ", ".join("%g" % v for v in out),
+                                rng[0], rng[1]))
         unread = {}
         for name in self.leaders:
             speeds = [v for v, _ in plans[name]]
@@ -705,12 +724,17 @@ class Verification(Runner):
                 byh = {}
                 for c in w:
                     byh.setdefault(c["h"], []).append(c)
+                far = set(outside.get(name, ()))
+                why = ("- outside the calibrated speeds %g-%g mm/s: "
+                       "calibrate these speeds" % cal_range[name]
+                       if far and all(c["speed"] in far for c in w) else
+                       "- the motor's error changed since the calibration "
+                       "(after a restart or homing on some printers; "
+                       "docs/troubleshooting.md). Check again after a "
+                       "restart, then recalibrate this motor")
                 lines.append(
                     "WARNING %s: the correction (%s) makes %s worse than %s "
-                    "- the motor's error changed since the calibration "
-                    "(after a restart or homing on some printers; "
-                    "docs/troubleshooting.md). Check again after a "
-                    "restart, then recalibrate this motor."
+                    "%s."
                     % (self.motors[name].label, arm, "; ".join(
                         "H%d at %s%s" % (h, ", ".join(
                             "%g mm/s %.2f -> %.2f um" % (
@@ -719,7 +743,7 @@ class Verification(Runner):
                                             - c["arm_um"])[:4]),
                             " and %d more speeds" % (len(cs) - 4)
                             if len(cs) > 4 else "")
-                        for h, cs in sorted(byh.items())), ref))
+                        for h, cs in sorted(byh.items())), ref, why))
                 pc.prompt_lines.append(
                     "WARNING %s: the correction makes %s worse at some "
                     "speeds - see the console" % (
@@ -893,6 +917,28 @@ def drop_keys(dist, repeats):
         else:
             kept.append(v)
     return keys, kept
+
+
+# A verification speed below half the lowest calibration point or above
+# the default fade-out end (1.25x the highest) tests no calibrated value.
+OUTSIDE_LOW = 0.5
+OUTSIDE_HIGH = 1.25
+
+
+def calibrated_range(tables):
+    """(lowest, highest) speed with a non-zero correction, or None."""
+    k = table_knots(tables)
+    return (k[0], k[-1]) if k else None
+
+
+def outside_range(speeds, rng):
+    """The speeds far outside the calibrated range, when they are at
+    least a third of the plan (a few slow speeds below a default
+    calibration are normal)."""
+    lo, hi = rng
+    out = [v for v in speeds
+           if v < OUTSIDE_LOW * lo - 1e-6 or v > OUTSIDE_HIGH * hi + 1e-6]
+    return out if out and 3 * len(out) >= len(speeds) else []
 
 
 def table_knots(tables):

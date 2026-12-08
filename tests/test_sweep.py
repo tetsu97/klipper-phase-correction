@@ -115,5 +115,25 @@ class Sweep(unittest.TestCase):
                          [])
 
 
+@unittest.skipIf(verify is None, "numpy not installed")
+class CalibratedRange(unittest.TestCase):
+    def test_range_and_outside(self):
+        # Discord 8. 12. 2026: tables from 150-233 mm/s, verified at 5-140
+        t = {0: {1: [(130.43, 0.0, .1), (150, .02, .1), (233, .01, .2),
+                     (251.85, 0.0, .2)], 2: [], 4: []},
+             1: {1: [(150, .02, .1)], 2: [], 4: []}}
+        rng = verify.calibrated_range(t)
+        self.assertEqual(rng, (150, 233))
+        speeds = [5, 7.2, 10.5, 15.2, 22, 31.8, 46.1, 66.8, 96.7, 140]
+        self.assertEqual(verify.outside_range(speeds, rng), speeds[:8])
+        # a default calibration from 10 mm/s: 5 and 7.2 below it are normal
+        self.assertEqual(verify.outside_range(speeds, (10, 140)), [])
+        self.assertEqual(verify.outside_range(speeds, (15, 140)), [])
+        self.assertIsNone(verify.calibrated_range({0: {1: []}, 1: {1: []}}))
+        # far above the fade-out end
+        self.assertEqual(verify.outside_range([150, 200, 300], (10, 100)),
+                         [150, 200, 300])
+
+
 if __name__ == "__main__":
     unittest.main()

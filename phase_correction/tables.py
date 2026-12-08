@@ -210,7 +210,8 @@ def _refit(store, report, model, names):
         tabs, nt = models.build(model, measured, speeds_n, max(speeds_n),
                                 models.low_hold(st.get("fingerprint")),
                                 models.failed_from_report(
-                                    st.get("report", []), hs))
+                                    st.get("report", []), hs),
+                                models.hold_max(st.get("period_mm")))
         lead = {d: {h: [] for h in hs} for d in DIRS}
         for (h, d), pts in tabs.items():
             lead[d][h] = pts

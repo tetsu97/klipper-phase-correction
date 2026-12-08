@@ -459,6 +459,57 @@ class SplitPlant(unittest.TestCase):
             self.assertIs(r.get("weak_retry"), True)
         self.assertEqual(sh.out(), 0)
 
+    def test_disturbed_point_is_retried(self):
+        # #35: a point whose probes were disturbed (here H2 during the
+        # first identification only) is measured once more, like the
+        # group calibration does, instead of fading its table out early
+        plant = unlike_plant()
+        plant.H0[2] = cmath.rect(30000.0, 0.4)
+        plant.H1[2] = cmath.rect(25000.0, 0.7)
+        plant.e0[2] = cmath.rect(0.02, 0.8)
+        plant.e1[2] = cmath.rect(0.015, -0.3)
+        m = motor()
+        cal = make_cal(plant)
+        lock = cal.lockin
+        rng = random.Random(7)
+        calls = [0]
+
+        def lockin(m_, cap, v, hs, axes=False):
+            z, nz, idx = lock(m_, cap, v, hs, axes)
+            calls[0] += 1
+            if calls[0] <= 12 and 2 in z:
+                # base + 3 probes at angle 0, base + 1 at angle 1, both
+                # directions: the first identification
+                z[2] += cmath.rect(800.0, rng.uniform(0, 2 * math.pi))
+            return z, nz, idx
+        cal.lockin = lockin
+        msgs = []
+        cal.info = msgs.append
+        sh = split_calibrate.Shifter(cal, m)
+        both = split_calibrate.Point(cal, m, sh, V, 10.0).measure()
+        self.assertTrue([x for x in msgs if "re-measuring H2" in x], msgs)
+        for sgn in (1, -1):
+            r = both[sgn][2]
+            self.assertTrue(r["ok"], r["why"])
+            self.assertIs(r.get("retried"), True)
+        self.assertEqual(sh.out(), 0)
+
+    def test_retry_that_fails_again_says_twice(self):
+        plant = unlike_plant(sense=-1)
+        plant.H0[2] = cmath.rect(30000.0, 0.4)
+        plant.H1[2] = cmath.rect(25000.0, 0.7)
+        plant.e0[2] = cmath.rect(0.02, 0.8)
+        plant.e1[2] = cmath.rect(0.015, -0.3)
+        m = motor()
+        cal = make_cal(plant)
+        sh = split_calibrate.Shifter(cal, m)
+        both = split_calibrate.Point(cal, m, sh, V, 10.0).measure()
+        for sgn in (1, -1):
+            r = both[sgn][2]
+            self.assertFalse(r["ok"])
+            self.assertTrue(r["why"].endswith(" twice"), r["why"])
+            self.assertTrue(models._failed(r["why"]), r["why"])
+
     def test_refined_marks_only_moved_harmonics(self):
         plant = unlike_plant()
         m = motor()

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* **SPLIT=1 re-measures rejected points** ([#35](https://github.com/tetsu97/klipper-phase-correction/issues/35)):
+  a point the fit rejects (`inconsistent probes`, `model does not fit`)
+  with at least 0.5 µm of vibration is identified once more, like the group
+  calibration has done for a long time. In #35 two calibrations of the same
+  gantry differed at H2 −50 mm/s only by such a point: one accepted it, the
+  other did not, and its table faded out from 34.5 instead of 57.5 mm/s
+  (verification −40 mm/s: −68 % vs 0 %).
 * **README restructured** (about a third shorter): the print photo and the
   definition of "motor vibration" lead the results, Quick start is four
   numbered steps, the commands table shows the everyday commands. The

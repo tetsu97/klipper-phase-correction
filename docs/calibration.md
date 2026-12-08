@@ -317,6 +317,14 @@ and home.
   refinement. If one motor of the
   pair gets no usable point at all, the previous calibration of the group
   is kept (a group is corrected as a whole).
+* A point the fit rejects (`inconsistent probes`, `model does not fit`)
+  with at least 0.5 µm of vibration is identified once more around the
+  harmonics that passed (`re-measuring H2 -`, `(retry)` when it passed,
+  `... twice` when it failed again), like the group calibration does.
+  `model does not fit (other sense fits better)` at single points means
+  the two angles do not agree with the model there (a disturbed run, a
+  frame response); only when it shows at many points is the direction
+  sense a suspect (the console warns then).
 * About 18 runs per speed before refinement (a group calibration needs
   about 10), plus two short single-motor moves per speed.
 * The report keeps each motor's error, response and correction per point
@@ -327,8 +335,10 @@ Without `SPLIT=1`, a group calibrated with one table now gets a note
 changed since the calibration: whether it costs anything depends on how
 much the motors differ, so the correction stays on.
 
-Status: tested on a simulated pair; the first printer runs are still to
-come. Please report your results (README, FAQ).
+Status: tested on one independently homed dual-Y cartesian gantry (#35:
+motor vibration −78 / −76 % over ten verifications after two separate
+calibrations and four homing cycles each, where one shared table had made
+it worse after a homing). Please report your results.
 
 ### Experimental: AXES=3d and JOINT=1
 

@@ -37,6 +37,10 @@ SHIFT_TOL_STEPS = 2
 # written while the member is out, removed when it is back: after a
 # shutdown, the next start says which motor is still out
 MARKER = "split-shift.json"
+# fit failures re-measured once when the point matters (RETRY_MIN_UM); a
+# point that fails the after-check ("no improvement") is not, its
+# refinement runs already measured it twice
+SPLIT_RETRY_WHY = ("inconsistent probes", "model does not fit")
 
 
 def marker_path(pc):
@@ -281,6 +285,33 @@ class Point:
                         res[s][h] = r2[h]
                     else:
                         res[s][h]["weak_retry"] = "failed"
+        # points rejected by the fit that matter (like calibrate.py's
+        # retry): once more, around the corrections that passed; the
+        # reason gets " twice" when the second set fails too
+        redo = {s: [h for h in self.active
+                    if not res[s][h]["ok"]
+                    and str(res[s][h]["why"]).startswith(SPLIT_RETRY_WHY)
+                    and max(res[s][h]["disp"]) >= RETRY_MIN_UM]
+                for s in sgns}
+        redo = {s: hs for s, hs in redo.items() if hs}
+        if redo:
+            cal.info("%s %.0f mm/s: re-measuring %s" % (
+                m.label, v, ", ".join(
+                    "H%d %s" % (h, "+" if s > 0 else "-")
+                    for s in sgns for h in redo.get(s, ()))))
+            held = {s: ({h: res[s][h]["c"][0] for h in self.active},
+                        {h: res[s][h]["c"][1] for h in self.active})
+                    for s in redo}
+            again = self.identify_runs(list(redo), sorted(
+                {h for hs in redo.values() for h in hs}), PROBE_MAG, held)
+            for s, hs in redo.items():
+                r2 = identify(self, again[s], hs, PROBE_MAG)
+                for h in hs:
+                    if r2[h]["ok"]:
+                        r2[h]["retried"] = True
+                        res[s][h] = r2[h]
+                    else:
+                        res[s][h]["why"] += " twice"
 
         def cs_of(s, c):
             return ({h: c[h][0] for h in self.active},
@@ -465,6 +496,7 @@ def calibrate_group(cal, m, plan):
                                          for x in r["resid"])) / math.sqrt(2.0)
                     tag = "".join(t for t, on in (
                         ("(long probe)", r.get("weak_retry") is True),
+                        ("(retry)", r.get("retried")),
                         ("(ref)", r["refined"])) if on)
                     if not r["ok"]:
                         tag = "(skip: %s)" % r["why"]
@@ -479,7 +511,8 @@ def calibrate_group(cal, m, plan):
                         "c": _c(r["c"][0]), "base": [0.0, 0.0],
                         "resid": _c(r["resid"][0]),
                         "noise": r["noise"], "ok": r["ok"], "why": r["why"],
-                        "fit_rms": f["rms"], "retried": False,
+                        "fit_rms": f["rms"],
+                        "retried": bool(r.get("retried")),
                         "refined": r["refined"],
                         "disp_um": before, "resid_um": after,
                         "split": {

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* **Report PNGs: speed labels no longer run together.** With more than
+  about ten speeds the labels at the high end of a log speed axis (and
+  under the change bars) overlapped into one string (133150193225...).
+  The change bars get upright labels when they fit only that way; the log
+  axes and the waterfall show every label that keeps its distance, the
+  highest speed always.
+
 ## 0.14.1 (2026-12-08)
 
 * **Fix: a held H4 (or H1/H2) is no longer carried across speeds where

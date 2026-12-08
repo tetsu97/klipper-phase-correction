@@ -265,9 +265,8 @@ def plot_calibration(plt, data, title):
                     ax.text(xx, yy, "·", ha="center", va="center",
                             color=INK2, fontsize=9)
             ax.set_yticks(range(len(rows_lbl)), rows_lbl, fontsize=7.5)
-            ax.set_xticks(range(len(speeds)),
-                          ["%g" % v for v in speeds], fontsize=7,
-                          rotation=90)
+            speed_ticks(ax, range(len(speeds)), speeds, fontsize=7,
+                        upright=True)
             ax.set_xlabel("motor speed [mm/s]")
             ax.set_title(ttl)
             for sp in ax.spines.values():
@@ -299,10 +298,9 @@ def plot_calibration(plt, data, title):
             ax.plot(vv, av, "-o", color=c, ms=4, label="H%d" % h,
                     markeredgecolor=SURFACE, markeredgewidth=1)
         ax.set_xscale("log")
-        ax.set_xticks(speeds, ["%g" % v for v in speeds], fontsize=7,
-                      rotation=90)
         ax.minorticks_off()
         ax.set_ylim(bottom=0)
+        speed_ticks(ax, speeds, speeds, fontsize=7, upright=True)
         ax.set_xlabel("motor speed [mm/s]")
         ax.set_ylabel("vibration [um]")
         ax.set_title("Per harmonic (dashed = before)")
@@ -393,9 +391,10 @@ def plot_verify(plt, data, title):
                         lw=0)
         if len(v) > 1 and not many:
             ax.set_xscale("log")
-            ax.set_xticks(v, ["%g" % q for q in v])
             ax.minorticks_off()
         ax.set_ylim(bottom=0)
+        if len(v) > 1 and not many:
+            speed_ticks(ax, v, v)
         ax.set_xlabel("motor speed [mm/s]")
         ax.set_ylabel("vibration [um]")
         # a long arm name (file:...json) ran into the next panel's title;
@@ -481,7 +480,7 @@ def plot_change(ax, s, v):
     ax.axhline(0, color=AXIS, lw=1)
     lo_, hi_ = ax.get_ylim()
     ax.set_ylim(lo_, max(hi_, 0) + 0.28 * (max(hi_, 0) - lo_))
-    ax.set_xticks(x, ["%g" % q for q in v])
+    speed_ticks(ax, x, v, rotate=True)
     ax.set_xlabel("motor speed [mm/s]")
     ax.set_ylabel("change [%]")
     ax.set_title("Change, 95 % CI (faded: CI includes 0)")
@@ -552,9 +551,8 @@ def plot_spectra(fig, gs, row, sp, cells, ref_l, arm_l):
     ax.set_yscale("log")
     ax.set_xlim(edges[0], edges[-1])
     ax.set_ylim(yedges[0], yedges[-1])
-    every = max(1, int(math.ceil(len(speeds) / 16.0)))
     ax.yaxis.set_minor_locator(matplotlib_ticker().NullLocator())
-    ax.set_yticks(sv[::every], ["%g" % q for q in speeds[::every]])
+    speed_ticks(ax, sv, speeds, axis="y")
     ax.set_xlabel("frequency [Hz]")
     ax.set_ylabel("motor speed [mm/s]")
     ax.set_title("On vs off per speed (blue = quieter)")
@@ -565,6 +563,59 @@ def plot_spectra(fig, gs, row, sp, cells, ref_l, arm_l):
     cb.set_label("dB", color=INK2, fontsize=8)
     for spn in ax.spines.values():
         spn.set_visible(False)
+
+
+def speed_ticks(ax, ticks, speeds, axis="x", fontsize=None, rotate=False,
+                upright=False):
+    """Speed labels at the ticks, none overlapping another.
+
+    With more than about ten speeds the labels at the high end of a log
+    axis (and under a bar per speed) ran into one unreadable string. All
+    labels if they fit (rotate=True: upright when they fit only that way),
+    else from the lowest speed every label that keeps its distance from
+    the one before, the highest speed always shown. Call it after the
+    axis limits are set."""
+    import matplotlib
+    from matplotlib.font_manager import FontProperties
+    ticks = [float(t) for t in ticks]
+    labels = ["%g" % q for q in speeds]
+    if fontsize is None:
+        fontsize = matplotlib.rcParams["%stick.labelsize" % axis]
+    fs = (FontProperties(size=fontsize).get_size_in_points()
+          * ax.figure.dpi / 72.0)
+    xl, yl = ax.get_xlim(), ax.get_ylim()   # finishes autoscaling
+    if axis == "x":
+        pos = [ax.transData.transform((t, max(yl)))[0] for t in ticks]
+    else:
+        pos = [ax.transData.transform((max(xl), t))[1] for t in ticks]
+
+    def size(k, up):        # pixels along the axis
+        return fs if (up or axis == "y") else 0.62 * fs * len(labels[k])
+
+    def apart(a, b, up):
+        return abs(pos[b] - pos[a]) >= (size(a, up) + size(b, up)) / 2 + 0.4 * fs
+
+    def fit(up):
+        return all(apart(k, k + 1, up) for k in range(len(pos) - 1))
+    up = upright
+    keep = list(range(len(pos)))
+    if not fit(up):
+        if rotate and not up and fit(True):
+            up = True
+        else:
+            up = up or rotate
+            keep = []
+            for k in range(len(pos)):
+                if not keep or apart(keep[-1], k, up):
+                    keep.append(k)
+            last = len(pos) - 1
+            if keep and keep[-1] != last:
+                while keep and not apart(keep[-1], last, up):
+                    keep.pop()
+                keep.append(last)
+    getattr(ax, "set_%sticks" % axis)(
+        [ticks[k] for k in keep], [labels[k] for k in keep],
+        fontsize=fontsize, rotation=90 if (up and axis == "x") else 0)
 
 
 def matplotlib_ticker():

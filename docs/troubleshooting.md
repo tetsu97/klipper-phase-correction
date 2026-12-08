@@ -7,8 +7,10 @@ correction off for stepper_x: ..."**
 Something the fingerprint records changed since the calibration: driver
 type, microsteps, interpolation, run current (more than 2 %), chopper,
 stealthChop or CoolStep settings, the microstep table, step distance or
-direction. The message lists the differences. Only the listed motors stay
-uncorrected; the others work. Either:
+direction. The message lists the differences. Only the listed motors (and
+the other motors of their group) stay uncorrected; the others work. A
+print started within the first seconds after Klipper starts, before this
+check ran at a standstill, runs without the correction. Either:
 
 * restore the old settings;
 * recalibrate the changed motor: `PHASE_CORRECTION_CALIBRATE STEPPER=<name>`;
@@ -47,7 +49,8 @@ correction off. Fix or delete the file, or recalibrate.
 
 **"driver setup: stepper_x: TOFF=1 with TBL=1 ..."**
 The chopper off time `TOFF=1` is allowed only with a blank time `TBL` of 2
-or more (every TMC data sheet, e.g. TMC2209 Rev 1.09 p.34).
+or more (TMC2209 Rev 1.09 p.34 and the other current TMC data sheets; the
+TMC2660 needs `TBL` 1 or more).
 klipper_tmc_autotune computes exactly that 1/1 pair on some drivers
 (TMC2209 at its default target frequency). With autotune, set `tbl: 2` in
 its `[autotune_tmc stepper_x]` section (autotune rewrites the `[tmc...]`

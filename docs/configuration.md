@@ -78,8 +78,8 @@ steppers: stepper_x, stepper_y
 #   speed x 0.71 while one motor runs. See calibration.md "Choosing the
 #   speeds"; above the highest calibrated speed the correction fades out.
 #calibration_accel: 4000
-#   Acceleration of the measuring moves, in motor mm/s^2, capped by the
-#   printer's max_accel.
+#   Acceleration of the measuring moves, in motor mm/s^2, capped so the
+#   toolhead stays within the printer's max_accel.
 #calibration_travel_speed: 150
 #   Speed of positioning moves (mm/s).
 #calibration_margin: 10
@@ -144,7 +144,9 @@ steppers: stepper_x, stepper_y
 #   step data, instead of a "Timer too close" shutdown; it comes back down
 #   when the load drops. It reacts to the data rate (link_budget, CAN and
 #   UART) and to a lasting send backlog on the host (every link). Measurements
-#   run at compression_error. PHASE_CORRECTION_STATUS shows its state. See
+#   run at compression_error unless a severe backlog forces it up (the run
+#   warns). A group of motors on several links uses the largest of their
+#   tolerances. PHASE_CORRECTION_STATUS shows its state. See
 #   troubleshooting.md, "Timer too close".
 #link_budget: auto
 #   Step data rate (bytes/s) the guard keeps each CAN bus and UART MCU

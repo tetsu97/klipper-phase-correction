@@ -3,7 +3,9 @@
 Scripts in `tools/` that run on any computer with Python 3 (`vfa_scan.py`
 also needs numpy and Pillow, `raw_lockin.py` numpy, `readme_figures.py`
 matplotlib). None of them
-talks to the printer. Run them as
+talks to the printer, except `audio_ab.py run`: it reads the printer's
+state through Moonraker and, with `--go`, sends ENABLE / DISABLE and
+measuring moves. Run them as
 `python3 tools/<script> ...`.
 
 | Script | Use |

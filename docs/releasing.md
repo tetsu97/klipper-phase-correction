@@ -70,7 +70,9 @@ whole cycle.
 * **nightly** (02:17 UTC, and on demand from the Actions tab with any
   Klipper/Kalico branch): `tests/nightly.sh` against the newest Klipper
   `master` and Kalico `main`: unit tests, the C helper build and klippy
-  batch runs on both trees (correction off = stock bit for bit, on = the
-  same shift on both). It catches upstream changes before users update
+  batch runs on both trees (correction off = stock bit for bit; on: the
+  RMS of the timing shift within 10 % between the trees, where the two
+  trees are comparable; homing and long-flush cases are checked per run
+  only). It catches upstream changes before users update
   their firmware. The same script also runs nightly on black2
   (`tests/nightly.sh --cron`).

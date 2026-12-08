@@ -17,8 +17,9 @@
 # tools/direction_test.py measures it on the printer.
 #
 # --speed-min/--speed-full/--blend-band: the printer's values in motor mm/s
-# (default: 2.5 / 12.5 / 12.5 Hz electrical, i.e. 2 / 10 / 10 mm/s at a
-# 0.8 mm period); --compare MIN,FULL adds a second fade band.
+# (default: the plugin's 0.625 / 3 / 3 Hz electrical, i.e. 0.5 / 2.4 / 2.4
+# mm/s at a 0.8 mm period; 2.5 / 12.5 / 12.5 Hz before 0.13.1);
+# --compare MIN,FULL adds a second fade band.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import argparse
@@ -116,9 +117,9 @@ def main():
     ap.add_argument("--compare", help="MIN,FULL: a second fade band")
     a = ap.parse_args()
     tab, per = load(a.report, a.stepper)
-    vmin = a.speed_min if a.speed_min is not None else 2.5 * per
-    vfull = a.speed_full if a.speed_full is not None else 12.5 * per
-    band = a.blend_band if a.blend_band is not None else 12.5 * per
+    vmin = a.speed_min if a.speed_min is not None else 0.625 * per
+    vfull = a.speed_full if a.speed_full is not None else 3.0 * per
+    band = a.blend_band if a.blend_band is not None else 3.0 * per
     variants = [("speed_min %g, speed_full %g, blend %g" % (vmin, vfull,
                                                            band),
                  dict(vmin=vmin, vfull=vfull, vband=band))]

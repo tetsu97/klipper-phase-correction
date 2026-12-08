@@ -51,7 +51,10 @@ angle by `shift` radians. So the same correction is applied as a position
 shift:
 
     position(t) = kinematics(t) + gain(|v|) · Σ_h mag_h,dir(|v|) · sin(h·θ + pha_h,dir(|v|)) / k
-    θ           = θ0 + k · (motor position − origin)
+    θ           = θ0 + s · k · (motor position − origin)
+
+(s = ±1: the motor's direction sense, `dir_pin` inverted or not; the
+magnitude uses |k|.)
 
 Differences from Prusa:
 

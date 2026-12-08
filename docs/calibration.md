@@ -28,9 +28,12 @@
   The plugin knows only the axis limits, not clips, docks, parked IDEX
   carriages or other objects; check the path yourself.
 * Motor speeds 20–280 mm/s (198 mm/s toolhead speed on CoreXY), motor
-  acceleration 4000 mm/s², both limited by the printer's `max_velocity` /
-  `max_accel`. During the run `max_accel` is set to at most 5000 and
-  `minimum_cruise_ratio` to 0; both are restored at the end.
+  acceleration 4000 mm/s², both limited so the toolhead stays within the
+  printer's `max_velocity` / `max_accel` (on CoreXY a motor turning alone
+  moves the toolhead at 0.71× its speed, so the motor may accelerate up to
+  `max_accel` / 0.71). The travel moves between the measuring strokes use
+  at most 5000 mm/s² and `minimum_cruise_ratio` is set to 0 during the
+  run; both are restored at the end.
 * A measurement cannot be paused. It can be stopped before its next point
   (`POST /printer/phase_correction/stop`, the web panel's *Stop after this
   point*; the G-code queue is busy meanwhile): a calibration then keeps the
@@ -53,13 +56,13 @@ All parameters are optional:
 
 | Parameter | Default | |
 |---|---|---|
-| `STEPPER` | all configured motors | one motor only |
+| `STEPPER` | all configured motors | one motor, with the rest of its group (e.g. its AWD partner) |
 | `SPEEDS` | electrical 25–350 Hz, 12 points (20–280 mm/s at a 0.8 mm period) | **motor** speeds, at most 15, positive; sorted and de-duplicated |
 | `HARMONICS` | configured `harmonics` | a subset of them; refused on a motor whose saved calibration does not match the driver setup |
 | `CENTER_X`, `CENTER_Y` | `calibration_center` | give both |
 | `Z_HEIGHT` | `calibration_z_height` | |
 | `MAX_SPEED` | `calibration_max_speed` (250) | **toolhead** mm/s, above 10; faster points are skipped |
-| `ACCEL` | `calibration_accel` (4000) | motor mm/s², capped by `max_accel` |
+| `ACCEL` | `calibration_accel` (4000) | motor mm/s², capped so the toolhead stays within `max_accel` |
 | `ACCEL_CHIP` | see [hardware](hardware.md#accelerometers) | |
 | `TRAVEL_SPEED` | `calibration_travel_speed` (150) | positioning moves |
 | `MODEL` | `calibration_model` (`table`) | see step 4 below |
@@ -216,10 +219,11 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
   only across speeds the probes could not measure (weak probe response,
   below noise): where a lower speed was measured and its correction
   failed (no improvement, inconsistent probes, correction too large), the
-  table ramps in from zero at the highest such speed instead. On a dual-Y
+  table ramps in from zero at the highest such speed instead (the
+  `MODEL=static` fit of H1/H2 and `JOINT=1` keep their own rules). On a dual-Y
   SPLIT=1 calibration (#35) H4 failed at 20–50 mm/s and was accepted only
   at 60 / 80 mm/s; held down from there it more than doubled H4 at
-  30 mm/s (0.7 → 1.6–1.9 µm). If H4 was accepted down
+  30 mm/s (0.7 → 1.6–1.9 µm). If a custom-wave H4 was accepted down
   to the lowest speed, it ramps toward zero below that speed: half the
   value at half the speed (on black2 the held value overcorrected H4 at
   8–14.5 mm/s). With a custom wave table, add one or two lower speeds
@@ -302,11 +306,13 @@ and home.
 
 * Groups of two motors with the same direction sense (`dir_pin`) that turn
   on their own; a motor that runs the other way round is refused for now,
-  and so is `JOINT=1 SPLIT=1`. Single motors are calibrated as usual.
+  and so is `JOINT=1 SPLIT=1`. Single motors in the same run are
+  calibrated as usual (a run with no pair to split is refused).
 * All harmonics (no `HARMONICS=`), `AXES=along` only, no `WARM=1`, no
   `REFIT` of the report yet.
-* A point counts only if it is better at both angles (by more than the
-  scatter between two identical runs, measured at every speed). Points
+* A point counts only if the two angles together get better and neither
+  angle gets worse by more than twice the scatter between two identical
+  runs (or the noise, whichever is larger; measured at every speed). Points
   where one motor cannot be probed correct only the other motor, without
   refinement. If one motor of the
   pair gets no usable point at all, the previous calibration of the group
@@ -449,7 +455,7 @@ order; no value from the calibration report is reused.
   improvement nor a worsening is real. This happens mostly for H1 at
   10–20 mm/s, where its frequency is 12–25 Hz.
 * Every verified motor needs a loaded calibration that matches its driver
-  setup (use `STEPPER=` to verify only one).
+  setup (use `STEPPER=` to verify only one motor and its group).
 
 **Fine sweep** (`SWEEP=1`): many speeds instead of 10, one repeat
 (`REPEATS=` still works), to find a residual *between* the calibration
@@ -707,7 +713,7 @@ across and in Z, their ratios and warnings).
 | `PHASE_CORRECTION_VIBRATION_TEST [TOOL=auto\|shaketune\|wobblescope]` | OFF/ON comparison with Shake&Tune or Wobblescope (setting `vibration_test`), the other options as `PHASE_CORRECTION_SHAKETUNE` / `WOBBLESCOPE` ([docs](shaketune.md)) |
 | `PHASE_CORRECTION_PLOT [REPORT=calibration-...json] [THEME=light\|dark]` | Draw the PNG of a report in the background (default: the newest reports without a PNG). `THEME=` draws in that theme instead of `plot_theme`; without `REPORT=` it redraws the recent reports. Needs matplotlib in Klipper's Python; errors go to `report.log` in the results folder. The panel's *Draw PNG*. |
 | `PHASE_CORRECTION_STOP` | Stop the running measurement before its next point; a Wobblescope comparison after the running test. The same as the panel's stop button (`POST /printer/phase_correction/stop`); from the console it works only when the G-code queue is free (WOBBLESCOPE), the other measurements hold it. |
-| `PHASE_CORRECTION_GUIDE [STEP=0-4]` | The web panel's first calibration guide as a pop-up (`action:prompt`: Mainsail, Fluidd, KlipperScreen), text only: what the correction does, what the calibration will do on this printer (time, motors), a readiness check (numpy, accelerometer per motor, homing, nothing printing) and how to read the result. Moves nothing itself; its *Home all axes…* and *Calibrate…* buttons ask once more before `G28` / `PHASE_CORRECTION_CALIBRATE`. Without a profile Klipper's start prints a one-line hint to it. |
+| `PHASE_CORRECTION_GUIDE [STEP=0-4]` | The web panel's first calibration guide as a pop-up (`action:prompt`: Mainsail, Fluidd, KlipperScreen), text only: what the correction does, what the calibration will do on this printer (time, motors), a readiness check (numpy, accelerometer per motor, homing, nothing printing) and how to read the result. Moves nothing itself; its *Home all axes…* and *Calibrate…* buttons ask once more before `G28` / `PHASE_CORRECTION_CALIBRATE` (the buttons call it with `ACTION=` / `FROM=`, not meant to be typed). Without a profile Klipper's start prints a one-line hint to it. |
 | `PHASE_CORRECTION_PROMPT [ACTION=close\|verify\|disable]` | The buttons of the result pop-up shown after a calibration or verification (`end_prompt`): close it, and with `ACTION=` run the verification or disable the correction. |
 | `PHASE_CORRECTION_SAVE [ADOPT=1]` | Save the tables to the configured profile. Each motor keeps the driver fingerprint it was calibrated with. `ADOPT=1` records the current setup for **every** motor with tables (and the current angle between the motors of a pair, see [hardware](hardware.md#awd)); check all listed differences first, and recalibrate a motor that really changed (`CALIBRATE STEPPER=`). `ADOPT=1` is refused while printing (it can switch a motor's correction on). |
 | `PHASE_CORRECTION_TRIM [STEPPER=] [SPEEDS=] [REPEATS=2] [ALLOW_PRINT=1]` / `GAIN=0.95` / `RESET=1` | Experimental. Scale the whole correction to the size of the motor's error now, e.g. in `PRINT_START` after a heat soak (see [Tips](#tips), temperature). The measurement moves the toolhead and needs it homed; inside a print (`PRINT_START`) it needs `ALLOW_PRINT=1`, otherwise it is refused and the print stops. `STEPPER=` takes the motor's whole group. Measures off/on at up to four of the verification speeds up to 60 mm/s (the lowest one if none is that slow; `SPEEDS=` uses exactly those), `REPEATS=1`–`5`, both directions (about 2 min; black2: x1.073 / x1.082 from two runs with `REPEATS=3`), and fits one gain per motor (group) that minimises the remaining motor harmonics; limited to 0.7–1.3. A gain within 2 % of the current one is left as it is. Otherwise the fitted gain is measured back to back against the current one (about 2 min more) and kept only when the sum gets smaller and no speed/direction gets worse (more than 25 % plus twice the noise, the joint calibration's rule): one gain fits when the motor's error changed in size, not when the tables miss at some speeds (black2 warm, X: x1.14 at 21 mm/s but x1.04 at 44 mm/s; the fit x1.095 took 44 mm/s from 0.45 to 0.89 µm and the verification from −85 to −83 %). Then it says so and keeps the current gain; recalibrate if the verification got worse. `GAIN=` sets it without measuring (only motors with tables; a group changes together or not at all), `RESET=1` goes back to 1; both also while printing (e.g. from a temperature macro) without waiting for the motion queue: the tables change at the next step generation, the shift there by the change in gain times its size (up to about one microstep for a large table at 64 microsteps). Kept until a restart, a new calibration or `LOAD`; the profile is not changed. `STATUS`, the status object (`trim`) and every report written meanwhile (`meta.steppers.<motor>.trim`) show it. |

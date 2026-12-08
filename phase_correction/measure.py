@@ -623,7 +623,7 @@ class Runner:
             u, setup, isolated = self._vector(n, g)
             chip_name, source = self._accel_chip(n, accel.motor_axis(u))
             if accel.ambiguous(source):
-                self.info("%s: accelerometer %s chosen by the config order "
+                self.info("%s: accelerometer %s chosen alphabetically "
                           "(%s) - set accel_chip_%s (panel: Settings) if "
                           "that is not the one on the toolhead" % (
                               n, chip_name, source, n.replace(" ", "_")))

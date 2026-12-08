@@ -20,6 +20,20 @@
   a homing before that check no longer samples the drivers (#38 follow-up).
 * **`install.sh --version`** refuses to move a checkout with commits that
   are on no remote branch or tag (the reset would have lost them).
+* **Docs, from the audit of 0.14.1:** a driver change switches off the
+  motor's whole group and the correction comes back when the setting is
+  restored (not only after a recalibration); the correction fades in by
+  electrical frequency (zero below 0.5 mm/s at a 0.8 mm period, not
+  2 mm/s); `ALLOW_PRINT=1` and host-streamed prints in the print checks;
+  `STEPPER=` takes the whole group; the measuring acceleration is capped
+  so the toolhead stays within `max_accel` (5000 mm/s² only for travel);
+  the fallback accelerometer is the alphabetically first one; SPLIT=1's
+  real acceptance rule; what the report panel removes from the files
+  (images are sent as they are) and what stays in the private issue's
+  history; `audio_ab.py run` talks to the printer; the nightly's ON check
+  (RMS within 10 %); TMC2660's `TBL`; geared step distance. The reversal
+  simulator and the panel's direction-blend label use the current 3 Hz
+  defaults; `ANGULAR_STEP` help lists 22.5 and 15.
 * **Report relay:** the daily clean-up of private details after 90 days
   continues where it stopped (it read only the first 1000 issues and gave
   up at a pull request); a delete during a publish undoes the publication;

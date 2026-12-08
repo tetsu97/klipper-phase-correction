@@ -167,7 +167,7 @@ steppers: stepper_x, stepper_y
 > **Finish the driver setup first, and turn CoolStep off on the corrected motors.**
 > The calibration belongs to the current driver settings (run current, microsteps,
 > chopper, CoolStep): if they change later, the correction switches off for that motor
-> until you calibrate again.
+> (and its whole group, e.g. an AWD pair) until the setting is back or you calibrate again.
 > CoolStep lowers the coil current with the load, and the motor's error depends on the
 > current. [klipper_tmc_autotune](https://github.com/andrewmcgr/klipper_tmc_autotune)
 > turns it on for every motor, so with autotune add `semin: 0` to
@@ -339,11 +339,14 @@ firmware fork and without a fast driver bus. [Full comparison](docs/how_it_works
 * **Web panel (easiest, no account):** *Past tests* → tick the tests → **Report**
   (with nothing ticked: *Report a problem*). Fill in the printer and a title, tick
   `klippy.log` for an error, look at what is in it and send it **only to the developer**
-  (private, deleted after 90 days or when you delete it) or **public on GitHub**
-  (after the developer's check, without your contact). The panel removes paths, IP
-  addresses and the printer's name, cuts the `printer.cfg` in `klippy.log` down to the
-  motor, driver and accelerometer sections, and points out anything that looks like a
-  password or token. You get a report code; mention it if you write about it.
+  (private: the ZIP is deleted after 90 days or when you delete it, and the details in
+  the developer's private issue are blanked then; GitHub keeps that issue's edit history,
+  which only the developer can see) or **public on GitHub** (after the developer's check,
+  without your contact). The panel replaces home directories, IP and MAC addresses,
+  serial device names and the printer's host name in the text files, cuts the
+  `printer.cfg` in `klippy.log` down to the motor, driver and accelerometer sections,
+  and points out anything that looks like a password or token. Images are sent as they
+  are: untick any that show something you do not want to send. You get a report code; mention it if you write about it.
 * **GitHub (results stay findable):**
   [open an issue](https://github.com/tetsu97/klipper-phase-correction/issues/new/choose).
   For a measurement use the *Test report* template; the link in the web panel's
@@ -380,8 +383,8 @@ printer is idle. Step by step: [Updating](#updating).
 ### Where are my results?
 
 In `printer_data/config/phase_correction/` (reports, the profile `profile.json`, images,
-raw data): the web panel's *Past tests* lists them with downloads. They are never sent
-anywhere.
+raw data): the web panel's *Past tests* lists them with downloads. They stay on the
+printer; only a report you send yourself (*Report*) leaves it.
 
 ### The report has no PNG graph / the PNG link shows a 404 page
 
@@ -405,17 +408,24 @@ source of excitation in the motors themselves. Run `SHAPER_CALIBRATE` first, as 
 <details>
 <summary>Is it safe for homing and printing?</summary>
 
-At standstill and below ~2 mm/s motor speed the correction is exactly zero, and homing and
-probing moves are never corrected (since 0.12.0), so endstop and probe triggers are not
-shifted. Switching it on or off and all
-measurements are refused while a print is running or paused.
+At standstill the correction is exactly zero; it fades in with the motor's electrical
+frequency (zero below 0.625 Hz, full from 3 Hz: with a 0.8 mm period zero below
+0.5 mm/s motor speed, full from 2.4 mm/s). Homing and probing moves are never corrected
+(since 0.12.0), so endstop and probe triggers are not shifted. Switching it on or off and
+the measurements are refused while a print from the SD card is running or paused, unless
+the command says `ALLOW_PRINT=1` (ENABLE / DISABLE at a layer change,
+`PHASE_CORRECTION_TRIM` in `PRINT_START`). A print streamed by the host (OctoPrint) is
+not seen as printing until it is paused.
 </details>
 
 <details>
 <summary>What if I change motor current or driver settings?</summary>
 
 A fingerprint of the driver setup is stored with the calibration. After a change the
-correction stays off for that motor and the plugin says why; recalibrate it.
+correction switches off for that motor and its group (e.g. both motors of an AWD pair)
+and the plugin says why (status `profile_problems`; `active` shows which motors are
+corrected). Set it back and the next check at a standstill switches it on again; keep
+the new setting and recalibrate.
 </details>
 
 ## Documentation

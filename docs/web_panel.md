@@ -172,8 +172,9 @@ below).
   details are deleted after 90 days) or **Public on GitHub** (published
   after the developer's check, without your contact; stays until you
   delete it) and agree; the panel then shows a report code and keeps it,
-  with a delete token, in this browser (at this address) so you can delete
-  the report there.
+  with a delete token, in this browser (at this address; the last 1000
+  reports) so you can delete the report there. Note the code if you may
+  want to delete it from another browser.
 * **Axes check**: a report whose axes check points to a wrong `axes_map`
   shows a warning above the numbers
   ([troubleshooting](troubleshooting.md)).

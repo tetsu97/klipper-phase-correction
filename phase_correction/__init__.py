@@ -1716,8 +1716,9 @@ class PhaseCorrection:
         self._measure(gcmd, "calibrate", "Calibration")
 
     cmd_CALIBRATE_LUT_help = ("Measure the static H4 offset for the "
-                              "driver's microstep table (moves the printer, "
-                              "changes nothing): [STEPPER=] [SPEEDS=]")
+                              "driver's microstep table (moves the printer; "
+                              "probes the driver's tables and restores them, "
+                              "nothing is saved): [STEPPER=] [SPEEDS=]")
 
     def cmd_CALIBRATE_LUT(self, gcmd):
         self._measure(gcmd, "lut_calibrate", "LutCalibration")
@@ -1782,7 +1783,7 @@ class PhaseCorrection:
     cmd_WOBBLESCOPE_help = ("OFF/ON comparison with Wobblescope's vibrations "
                             "test (moves the printer, ~1 h; runs in the "
                             "background): [PAIRS=2] [WARMUP=1] "
-                            "[ANGULAR_STEP=0|45] [CHIP=] [ESTIMATE=1] ...")
+                            "[ANGULAR_STEP=0|45|22.5|15] [CHIP=] [ESTIMATE=1] ...")
 
     def cmd_WOBBLESCOPE(self, gcmd):
         # not _measure(): the command returns while the comparison runs

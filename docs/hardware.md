@@ -270,7 +270,9 @@ How the chip is chosen (the console prints the result):
    a motor that moves only along that axis, or `accel_chips` (Kalico). A
    CoreXY motor moves both axes: with separate `accel_chip_x` /
    `accel_chip_y` it takes the X one;
-4. otherwise the first accelerometer in the config.
+4. otherwise the first accelerometer found, in alphabetical order of the
+   section names (not the order in the config): set `accel_chip_x` or the
+   panel's *Accelerometer* on a printer with several.
 
 The web panel shows which chip each motor uses and why (Profile card,
 Settings, status `checks.accel`), and the Calibrate / Verify / Live dialogs
@@ -318,7 +320,8 @@ longer cruises and less noise.
 
 The default speeds are defined as **electrical frequencies**, 25–350 Hz. They
 are converted with the motor's electrical period P, which is 4 full steps
-(`P = 4 × rotation_distance / full_steps_per_rotation`):
+(`P = 4 × rotation_distance / full_steps_per_rotation` on a direct drive; with a
+`gear_ratio` the plugin takes Klipper's step distance, which includes it):
 
 * 0.8 mm for a 1.8° motor with a 40 mm rotation distance;
 * 0.4 mm for a 0.9° motor.
@@ -453,7 +456,8 @@ Mbit/s, USB 500, UART baud / 10 x 90 %). The panel shows the same warning
 in the verification view. An MCU that is itself the USB-CAN bridge
 (`CANBUS_BRIDGE` in its firmware) talks to the host over USB, not over the
 CAN bus, and counts as USB. The verification measures at
-`compression_error` (the link guard holds it during measurements).
+`compression_error` (the link guard holds it during measurements, unless
+a severe send backlog forces it up; the run then warns).
 
 **What the plugin does about it:** while printing, the link guard
 coarsens the compression of the corrected motors on a link that cannot

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.4 (2026-12-08)
 
 * **A calibration of fast speeds only no longer corrects the slow ones.**
   A tester calibrated 150–300 mm/s only, on a printer calibrated at

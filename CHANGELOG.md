@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.3 (2026-12-08)
 
 * **Fix: a verification followed by `PHASE_CORRECTION_SAVE` dropped the
   harmonics the config leaves out** (e.g. H8 of a profile made before 0.13

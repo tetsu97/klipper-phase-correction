@@ -220,21 +220,32 @@ async function blankPrivate(env, code, number, why) {
   await github(env, "PATCH", `/repos/${env.PRIVATE_REPO}/issues/${number}`,
     { title: `${code} [${why.startsWith("deleted") ? "deleted" : "expired"}]`, body: tombstone(code, why), state: "closed" });
 }
-// daily (cron in wrangler.toml): private issues older than 90 days lose their details
+// daily (cron in wrangler.toml): private issues older than 90 days lose their details.
+// Oldest first, from the page where the last run stopped ("purge_page": the
+// pages before it hold only old issues already done; one page back in case
+// issues were deleted by hand), at most 10 pages a day.
 async function purgeOld(env, now) {
   const before = new Date(now - TTL * 1000).toISOString();
   let done = 0;
-  for (let page = 1; page <= 10; page++) {
+  const start = Math.max(1, Number(await env.REPORTS.get("purge_page") || 1) - 1);
+  let clean = start, contiguous = true;
+  for (let page = start; page < start + 10; page++) {
     const list = await github(env, "GET", `/repos/${env.PRIVATE_REPO}/issues?state=all&sort=created&direction=asc&per_page=100&page=${page}`);
     if (!list.length) break;
+    let young = false;
     for (const it of list) {
-      if (it.pull_request || it.created_at >= before) return done;
+      if (it.pull_request) continue;              // listed with the issues
+      if (it.created_at >= before) { young = true; break; }
       const m = /<!-- pc-report:(PC-[A-Z2-9]{4}-[A-Z2-9]{4}) -->/.exec(it.body || "");
       if (!m || (it.body || "").includes(PURGED)) continue;
       await blankPrivate(env, m[1], it.number, "details removed after 90 days, as promised to the reporter.");
       done++;
     }
+    if (contiguous && !young && list.length === 100) clean = page + 1;
+    else contiguous = false;
+    if (young) break;
   }
+  if (clean > start + 1) await env.REPORTS.put("purge_page", String(clean));
   return done;
 }
 
@@ -291,6 +302,8 @@ async function postReport(req, env, ctx, now) {
     if (meta.dest === "public") await env.REPORTS.put("meta:" + code, JSON.stringify({ ...meta, contact: "" }), { expirationTtl: TTL });
   } catch (err) {
     console.log("not stored", code, err.message);
+    // the ZIP may be stored already: the sender gets no delete token, so it goes now
+    try { await env.REPORTS.delete("zip:" + code); await env.REPORTS.delete("meta:" + code); } catch (e2) { /* expires with its TTL */ }
     try { await blankPrivate(env, code, info.issue, "not stored (storage error), the reporter was told it was not sent."); } catch (e2) { /* logged above */ }
     return fail(503, "the service could not store the report; save the ZIP and send it another way");
   }
@@ -325,6 +338,8 @@ async function deleteReport(code, req, env) {
   const metadata = await zipInfo(env, code);
   if (!metadata) return fail(404, "no such report");
   if (!same(await sha256(String(body && body.token || "")), metadata.del)) return fail(403, "wrong token");
+  // a publish running meanwhile sees this and undoes itself (publish below)
+  await env.REPORTS.put("gone:" + code, "1", { expirationTtl: TTL });
   // GitHub first: a failure leaves the report in place and the reporter can try again
   try {
     if (metadata.public_issue)
@@ -350,6 +365,7 @@ async function publish(code, req, env) {
   const auth = req.headers.get("Authorization") || "";
   if (!env.ADMIN_TOKEN || !same(auth, "Bearer " + env.ADMIN_TOKEN)) return fail(403, "forbidden");
   if (!CODE_RX.test(code)) return fail(404, "no such report");
+  if (await env.REPORTS.get("gone:" + code)) return fail(404, "no such report");
   const { value, metadata } = await env.REPORTS.getWithMetadata("zip:" + code, { type: "arrayBuffer" });
   if (!value) return fail(404, "no such report");
   if (metadata.dest !== "public") return fail(409, "the reporter did not agree to publish this report");
@@ -369,9 +385,27 @@ async function publish(code, req, env) {
     return fail(409, "the reporter deleted the report meanwhile");
   }
   const info = { ...metadata, public: true, public_issue: issue.number };
+  const unpublish = async () => {
+    await github(env, "PATCH", `/repos/${env.PUBLIC_REPO}/issues/${issue.number}`,
+      { title: "[deleted] Report removed by the reporter", body: "The reporter deleted this report.", state: "closed" });
+  };
   // a published report stays until the reporter or the developer deletes it
-  await env.REPORTS.put("zip:" + code, value, { metadata: info });
-  await env.REPORTS.put("meta:" + code, JSON.stringify({ ...meta, contact: "" }));
+  try {
+    await env.REPORTS.put("zip:" + code, value, { metadata: info });
+    await env.REPORTS.put("meta:" + code, JSON.stringify({ ...meta, contact: "" }));
+  } catch (err) {
+    // not recorded: a retry would post a second issue and a delete could not find this one
+    console.log("publish not recorded", code, err.message);
+    await unpublish();
+    return fail(503, "could not record the publication, try again");
+  }
+  // deleted while publishing (the delete may have read the old metadata): undo
+  if (await env.REPORTS.get("gone:" + code)) {
+    await unpublish();
+    await env.REPORTS.delete("zip:" + code);
+    await env.REPORTS.delete("meta:" + code);
+    return fail(409, "the reporter deleted the report meanwhile");
+  }
   return json({ code, issue: issue.number, url: issue.html_url });
 }
 

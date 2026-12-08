@@ -183,6 +183,7 @@ ok(p4.res.status === 200 && iss4 && !iss4.body.body.includes("@tetsu97") && !iss
 gh.length = 0;
 const old = new Date(Date.now() - 91 * 86400e3).toISOString();
 ghList = [
+  { number: 9, created_at: old, pull_request: { url: "x" }, body: "a pull request" },
   { number: 1, created_at: old, body: "Report **PC-AAAA-BBBB** ... me@example.com\n<!-- pc-report:PC-AAAA-BBBB -->" },
   { number: 2, created_at: old, body: "Report **PC-CCCC-DDDD**: expired\n\n<!-- pc-purged -->" },
   { number: 3, created_at: new Date().toISOString(), body: "<!-- pc-report:PC-EEEE-FFFF -->" },
@@ -191,7 +192,21 @@ let job;
 await worker.scheduled({}, env, { waitUntil: pr => { job = pr; } });
 await job;
 const purged = gh.filter(c => c.method === "PATCH");
-ok(purged.length === 1 && purged[0].url.endsWith("/issues/1") && /\[expired\]$/.test(purged[0].body.title) && !purged[0].body.body.includes("me@example.com"), "old private issue purged " + JSON.stringify(purged.map(c => c.url)));
+ok(purged.length === 1 && purged[0].url.endsWith("/issues/1") && /\[expired\]$/.test(purged[0].body.title) && !purged[0].body.body.includes("me@example.com"), "old private issue purged past a pull request " + JSON.stringify(purged.map(c => c.url)));
+
+// a delete during a publish: the publish undoes its public issue
+gh.length = 0;
+const p5 = await send({ dest: "public", printer: "Race", summary: ["x"] });
+env.REPORTS.m.set("gone:" + p5.j.code, { v: "1" });       // as a delete would, mid-publish
+const pub5 = await call(`/v1/publish/${p5.j.code}`, { method: "POST", headers: { Authorization: "Bearer admin-token-xyz" } });
+ok(pub5.status === 404 && !gh.some(c => c.url.endsWith("/repos/me/klipper-phase-correction/issues")), "no publish after a delete");
+env.REPORTS.m.delete("gone:" + p5.j.code);
+const realGet = env.REPORTS.get.bind(env.REPORTS);
+let gets = 0;
+env.REPORTS.get = async (k, o) => (k === "gone:" + p5.j.code && ++gets === 2) ? "1" : realGet(k, o);
+const pub6 = await call(`/v1/publish/${p5.j.code}`, { method: "POST", headers: { Authorization: "Bearer admin-token-xyz" } });
+env.REPORTS.get = realGet;
+ok(pub6.status === 409 && !env.REPORTS.m.has("zip:" + p5.j.code) && gh.some(c => c.method === "PATCH" && c.url.includes("/klipper-phase-correction/issues/") && /^\[deleted\]/.test(c.body.title)), "publish undone when deleted meanwhile");
 
 // GitHub down: the reporter is told and nothing is kept
 ghFail = true;
@@ -200,7 +215,7 @@ const p3 = await send({ dest: "private", summary: ["x"] });
 ok(p3.res.status === 502 && !p3.j.code && [...env.REPORTS.m.keys()].filter(k => k.startsWith("zip:")).length === [...env.REPORTS.m.keys()].filter(k => k.startsWith("zip:")).length && env.REPORTS.m.size <= keys0 + 1, "not stored when GitHub fails " + JSON.stringify(p3.j));
 ghFail = false;
 const use = JSON.parse(env.REPORTS.m.get("usage").v);
-ok(Object.values(use.days)[0].n === 3 && Object.values(use.days)[0].bytes > 0, "usage counted " + JSON.stringify(use));
+ok(Object.values(use.days)[0].n === 4 && Object.values(use.days)[0].bytes > 0, "usage counted " + JSON.stringify(use));
 // CORS
 const opt = await call("/v1/report", { method: "OPTIONS" });
 ok(opt.status === 204 && opt.headers.get("Access-Control-Allow-Origin") === "*", "CORS preflight");

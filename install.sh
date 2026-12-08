@@ -218,6 +218,18 @@ checkout_version() {
             echo "  ${UNPIN}"
         fi
     fi
+    # commits made here and on no remote branch or tag would be lost by the
+    # reset (local work): refuse, the user keeps them first
+    local own
+    own=$(git -C "${SRC_PATH}" rev-list --count HEAD --not --remotes --tags 2>/dev/null || echo 0)
+    if [ "${own}" != 0 ]; then
+        echo "[ERROR] ${SRC_PATH} has ${own} local commit(s) on no remote" \
+             "branch or tag; keep them first (e.g. git -C ${SRC_PATH} branch" \
+             "my-work), then switch back to ${branch} at its remote state" \
+             "(git -C ${SRC_PATH} reset --hard ${remote}/${branch}) and run" \
+             "this again"
+        exit 1
+    fi
     git -C "${SRC_PATH}" reset --quiet --hard "${sha}"
     echo "[VERSION] ${SRC_PATH} at ${VERSION} ($(git -C "${SRC_PATH}" describe --tags --always))"
 }

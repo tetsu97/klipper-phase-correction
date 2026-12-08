@@ -54,6 +54,19 @@ class Parse(unittest.TestCase):
         with self.assertRaises(PE):
             profiles.parse(good(version=99), NAMES, HS)
 
+    def test_present_non_object_entry(self):
+        # audit: a present null / [] / false entry is not "no tables"
+        for bad in (None, [], False):
+            d = good()
+            d["steppers"]["stepper_y"] = bad
+            with self.assertRaises(PE):
+                profiles.parse(d, NAMES, HS)
+
+    def test_huge_integer(self):
+        d = good({"pos": {"1": [[20, 10 ** 400, 0.5]]}, "neg": {}})
+        with self.assertRaises(PE):
+            profiles.parse(d, NAMES, HS)
+
     def test_empty_fingerprint_is_missing(self):
         d = good()
         d["steppers"]["stepper_x"]["fingerprint"] = {}
@@ -346,6 +359,14 @@ class Previous(unittest.TestCase):
             other = good({"pos": {"1": [[20, 0.02, 0.5]]}, "neg": {}})
             self.assertTrue(profiles.backup_previous(path, other))
             self.assertEqual(profiles.read(prev), good())
+
+    def test_backup_of_a_broken_file(self):
+        # audit: a profile that is valid JSON but no object (a list) must
+        # not break the SAVE that repairs it
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "profile.json")
+            profiles.write_atomic(path, [1, 2])
+            self.assertFalse(profiles.backup_previous(path, good()))
 
     def test_swap(self):
         cur, new = good(), good({"pos": {"1": [[20, 0.02, 0.5]]}, "neg": {}})

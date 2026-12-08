@@ -241,8 +241,14 @@ class PhaseCorrection:
         self.run_warnings = []        # notes of the running measurement
         self._ids = {}                # stepper -> tables_id (cache)
         # stepper -> id of the loaded profile's tables with the harmonics
-        # the config leaves out (status tables_id_profile)
+        # the config leaves out (status tables_id_profile); valid while the
+        # stepper's tables are still the ones loaded (_profile_base: their
+        # tables_id then) - a verification swaps tables and puts them back
         self._profile_ids = {}
+        self._profile_base = {}
+        # stepper -> (harmonics, entry) of the profile it was loaded from:
+        # the source of the left-out tables a SAVE keeps
+        self._profile_src = {}
         self.has_numpy = importlib.util.find_spec("numpy") is not None
         self.caps = {}                # stepper -> {capability: bool}
         self.printer.register_event_handler("klippy:connect", self._connect)
@@ -742,13 +748,17 @@ class PhaseCorrection:
             self._start_watch()
             return self.reactor.NEVER
         try:
-            if not self.at_standstill(eventtime):
-                return eventtime + 0.5     # something is moving, try later
+            if not self.at_standstill(eventtime) or self.gcode_busy():
+                # something is moving, or a startup macro runs (it may set
+                # a driver for a while): try later
+                return eventtime + 0.5
             if self.profile_error:
                 msg = ("phase_correction: profile not loaded (%s) - correction "
                        "off" % self.profile_error)
                 logging.warning(msg)
                 self._respond(msg)
+                # a LOAD of a repaired profile is watched like any other
+                self._start_watch()
                 return self.reactor.NEVER
             if self.printer.get_start_args().get("debugoutput") is None:
                 self.measure_fine_all()
@@ -986,7 +996,6 @@ class PhaseCorrection:
 
     def _push(self, name):
         self._ids.pop(name, None)
-        self._profile_ids.pop(name, None)
         st = self.steppers.get(name)
         if st is not None:          # before connect: pushed when attaching
             st.push_tables()
@@ -1045,10 +1054,13 @@ class PhaseCorrection:
             if not saved:
                 problems[n] = ["no fingerprint (imported or set by hand)"]
                 continue
-            if drivers or n not in self.driver_diffs:
+            if drivers:
                 self.driver_diffs[n] = profiles.fingerprint_diff(
                     saved, self.steppers[n].fingerprint())
-            d = list(self.driver_diffs[n])
+            # no full check yet (a homing before the startup check): the
+            # driver part waits for it - a homing macro's current is no
+            # sample of the setup
+            d = list(self.driver_diffs.get(n, ()))
             gp, gn = self._group_problems(n)
             d += gp
             if d:
@@ -1211,10 +1223,9 @@ class PhaseCorrection:
                 if profiles.has_tables(p["tables"]) else None
             self.store.trim.pop(n, None)    # a loaded profile ends a TRIM
             self.store.replace(n, p["tables"], prov)
-        self._profile_ids.update(profiles.profile_tables_ids(
-            data, [n for n in self.names
-                   if not keep_missing or parsed[n]["present"]],
-            self.harmonics))
+        self._remember_profile(data, [n for n in self.names
+                                      if not keep_missing
+                                      or parsed[n]["present"]])
         self.profile = data
         self.profile_error = None
         self.forced = False
@@ -1239,23 +1250,59 @@ class PhaseCorrection:
             return None
         if getattr(self, "_prev_cache", (None,))[0] != st.st_mtime:
             try:
-                saved = profiles.read(path).get("saved") or "?"
+                prev = profiles.read(path)
+                saved = (prev.get("saved") or "?"
+                         if isinstance(prev, dict) else None)
             except ProfileError:
                 saved = None
             self._prev_cache = (st.st_mtime, saved)
         return self._prev_cache[1]
 
+    def _remember_profile(self, data, names):
+        """The loaded/saved profile 'data' is now the source of these
+        steppers' tables (left-out harmonics, tables_id_profile)."""
+        ph = data.get("harmonics")
+        src = data.get("steppers") or {}
+        ids = profiles.profile_tables_ids(data, names, self.harmonics)
+        for n in names:
+            self._profile_ids.pop(n, None)
+            if n in ids:
+                self._profile_ids[n] = ids[n]
+            self._profile_src[n] = (ph, src.get(n))
+            self._profile_base[n] = profiles.tables_id(self.store.tables[n],
+                                                       self.harmonics)
+
+    def unchanged_profile_ids(self):
+        """tables_id_profile of the steppers whose tables are still the
+        ones loaded from the profile (a verification put them back)."""
+        ids = self.tables_ids()
+        return {n: v for n, v in self._profile_ids.items()
+                if ids.get(n) == self._profile_base.get(n)}
+
     def save_profile(self, extra=None):
         data = profiles.build(self.names, self.harmonics, self.store.tables,
                               self.store.provenance, extra)
-        profiles.keep_left_out(data, self.profile, self._profile_ids)
+        unchanged = self.unchanged_profile_ids()
+        hs = set()
+        for n in unchanged:
+            ph = self._profile_src.get(n, (None, None))[0]
+            if isinstance(ph, list):
+                hs.update(h for h in ph if isinstance(h, int))
+        # per motor from the profile it came from (a LOAD FILE= of one
+        # motor does not take the others' left-out tables away)
+        loaded = {"harmonics": sorted(hs),
+                  "steppers": {n: self._profile_src[n][1]
+                               for n in unchanged}}
+        profiles.keep_left_out(data, loaded, unchanged)
         try:
             # the profile it replaces stays as profile.prev.json
             profiles.backup_previous(self.profile_path, data)
             profiles.write_atomic(self.profile_path, data)
         except ProfileError as e:
             raise self.printer.command_error(str(e))
+        self._remember_profile(data, list(self.names))
         self.profile = data
+        self.profile_error = None
         return self.profile_path
 
     def get_names(self, gcmd):
@@ -2221,7 +2268,7 @@ class PhaseCorrection:
                 "last_report": self.last_report,
                 "last_run": self.last_run,
                 "tables_id": self.tables_ids(),
-                "tables_id_profile": dict(self._profile_ids),
+                "tables_id_profile": self.unchanged_profile_ids(),
                 "previous": self.previous_status(),
                 "checks": {"numpy": self.has_numpy,
                            "accelerometer": bool(self._accel_chips),

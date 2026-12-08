@@ -32,8 +32,12 @@ def empty_tables(harmonics):
 
 
 def _finite(x):
-    return isinstance(x, (int, float)) and not isinstance(x, bool) \
-        and math.isfinite(x)
+    if not isinstance(x, (int, float)) or isinstance(x, bool):
+        return False
+    try:
+        return math.isfinite(x)
+    except OverflowError:       # a JSON integer too large for a float
+        return False
 
 
 def validate_points(pts, where=""):
@@ -177,8 +181,9 @@ def parse(data, names, harmonics):
                            % ", ".join(names))
     out = {}
     for n in names:
-        entry = src.get(n) or {}
+        entry = src.get(n, {})
         if not isinstance(entry, dict):
+            # also a present null / [] / false: never read as "no tables"
             raise ProfileError("%s: entry is not an object" % n)
         raw = entry.get("tables")
         if raw is None:
@@ -420,7 +425,9 @@ def previous_path(path):
 
 
 def _tables_of(data):
-    st = (data or {}).get("steppers")
+    if not isinstance(data, dict):
+        return None
+    st = data.get("steppers")
     if not isinstance(st, dict):
         return None
     return json.loads(json.dumps(
@@ -472,6 +479,8 @@ def backup_previous(path, new_data):
         old = read(path)
     except ProfileError:
         return False        # missing or unreadable: nothing worth keeping
+    if _tables_of(old) is None:
+        return False        # not a profile (broken file): nothing to keep
     if _tables_of(old) == _tables_of(new_data):
         return False
     write_atomic(previous_path(path), old)

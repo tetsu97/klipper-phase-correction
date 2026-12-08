@@ -1998,6 +1998,7 @@ function bindHistory() {
 // project does not own: whoever holds it would receive the reports.
 const REPORT_API = "https://pc-reports.phasecorrection.workers.dev/v1";
 const REPORT_MAX = 20e6;            // bytes of the ZIP (GitHub takes 25 MB)
+const REPORT_FILES = 64;            // entries in the ZIP the relay takes (manifest included)
 const REPORT_TEXT_MAX = 4000;
 const REPORT_SENT = "pc-sent-reports";
 const BUNDLE_SKIP = /\.(npz|stdata|zip|log)$/i;   // raw data and logs of the results folder stay home
@@ -2193,7 +2194,7 @@ function sentReports() {
   try { return JSON.parse(localStorage.getItem(REPORT_SENT) || "[]").filter(x => x && x.code); } catch (e) { return []; }
 }
 function rememberSent(list) {
-  try { localStorage.setItem(REPORT_SENT, JSON.stringify(list.slice(-200))); return localStorage.getItem(REPORT_SENT) !== null; }
+  try { localStorage.setItem(REPORT_SENT, JSON.stringify(list.slice(-1000))); return localStorage.getItem(REPORT_SENT) !== null; }
   catch (e) { return false; }   // private mode
 }
 // candidate files of the picked runs, read and cleaned once when the dialog opens
@@ -2342,14 +2343,15 @@ function repUpdate() {
   const entries = bundleEntries(), size = entries.reduce((s, e) => s + e.data.length + 76 + 2 * e.name.length, 22);
   const warn = bundleWarnings();
   document.getElementById("rep-warn").innerHTML = warn.length ? `<div class="errbox small"><b>Please check before sending:</b> ${warn.map(esc).join("; ")}. Remove it from the comment, or untick the file.</div>` : "";
-  document.getElementById("rep-size").textContent = `${entries.length} files, ${fileSize(size)}${size > REPORT_MAX ? ` – too big (limit ${fileSize(REPORT_MAX)}): untick some images` : ""}`;
+  const tooMany = entries.length + 1 > REPORT_FILES;
+  document.getElementById("rep-size").textContent = `${entries.length} files, ${fileSize(size)}${size > REPORT_MAX ? ` – too big (limit ${fileSize(REPORT_MAX)}): untick some images` : ""}${tooMany ? ` – too many files to send (limit ${REPORT_FILES - 1}): untick some` : ""}`;
   const okBox = document.getElementById("rep-ok"), send = document.getElementById("rep-send");
   send.hidden = !REPORT_API;
   if (okBox) document.getElementById("rep-ok-text").textContent = R.dest === "public"
     ? "I have looked at the files above and agree that they, the printer, title, test names and my comment are published on GitHub, where anyone can read them. My contact goes only to the developer."
     : "I have looked at the files above and agree to send them, the printer, title, test names, my comment and my contact to the developer of phase_correction.";
   const ok = !!(okBox && okBox.checked), fits = size <= REPORT_MAX, named = !!R.printer.trim();
-  send.disabled = !REPORT_API || !ok || !fits || !named || R.busy;
+  send.disabled = !REPORT_API || !ok || !fits || tooMany || !named || R.busy;
   document.querySelectorAll("#repd-body .rep-about, #repd-body .rep-files, #repd-body .rep-dest, #rep-comment, #rep-contact, #rep-ok").forEach(x => { x.inert = !!R.busy; });
   send.title = named ? "" : "Enter the printer model first";
   document.getElementById("rep-save").disabled = !fits || R.busy;

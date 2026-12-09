@@ -2,6 +2,157 @@
 
 ## Unreleased
 
+* **Harmonics per motor: `harmonics_<stepper>`.** A harmonic can help on
+  one motor and not on another. Issue #35 (NSO2, Cartesian, one X motor
+  and a Y pair calibrated with `SPLIT=1`): H4 took X from −89 % to −94 %
+  of the motor vibration (50 mm/s: −60 → −92 %, 60 mm/s: −44 → −83 %) and
+  did nothing for the Y pair. Until now `harmonics` was one list for all
+  motors; the way around was to change it between two calibrations, and
+  the next calibration of all motors gave Y its H4 back. Now:
+
+  ```ini
+  harmonics: 1, 2, 4
+  harmonics_stepper_y: 1, 2
+  ```
+
+  X is calibrated and corrected with H1, H2, H4, the Y pair with H1, H2.
+  The list is a selection from `harmonics` (anything else is refused at
+  start); for motors that turn together it is given for the group's
+  first motor and holds for the group (refused for another motor of it,
+  with the option to use instead).
+  * Every calibration measures each motor with its own list (normal,
+    `SPLIT=1`, `WARM=1`, `MERGE=1`, the speeds added between calibration
+    speeds). `HARMONICS=` selects within each motor's list and is refused
+    when that leaves a selected motor nothing. `SPLIT=1` takes the
+    group's list as "all harmonics".
+  * A harmonic outside a motor's list has no table on that motor. A
+    calibration removes an old one (it is not kept like the tables of a
+    harmonic left out with `HARMONICS=`), a profile loads without it
+    (note in `STATUS` and the panel: `the profile's H4 table is not used
+    (harmonics_stepper_y: 1, 2)`), and no command can set one. While the
+    motor has not been calibrated since, a save keeps the table in the
+    file, so taking the option out again brings it back; the first
+    calibration of that motor drops it.
+  * The profile (for a motor with a list of its own; a profile without
+    lists is written as before) and the calibration report record the
+    list per motor (`steppers.<motor>.harmonics`); the report's `harmonics` are all that
+    were calibrated in the run. Profiles and reports from before load,
+    refit and warm-start as before. `MERGE=1` compares the motor's list
+    in the report with the one now; a report from before counts as
+    having calibrated all of `harmonics` on every motor, so a motor whose
+    list got shorter needs one full calibration before it can be merged
+    into (the message says so instead of naming a `HARMONICS=` that
+    cannot work).
+  * Verification: "motor vibration" of a motor counts the harmonics of
+    its own list, as do `PHASE_CORRECTION_TRIM` and the live view. Every
+    harmonic of `harmonics` is still measured on every motor. For a
+    motor with a shorter list the console, the PNG and the panel also
+    give the change with the other harmonics counted (`disp_harm_all` in
+    the report): an uncorrected harmonic is as large on as off, so a
+    shorter list would otherwise look better only because it counts
+    less. Compare two lists on that figure. The "correction makes H…
+    worse" and "below the noise" checks look at the motor's own
+    harmonics.
+  * Panel: the Overview, the Settings tab, the calibration / verification
+    / live dialogs and the *How it works* tab show the list per motor
+    when one differs; calibration reports draw the motor's own
+    harmonics, and *Measure these speeds* sends the harmonics that motor
+    was calibrated with (no button when the motor's list changed since).
+    Status object: `motor_harmonics`.
+  * Lists per motor and `JOINT=1` do not mix (a harmonic solved over
+    the motors together is not valid on some of them alone). While any
+    `harmonics_<stepper>` is configured, every motor with tables from a
+    `JOINT=1` calibration is a profile mismatch (correction off:
+    `harmonics_<stepper> cannot be combined with tables from a JOINT=1
+    calibration: remove the override, or recalibrate without JOINT`),
+    `JOINT=1` is refused, and nothing measures for or changes those
+    tables (a calibration of these motors, `REFIT`, `TRIM` also with
+    `GAIN=`, a `VERIFY ARMS=file:` arm). A save writes their entries as loaded, so
+    without the lists the profile is the one from before.
+  * A table kept in the file for a harmonic outside a motor's list keeps
+    the calibration it came from. It is dropped by the save after the
+    motor got another calibration, another model
+    (`PHASE_CORRECTION_REFIT`) or a `PHASE_CORRECTION_CLEAR`, also when
+    the points in use are the same. Without any `harmonics_<stepper>`
+    in the config nothing changes: a harmonic left out of `harmonics`
+    is kept by the rule of 0.15.2.
+  * **Going back to 0.15.2:** take the `harmonics_<stepper>` lines out
+    of `printer.cfg` first (0.15.2 refuses to start with them). It loads
+    the profile and ignores the list per motor: a table that was kept in
+    the file for a harmonic outside a motor's list (see above) is active
+    again, a harmonic that was calibrated away stays empty. It also
+    reads only the report's `harmonics`, which are all that any motor
+    was calibrated with: `REFIT` of such a report can clear a table the
+    motor never had measured, and `MERGE=1` takes the whole list as that
+    motor's. After calibrating with different lists, recalibrate on
+    0.15.2 before using `MERGE=1` or `REFIT` there.
+* **A calibration no longer runs strokes that can measure nothing.**
+  A speed where every harmonic of a motor is above the accelerometer's
+  band (with `HARMONICS=4` or an H4-only list: the fast speeds) was run
+  in full, 10 strokes (18 and a solo move of one motor with `SPLIT=1`),
+  for no row in the report. Such a speed now gets no strokes for that
+  motor, with a line in the console. It stays a speed of the plan, so
+  the tables are exactly the ones as before (where they taper to zero
+  depends on the plan's speeds), also for a speed that `GAPS=1` adds
+  between calibration speeds. A motor without any measurable speed
+  is refused before anything moves (before: strokes, then "no usable
+  point"), and so is a `JOINT=1` run in which nothing can be measured.
+* **`PHASE_CORRECTION_REFIT` no longer keeps a table at the wrong
+  angle.** Refitting a report that lacks a harmonic (made with
+  `HARMONICS=`) keeps the motor's table for it. For the second motor of
+  an AWD pair that table is turned by the angle between the motors, and
+  the refit then recorded the report's angle for it: it is refused now
+  when the two differ (`... were made at another angle between the
+  motors of the group`), as it already was for another driver setup.
+* **Motors of one `JOINT=1` calibration are corrected together or not
+  at all.** When one of them had a profile mismatch (changed driver
+  setup) or lost its electrical angle, only that motor (and its AWD
+  group) was switched off; the others kept running their part of the
+  jointly solved correction alone. Now all motors with tables of that
+  joint calibration go off with it, as the motors of a group already
+  did; `STATUS` names the motor that holds them back. Joint tables
+  without a recorded session count as one calibration.
+* **`VERIFY STEPPER=<motor> ARMS=file:<profile>` with tables of a
+  `JOINT=1` calibration is refused** when another motor of that
+  calibration is not verified along: the arm installed the one motor's
+  tables from the file next to the other motor's current ones. Verify
+  them together (no `STEPPER=`).
+* **Tables from `JOINT=1` are written and cleared as a whole unit
+  only** (this changes 0.15.2). A joint calibration solves each harmonic
+  over the motors together; one motor's tables, or some harmonics,
+  replaced alone left the other parts running without theirs.
+  * The motors with tables of one joint calibration (by its session;
+    joint tables without a recorded session count as one) get new tables
+    only from a `JOINT=1` run of all of them that includes every
+    harmonic they have. Refused before anything moves: a calibration
+    without `JOINT=1` (also of all motors, `SPLIT=1`, `MERGE=1`,
+    `WARM=1`, `HARMONICS=`), a `JOINT=1` run of fewer motors or
+    harmonics, `PHASE_CORRECTION_REFIT`, and `PHASE_CORRECTION_TRIM
+    GAIN=` for fewer than all of them. The message names the partners
+    (`stepper_x has tables from a JOINT=1 calibration with stepper_y:
+    recalibrate them together with JOINT=1, or PHASE_CORRECTION_CLEAR
+    first`).
+  * `PHASE_CORRECTION_CLEAR STEPPER=<one of them>` clears all of them
+    and says which. To calibrate a motor of a joint calibration on its
+    own, or all of them without `JOINT=1`, clear first.
+  * A `JOINT=1` run in which nothing is accepted for a motor that has
+    joint tables keeps the previous calibration for all motors.
+  * A save never puts a table kept for such a motor (a harmonic left
+    out of `harmonics`) under another calibration's name; 0.15.2 did
+    when the points in use came out the same.
+* A profile with a table direction set to `null` (`"neg": null`, not
+  written by the plugin) is refused at load like other damage; before it
+  loaded and could fail later. A profile save cannot end in an internal
+  error: whatever fails while the file is put together or written (the
+  JSON writer included) is reported as `profile NOT SAVED`, and the
+  file stays as it was.
+* **Fixed: errors after the last stroke.** `PHASE_CORRECTION_VERIFY
+  MOVES=1` (also on an IDEX in copy mode) ended with an internal error
+  (`KeyError: 'move X'`) instead of its report; the calibration speeds
+  of a move are now those of every motor turning in it.
+  `PHASE_CORRECTION_LIVE` did the same when the harmonics read 0.00 µm
+  without the correction (no percentage to print).
+
 ## 0.15.2 (2026-12-09)
 
 * **The interval check also flags a smaller change of the correction

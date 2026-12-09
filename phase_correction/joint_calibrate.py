@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-from . import joint, models
+from . import joint, models, profiles
 from .calibrate import CAP, PROBE_MAG, Calibration, probe_sign
 from .measure import Motor, displacement_um
 from .speeds import CAL_FE
@@ -164,6 +164,7 @@ def plan_moves(r, kinds, positions, hs):
 
 class JointCalibration(Calibration):
     isolate = False         # motors that cannot turn alone: joint moves
+    joint_run = True
 
     def __init__(self, pc, gcmd):
         Calibration.__init__(self, pc, gcmd)
@@ -470,7 +471,22 @@ class JointCalibration(Calibration):
     def run(self):
         self.check_ready()
         pc = self.pc
-        if len(self.hs) < len(pc.harmonics):
+        # every harmonic is solved over all the selected motors at once:
+        # one list for all of them (harmonics per motor, harmonics_
+        # <stepper>, only where the motors are calibrated one by one)
+        own = self.own_hs(self.names[0])
+        other = [n for n in self.names if self.own_hs(n) != own]
+        if other:
+            raise self.gcmd.error(
+                "JOINT=1 solves the selected motors together, harmonic by "
+                "harmonic: they need the same harmonics (%s). Nothing was "
+                "measured; give these motors one list (harmonics, without "
+                "harmonics_<stepper>) or select motors with the same one "
+                "(STEPPER=)" % "; ".join("%s: %s" % (n, ", ".join(
+                    "%d" % h for h in self.own_hs(n)))
+                    for n in (self.names[0], other[0])))
+        self.hs = self.hs_of(self.names[0])
+        if len(self.hs) < len(own):
             # harmonics not calibrated now keep their tables and get the
             # current driver fingerprint: only if they were measured on it
             pc.check_profile()
@@ -484,6 +500,7 @@ class JointCalibration(Calibration):
         lead = self.motors[self.leaders[0]]
         plan = self.speeds_for(lead, self.given_speeds, CAL_FE)
         speeds = [v for v, _ in plan]
+        self.check_measurable(tests, speeds)
         runs = sum(2 * (1 + 3 * len(t["turning"])) + 2 for t in tests)
         est = runs * self.iterations * len(speeds) * RUN_SEC
         self.info("phase correction JOINT calibration (experimental): %s, "
@@ -538,11 +555,39 @@ class JointCalibration(Calibration):
             self.cleanup([pc.idle, restore, pc.idle, self.end], ok)
         self.finish_joint(current, speeds, tests, report)
 
+    def check_measurable(self, tests, speeds):
+        """Refuse, before anything moves, a run in which no harmonic can
+        be measured at any speed (at_speed() would return at once, after
+        the positioning moves, for no row at all)."""
+        m = tests[0]["m"]
+        if not any(m.measurable(h, v) for v in speeds for h in self.hs):
+            raise self.gcmd.error(
+                "JOINT=1: nothing to measure - at %s mm/s %s above what "
+                "the accelerometer measures. Nothing was moved; give "
+                "lower speeds (SPEEDS=)" % (
+                    ",".join("%g" % v for v in speeds), ", ".join(
+                        "H%d" % h for h in self.hs) + (
+                        " is" if len(self.hs) == 1 else " are")))
+
     def install_joint(self, current, speeds, saved):
         pc = self.pc
         when = time.strftime("%Y-%m-%d %H:%M:%S")
         vtop = max(speeds)
         self.accepted = []
+        got = set(s for (v, (s, d), h), c in current.items() if c != 0j)
+        if got and any(n not in got and profiles.is_joint(saved[n][1])
+                       is not None for n in self.names):
+            # a motor with tables of a JOINT=1 calibration would keep
+            # them while its partners get this one's: the unit is
+            # replaced as a whole or not at all
+            pc.store.restore(saved)
+            self.info("%s: nothing accepted, and %s tables of a previous "
+                      "JOINT=1 calibration - the previous calibration is "
+                      "kept for all motors" % (
+                          ", ".join(n for n in self.names if n not in got),
+                          "it has" if len(self.names) - len(got) == 1
+                          else "they have"))
+            return
         for n in self.names:
             measured = {(h, d): [] for h in self.hs for d in (0, 1)}
             for (v, (s, d), h), c in current.items():
@@ -562,9 +607,10 @@ class JointCalibration(Calibration):
             group = self.group_entry(n)
             if group:
                 prov["group"] = group
+            # outside the motor's own list: no table (not the old one)
             pc.store.replace(n, {d: {h: (
                 tabs.get((h, d), []) if h in self.hs else old[d][h])
-                for h in pc.harmonics} for d in (0, 1)}, prov)
+                for h in self.own_hs(n)} for d in (0, 1)}, prov)
 
     def finish_joint(self, current, speeds, tests, report):
         pc = self.pc

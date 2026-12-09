@@ -82,7 +82,9 @@ class LiveView(Runner):
             raise self.gcmd.error(
                 "%s has no usable calibration - run PHASE_CORRECTION_"
                 "CALIBRATE first, or MODE=off to only watch" % name)
-        hs = list(pc.harmonics)
+        # the motor's own harmonics (harmonics_<stepper>): the others are
+        # not corrected on it, off and on are the same there
+        hs = list(getattr(pc, "harmonics_of", lambda n: pc.harmonics)(name))
         measurable = [h for h in hs if m.measurable(h, v)]
         self.info("phase correction live view: %s at %g mm/s, %d strokes, "
                   "%s; harmonics %s (%s)" % (
@@ -146,10 +148,13 @@ class LiveView(Runner):
         lines = []
         off, on, ch = s["total"]["off"], s["total"]["on"], s["total"]["change"]
         if off is not None and on is not None:
+            # no change of nothing: off rounds to 0 (a harmonic the
+            # accelerometer does not see at this speed)
             lines.append("%s at %g mm/s: motor harmonics %.2f -> %.2f um "
-                         "(%+.0f%%; %d off / %d on strokes)" % (
-                             name, v, off, on, 100.0 * ch, s["n"]["off"],
-                             s["n"]["on"]))
+                         "(%s; %d off / %d on strokes)" % (
+                             name, v, off, on, "%+.0f%%" % (100.0 * ch)
+                             if ch is not None else "too small to compare",
+                             s["n"]["off"], s["n"]["on"]))
         else:
             st = "off" if off is not None else "on"
             lines.append("%s at %g mm/s: motor harmonics %.2f um with the "

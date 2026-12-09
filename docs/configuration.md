@@ -37,6 +37,12 @@ steppers: stepper_x, stepper_y
 #   stream about a quarter denser (more step commands for the MCU, see
 #   hardware.md). Add it (1, 2, 4, 8) when your verification shows H8. A
 #   profile with H8 tables still loads; without 8 here they are ignored.
+#harmonics_stepper_y: 1, 2
+#   Harmonics of one motor (harmonics_<stepper>; "stepper a0" of
+#   generic_cartesian: harmonics_stepper_a0): a selection from `harmonics`.
+#   Default: all of `harmonics`. For motors that turn together (an AWD
+#   pair, a dual-Y gantry) give it for the first motor of the group; it
+#   holds for the whole group. See "Harmonics per motor" below.
 
 #auto_enable: True
 #   Enable at startup when a profile exists. Motors whose fingerprint does
@@ -178,6 +184,85 @@ not stored; *Reset all* (or `PHASE_CORRECTION_SETTINGS RESET=1`) removes
 them all. A broken or invalid `settings.json` is ignored with a warning,
 it never stops Klipper. Everything that changes the correction itself
 (steppers, harmonics, fade, ...) stays in `printer.cfg`.
+
+### Harmonics per motor
+
+`harmonics` is the list for every motor. A motor can get a shorter one
+with `harmonics_<stepper>`, when a harmonic helps on one motor and not on
+another. Issue #35 (NSO2, Cartesian: one X motor, two Y motors with their
+own correction each, `SPLIT=1`): H4 took X from −89 % to −94 % of the
+motor vibration (at 50 and 60 mm/s from −60 to −92 % and from −44 to
+−83 %), and did nothing for the Y pair:
+
+```ini
+[phase_correction]
+steppers: stepper_x, stepper_y, stepper_y1
+harmonics: 1, 2, 4
+harmonics_stepper_y: 1, 2
+#   stepper_x: 1, 2, 4 (all of harmonics)
+#   stepper_y and stepper_y1 (one group): 1, 2
+```
+
+* The list is a selection from `harmonics`; a harmonic that is not there
+  is refused at start (add it to `harmonics` first), and so is the
+  option for a stepper that is not in `steppers`.
+* Motors that turn together are calibrated together and have one list.
+  Give it for the group's first motor (the one `PHASE_CORRECTION_STATUS`
+  names first in `motor group ...`); for another motor of the group it is
+  refused with the name of the option to use.
+* Every calibration measures a motor with its own list: the normal one,
+  `SPLIT=1`, `WARM=1`, `MERGE=1` and the speeds added between calibration
+  speeds. `HARMONICS=` on the command selects within each motor's list
+  and is refused when it leaves a selected motor nothing. `JOINT=1` is
+  refused while any `harmonics_<stepper>` is configured (below).
+* A harmonic outside a motor's list has no table on that motor, so it is
+  not corrected there. After a restart with a shorter list the profile's
+  table for it is not loaded (`STATUS` and the panel say so in a note);
+  the next calibration of that motor removes it from the profile. Until
+  then a save keeps it in the file together with the calibration it came
+  from (driver setup, report), so taking the line out again brings the
+  table back without a new calibration. "Until then" means: the motor's
+  tables are still the loaded ones, of the same calibration and model; a
+  new calibration or a `PHASE_CORRECTION_REFIT` with another model drops
+  the table even when it arrives at the same points, and so does
+  `PHASE_CORRECTION_CLEAR` of the motor. (This applies while a
+  `harmonics_<stepper>` is configured; without one a harmonic left out
+  of `harmonics` is kept as before.)
+  `MERGE=1` into a calibration that still measured the harmonic is
+  refused: calibrate that motor in full once.
+* Lists per motor and `JOINT=1` do not mix. A `JOINT=1` calibration
+  solves each harmonic over the motors together, and a motor's list would
+  take or leave one motor's part of it. While any `harmonics_<stepper>`
+  is configured (for whichever motor):
+  * every motor with tables from a `JOINT=1` calibration shows a profile
+    mismatch in `STATUS` (`harmonics_<stepper> cannot be combined with
+    tables from a JOINT=1 calibration: remove the override, or
+    recalibrate without JOINT`) and its correction stays off;
+  * `JOINT=1` is refused, and so is everything that would measure for or
+    change those motors' tables: a calibration of them (also `MERGE=1`,
+    `WARM=1`), `PHASE_CORRECTION_REFIT`, `PHASE_CORRECTION_TRIM` and a
+    `VERIFY ARMS=file:` arm with joint tables;
+  * a save writes their entries exactly as they were loaded.
+
+  So taking the `harmonics_<stepper>` lines out again gives back the
+  profile as it was. To keep the lists instead, clear the joint tables
+  (`PHASE_CORRECTION_CLEAR STEPPER=<motor>` clears all motors of that
+  joint calibration) and calibrate those motors without `JOINT=1`.
+* A speed where none of a motor's harmonics is within the accelerometer's
+  band gets no strokes for that motor (with only H4, the fast speeds). It
+  stays a speed of the plan, so the tables are the same as if the strokes
+  had run. A motor (with `JOINT=1`: a run) without any measurable speed is
+  refused before anything moves.
+* `PHASE_CORRECTION_VERIFY ARMS=h4` (or `h1+h4`) is refused when a
+  selected motor does not have H4 in its list: verify the motors that
+  have it with `STEPPER=`.
+* Going back to 0.15.2: see the changelog.
+* The verification, `PHASE_CORRECTION_TRIM` and the live view count a
+  motor's own harmonics as its motor vibration. The verification still
+  measures every harmonic of `harmonics` on every motor and, for a motor
+  with a shorter list, also says the change with the others counted, so
+  two lists can be compared on the same numbers (see
+  [calibration.md](calibration.md#phase_correction_verify)).
 
 
 ## Debug commands (`debug: True`)

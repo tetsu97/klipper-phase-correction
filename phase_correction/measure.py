@@ -1368,7 +1368,12 @@ class Runner:
         keeps the old ones, and the console says so."""
         try:
             return True, self.pc.save_profile({"calibration": self.session})
-        except self.printer.command_error as e:
+        except Exception as e:
+            # a command error (disk full ...) or anything else: the
+            # measurement is done, the console must get its result
+            if not isinstance(e, self.printer.command_error):
+                logging.exception("phase_correction: saving the profile")
+                e = "%s: %s" % (type(e).__name__, e)
             self._warn("profile NOT SAVED (%s): the new tables work until "
                        "Klipper restarts; PHASE_CORRECTION_SAVE retries" % e)
             return False, "NOT SAVED (%s - the new tables work until "\

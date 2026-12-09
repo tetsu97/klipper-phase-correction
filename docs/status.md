@@ -9,6 +9,7 @@
 | `enabled` | correction requested on (`ENABLE`, auto-enable or a calibration). Does not say that a motor is corrected; see `active`. |
 | `active` | per motor: `true` when the correction is attached to that motor's step generator. A motor with a profile mismatch or an unknown angle reference stays `false` while `enabled` is `true`. |
 | `steppers`, `harmonics` | configured motors and harmonics |
+| `motor_harmonics` | per motor: the harmonics corrected on it (`harmonics`, or its group's `harmonics_<stepper>`). A motor whose own list leaves a table of the profile out has no `tables_id_profile`: the reports with that id measured it with that harmonic corrected |
 | `groups` | motor groups of more than one motor (AWD, `groups:`): leader → list of its motors; empty without groups |
 | `trim` | `PHASE_CORRECTION_TRIM` gains in effect, motor → gain (only motors not at 1.0) |
 | `group_notes` | notes about the groups found at startup (e.g. why a motor was not grouped) |

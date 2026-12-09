@@ -229,6 +229,8 @@ def plot_calibration(plt, data, title):
     kpis = []
     for row, n in enumerate(steppers):
         st = data["steppers"][n]
+        # the motor's own harmonics (harmonics_<stepper>, after 0.15.2)
+        hs = st.get("harmonics") or data["harmonics"]
         # a run that kept the previous calibration: what it measured is
         # under rejected_* and is drawn as such
         kept = bool(st.get("kept"))
@@ -383,12 +385,22 @@ def plot_verify(plt, data, title):
     for row, n in enumerate(steppers):
         s = summary[n]
         th, tb = verify_total(s["disp_harm"]), verify_total(s["disp_band"])
+        # a motor with its own harmonics (harmonics_<stepper>, after
+        # 0.15.2): the figure counts them; "disp_harm_all" the others too
+        mine = (data.get("motor_harmonics") or {}).get(n)
+        ta = verify_total(s["disp_harm_all"]) \
+            if s.get("disp_harm_all") else None
+        own = " (%s)" % "+".join("H%d" % h for h in mine) \
+            if ta and mine else ""
         if th:
-            kpis.append(("%s motor vibration change" % n, pct(th["change"]),
-                         "per speed %s .. %s\nall vibration %s" % (
+            kpis.append(("%s motor vibration change%s" % (n, own),
+                         pct(th["change"]),
+                         "per speed %s .. %s\nall vibration %s%s" % (
                              pct(th["worst"]["change"]),
                              pct(th["best"]["change"]),
-                             pct(tb["change"] if tb else None))))
+                             pct(tb["change"] if tb else None),
+                             ", all harmonics %s" % pct(ta["change"])
+                             if ta else "")))
         # ON/OFF level
         ax = fig.add_subplot(gs[row, 0])
         cells = s["disp_harm"]["cells"]
@@ -414,8 +426,8 @@ def plot_verify(plt, data, title):
         # a long arm name (file:...json) ran into the next panel's title;
         # the legend keeps the full names
         short = lambda t: t if len(t) <= 14 else t[:12] + ".."
-        ax.set_title("Motor harmonics, %s vs %s%s" % (
-            short(ref_l), short(arm_l),
+        ax.set_title("Motor harmonics%s, %s vs %s%s" % (
+            own, short(ref_l), short(arm_l),
             " (area %s)" % pct(th["change"]) if th else ""))
         ax.legend(loc="upper right")
         stepper_label(ax, n)

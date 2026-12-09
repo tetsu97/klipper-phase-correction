@@ -59,7 +59,7 @@ All parameters are optional:
 |---|---|---|
 | `STEPPER` | all configured motors | one motor, with the rest of its group (e.g. its AWD partner) |
 | `SPEEDS` | electrical 25–350 Hz, 12 points (20–280 mm/s at a 0.8 mm period) | **motor** speeds, at most 31, positive; sorted and de-duplicated |
-| `HARMONICS` | configured `harmonics` | a subset of them; refused on a motor whose saved calibration does not match the driver setup |
+| `HARMONICS` | configured `harmonics`, per motor its own list (`harmonics_<stepper>`, [configuration](configuration.md#harmonics-per-motor)) | a subset of `harmonics`; each motor measures the ones in its own list, and the command is refused when that leaves a selected motor nothing. The other harmonics of the motor's list keep their tables; refused on a motor whose saved calibration does not match the driver setup |
 | `CENTER_X`, `CENTER_Y` | `calibration_center` | give both |
 | `Z_HEIGHT` | `calibration_z_height` | |
 | `MAX_SPEED` | `calibration_max_speed` (250) | **toolhead** mm/s, above 10; faster points are skipped |
@@ -461,7 +461,10 @@ at the 0.01 mm/s a table stores (that check is the calibration's:
 `PHASE_CORRECTION_VERIFY` and the others take such speeds); when
 `HARMONICS=` or `AXES=`
 differ from the previous calibration (the message names the harmonics to
-give); with `MODEL=` other than the model of the current tables (the
+give; they are compared per motor, and a report from before harmonics per
+motor counts as having calibrated all of `harmonics` on every motor, so a
+motor whose `harmonics_<stepper>` list got shorter since needs one full
+calibration first); with `MODEL=` other than the model of the current tables (the
 merge keeps that model, and checks that the previous points give valid
 tables with it; `PHASE_CORRECTION_REFIT` changes it); and without
 `SPEEDS=`. Motor groups and IDEX work as in a full calibration. `WARM=1`
@@ -501,8 +504,9 @@ and home.
   on their own; a motor that runs the other way round is refused for now,
   and so is `JOINT=1 SPLIT=1`. Single motors in the same run are
   calibrated as usual (a run with no pair to split is refused).
-* All harmonics (no `HARMONICS=`), `AXES=along` only, no `WARM=1`, no
-  `REFIT` of the report yet.
+* All harmonics of the group (no `HARMONICS=` that leaves one out; with
+  `harmonics_<stepper>` for the group that list is all of them),
+  `AXES=along` only, no `WARM=1`, no `REFIT` of the report yet.
 * A point counts only if the two angles together get better and neither
   angle gets worse by more than twice the scatter between two identical
   runs (or the noise, whichever is larger; measured at every speed). Points
@@ -552,6 +556,45 @@ third of the motor response is on Z, but Z can also be the noisiest axis).
 The report marks the choice per point (`axes`). In the black2 data the
 3-axis read-out was 1.2-1.4x better in the median and worse in about one
 point in ten, which is the case `auto` avoids.
+
+Lists of harmonics per motor (`harmonics_<stepper>`,
+[configuration](configuration.md#harmonics-per-motor)) are not supported
+with `JOINT=1`: while one is configured, `JOINT=1` is refused and tables
+from a joint calibration stay off and are not changed.
+
+The tables of one joint calibration are a unit, since each harmonic is
+solved over the motors together:
+
+* the motors are corrected together or not at all (a profile mismatch or
+  a lost angle of one switches all of them off);
+* they get new tables only from a `JOINT=1` run of all of them that
+  includes every harmonic they have. A calibration without `JOINT=1`
+  (also `SPLIT=1`, `MERGE=1`, `WARM=1`), a `JOINT=1` run of fewer motors
+  or with a `HARMONICS=` that leaves one of their harmonics out,
+  `PHASE_CORRECTION_REFIT` and `PHASE_CORRECTION_TRIM GAIN=` for fewer
+  than all of them are refused before anything moves;
+* `PHASE_CORRECTION_CLEAR STEPPER=<one of them>` clears all of them. Do
+  that first to calibrate one of the motors on its own, or all of them
+  without `JOINT=1`;
+* a `JOINT=1` run in which nothing is accepted for one of them keeps the
+  previous calibration for all.
+
+`PHASE_CORRECTION_ENABLE FORCE=1` and the debug commands
+(`PHASE_CORRECTION_SET` / `_TABLE`, then `SAVE ADOPT=1`) bypass these
+checks, as they bypass the others.
+
+Known limitations (experimental; they apply to 0.15.2 as well):
+
+* `PHASE_CORRECTION_LOAD FILE=` of a profile without joint tables over a
+  joint one, or taking a motor of a joint calibration out of `steppers:`,
+  can leave part of a unit running. Use `PHASE_CORRECTION_CLEAR` first.
+* `PHASE_CORRECTION_TRIM` measures and sets a gain per motor (group),
+  `TRIM RESET=1` can be given for a part of a unit, and a
+  `VERIFY ARMS=h1+h2` arm of one motor (`STEPPER=`) switches only that
+  motor's harmonics: these act per motor, not on the unit.
+* With a harmonic left out of `harmonics` for all motors (e.g. H8), the
+  tables a joint unit has for it follow the usual rule for such tables
+  (kept in the file while the tables in use are the loaded ones).
 
 `PHASE_CORRECTION_CALIBRATE JOINT=1 [TESTS=diag,axes] [POSITIONS=1|2]
 [ITERATIONS=1..3]` solves the corrections of all motors together:
@@ -681,6 +724,17 @@ It reports, per speed:
   the test printer about −80 to −90 % over 20–280 mm/s
   ([results](results.md)). Harmonics above the accelerometer's band are not measured
   (the report lists them per row as `out_of_band`, stored as 0).
+  With `harmonics_<stepper>` a motor counts the harmonics of its own list
+  (`motor_harmonics` in the report). Every harmonic of `harmonics` is
+  still measured on it (`disp_h`), and for such a motor the console, the
+  PNG and the panel also give the change with the others counted
+  (`disp_harm_all`, `by_arm.<arm>.<motor>.disp_harm_all`): a harmonic that
+  is not corrected is as large on as off, so it pulls that figure towards
+  zero. Compare two lists (H4 in a motor's list or not) on this second
+  figure or per harmonic; the first one counts fewer harmonics for the
+  shorter list and looks better for that alone. The checks for a
+  correction that makes a harmonic worse and for readings below the
+  noise look at the motor's own harmonics.
 * **all vibration ≥20 Hz**: RMS displacement along the motor's direction
   of travel from 20 Hz to the accelerometer's band limit (1200 Hz with an
   ADXL345, at most 1400 Hz; `band_hz` in the report), all frequencies, not

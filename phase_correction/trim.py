@@ -67,9 +67,12 @@ def _h(d, h):
     return d.get(h, d.get(str(h)))
 
 
-def judge(rows, name):
+def judge(rows, name, hs=None):
     """Back-to-back rows of arms "on" (current gain) and "trim" (fitted)
-    -> (keep, rss_on, rss_trim, [worse cells "speed+/-"])."""
+    -> (keep, rss_on, rss_trim, [worse cells "speed+/-"]).  hs: the
+    harmonics "disp_harm" counts (the motor's own; None: all in the row)
+    - the noise it is weighed against is theirs, not that of a harmonic
+    the motor does not correct."""
     cells = {}
     for r in rows:
         if r["stepper"] != name or r["arm"] not in ("on", "trim"):
@@ -78,7 +81,9 @@ def judge(rows, name):
                                                       "noise": []})
         c[r["arm"]].append(r["disp_harm"])
         nz = r.get("noise_h") or {}
-        c["noise"].append(math.sqrt(sum(x * x for x in nz.values())))
+        c["noise"].append(math.sqrt(sum(
+            x * x for h, x in nz.items()
+            if hs is None or h in hs or str(h) in [str(q) for q in hs])))
     s_on = s_tr = 0.0
     worse = []
     for (v, d), c in sorted(cells.items()):
@@ -139,6 +144,9 @@ class Trim(Verification):
         if gcmd.get("ARMS", None) is not None:
             raise gcmd.error("TRIM measures off and on; no ARMS=")
         Verification.__init__(self, pc, gcmd)
+        why = getattr(pc, "joint_mix", lambda names: None)(self.names)
+        if why:
+            raise gcmd.error(why)
         self.arms = ["off", "on"]
         self.luts = {}
         # black2 cold: REPEATS=1 x0.97 (first run after a restart) / 1.078
@@ -186,14 +194,14 @@ class Trim(Verification):
                 pc.set_trim(n, self.final.get(n, self.g0[n]))
 
     def _run(self, plans, arm_tabs):
-        pc, g0 = self.pc, self.g0
+        g0 = self.g0
         rows, _ = self.measure_arms(plans, arm_tabs)
         self.check_stop()
         lines, result, fits = [], {}, {}
         for lead in self.leaders:
             m = self.motors[lead]
             members = [n for n in m.members if n in self.names] or [lead]
-            fit = best_gain(cells_of(rows, lead, pc.harmonics))
+            fit = best_gain(cells_of(rows, lead, self.motor_hs(lead)))
             if fit is None:
                 lines.append("%s: the correction is not measurable at %s "
                              "mm/s - nothing changed (try SPEEDS= where the "
@@ -230,7 +238,8 @@ class Trim(Verification):
             self.check_stop()
         for lead, (clamped, g, members) in fits.items():
             m = self.motors[lead]
-            keep, r_on, r_tr, worse = judge(check, lead)
+            keep, r_on, r_tr, worse = judge(check, lead,
+                                            self.motor_hs(lead))
             result[lead].update(gain=clamped if keep else g0[lead],
                                 check_um=[round(r_on, 3), round(r_tr, 3)],
                                 worse=worse)

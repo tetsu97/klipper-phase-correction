@@ -122,6 +122,7 @@ def high_plan_note(m, speeds, current=None):
 
 
 class Calibration(Runner):
+    joint_run = False   # JointCalibration: a JOINT=1 run
     merges = {}     # MERGE=1 (load_merge); empty: a normal calibration
     gaps = False    # GAPS=1: measure the flagged gaps in the same run
     gap_points = {}     # leader -> speeds added that way
@@ -170,6 +171,16 @@ class Calibration(Runner):
         if not self.hs or any(h not in pc.harmonics for h in self.hs):
             raise gcmd.error("HARMONICS must be a subset of %s"
                              % pc.harmonics)
+        # Tables of a JOINT=1 calibration are written as a whole only: by
+        # a JOINT=1 run of all their motors and harmonics.  Any other
+        # calibration of such a motor (on its own, SPLIT=1, MERGE=1,
+        # WARM=1, some harmonics) is refused here, before anything is
+        # read or moved
+        check = getattr(pc, "joint_write", None)
+        why = check(getattr(self, "names", ()), list(self.hs)
+                    if self.joint_run else None) if check else None
+        if why:
+            raise gcmd.error(why)
         self.warm = bool(gcmd.get_int("WARM", 0, minval=0, maxval=1))
         # SPLIT=1: a group of two gets a table per motor (split_calibrate)
         self.split = bool(gcmd.get_int("SPLIT", 0, minval=0, maxval=1))
@@ -217,8 +228,82 @@ class Calibration(Runner):
                         "chosen. Nothing was measured; open the current "
                         "calibration report and choose again" % (
                             mb, now or "an unknown source", self.source))
+        # harmonics per motor (harmonics_<stepper>): HARMONICS= selects
+        # within each motor's own list - a motor it leaves nothing for
+        # would run without measuring anything.  Every selected motor,
+        # before SPEEDS=suggested leaves the ones without a suggestion out
+        for n in getattr(self, "leaders", ()):
+            if not self.hs_of(n):
+                raise gcmd.error(
+                    "HARMONICS=%s: %s has none of them (its harmonics: %s). "
+                    "Nothing was measured; name the motors to calibrate "
+                    "(STEPPER=) or leave HARMONICS= out" % (
+                        ",".join("%d" % h for h in self.hs),
+                        groups.label(pc.group_of(n)) if hasattr(
+                            pc, "group_of") else n,
+                        ", ".join("%d" % h for h in self.own_hs(n))))
         if suggest:
             self.suggested = self.load_suggested()
+
+    def own_hs(self, m):
+        """The harmonics of a motor (group): harmonics_<leader>, else the
+        configured ones.  m: a Motor or a stepper name."""
+        pc = getattr(self, "pc", None)
+        own = getattr(pc, "harmonics_of", None)
+        if own is None:
+            return list(getattr(pc, "harmonics", self.hs))
+        return list(own(getattr(m, "name", m)))
+
+    def hs_of(self, m):
+        """The harmonics this run calibrates on a motor (group): the
+        command's (HARMONICS=, default all) that the motor has."""
+        own = getattr(getattr(self, "pc", None), "harmonics_of", None)
+        if own is None:
+            return list(self.hs)
+        mine = own(getattr(m, "name", m))
+        return [h for h in self.hs if h in mine]
+
+    def nothing_at(self, m, v):
+        """None of the motor's harmonics of this run can be measured at
+        this speed (all above the accelerometer's band): strokes there
+        would give no row."""
+        return not any(m.measurable(h, v) for h in self.hs_of(m))
+
+    def measurable_plans(self, plans):
+        """Checks the plans {leader: [(speed, delta)]} for speeds where
+        a motor has nothing to measure: a motor with no other speed is
+        refused, before anything moves; else the console says which ones
+        get no strokes.  The plans stay as they are: a speed without
+        strokes is still a plan speed for the tables (they taper to zero
+        towards a speed without an accepted point, and vtop is the
+        plan's), exactly as when its strokes ran and gave no row."""
+        for n, plan in plans.items():
+            m = self.motors[n]
+            skip = [v for v, _ in plan if self.nothing_at(m, v)]
+            hs = ", ".join("H%d" % h for h in self.hs_of(m))
+            if skip and len(skip) == len(plan):
+                raise self.gcmd.error(
+                    "%s: nothing to measure - at %s mm/s %s %s above what "
+                    "the accelerometer measures. Nothing was moved; give "
+                    "lower speeds (SPEEDS=) or leave the motor out "
+                    "(STEPPER=)" % (
+                        m.label, merge.fmt(skip) or "these speeds", hs,
+                        "is" if len(self.hs_of(m)) == 1 else "are"))
+            if skip:
+                self.info("%s: no strokes at %s mm/s - %s %s above what "
+                          "the accelerometer measures there" % (
+                              m.label, merge.fmt(skip), hs,
+                              "is" if len(self.hs_of(m)) == 1 else "are"))
+        return plans
+
+    def hs_text(self):
+        """The harmonics of this run for the console: one list, or per
+        motor where they differ."""
+        per = {n: self.hs_of(n) for n in self.leaders}
+        if all(hs == list(self.hs) for hs in per.values()):
+            return str(list(self.hs))
+        return ", ".join("%s %s" % (self.motors[n].label, per[n])
+                         for n in self.leaders)
 
     def set_group(self, m, cs):
         """The constant correction cs on every member of the group."""
@@ -291,12 +376,13 @@ class Calibration(Runner):
         the gates (the baseline of this call already has other harmonics
         corrected)."""
         base = dict(base or {})
-        active = [h for h in self.hs if m.measurable(h, v)]
+        hs = self.hs_of(m)
+        active = [h for h in hs if m.measurable(h, v)]
         fit = [h for h in active if targets is None or h in targets]
         held = {h: base[h] for h in active if h not in fit and h in base}
         run = (length,) if length else ()
         probes = {h: [0j] + [probe * np.exp(
-            probe_sign(self.hs, h) * 2j * math.pi * k / 3) for k in range(3)]
+            probe_sign(hs, h) * 2j * math.pi * k / 3) for k in range(3)]
             for h in fit}
         zs = {h: [] for h in fit}
         noise = []
@@ -428,7 +514,7 @@ class Calibration(Runner):
         """WARM=1: one uncorrected run, the correction from the previous
         calibration's response G, then check and refine as usual.  prior:
         {h: G or a reason string}.  A generator like point_steps()."""
-        active = [h for h in self.hs if m.measurable(h, v)]
+        active = [h for h in self.hs_of(m) if m.measurable(h, v)]
         z, nz = yield {}, active, "warm"
         fit = [h for h in active if not isinstance(prior.get(h), str)]
         res, c1 = {}, {}
@@ -743,11 +829,13 @@ class Calibration(Runner):
                 try:
                     model = merge.effective_model(prov.get("model"), rep)
                     st = merge.prior_entry(
-                        rep, n, m.members, self.hs, m.period, axes,
+                        rep, n, m.members, self.hs_of(m), m.period, axes,
                         {mb: pc.steppers[mb].fingerprint()
                          for mb in m.members},
                         {mb: m.group_entry(mb) for mb in m.members[1:]},
-                        src, new, model, m.chip_name, m.where())
+                        src, new, model, m.chip_name, m.where(),
+                        own=self.own_hs(m) if hasattr(pc, "harmonics_of")
+                        else None)
                 except merge.MergeError as e:
                     raise merge.MergeError("report %s: %s" % (name, e))
             except merge.MergeError as e:
@@ -790,11 +878,12 @@ class Calibration(Runner):
         mg["usable"] = any(x["ok"] for x in report)
         try:
             report = merge.rows(mg["rows"], report, [v for v, _ in plan],
-                                mg["from"], self.hs)
+                                mg["from"], self.hs_of(m))
             tables, notes = merge.build(
                 self.model, report, sorted(
                     mg["plan"]["speeds"] + self.gap_points.get(m.name, [])),
-                self.pc.steppers[m.name].fingerprint(), m.period, self.hs)
+                self.pc.steppers[m.name].fingerprint(), m.period,
+                self.hs_of(m))
         except (KeyError, TypeError, ValueError, IndexError) as e:
             # load_merge checked the rows (merge.check_rows); whatever
             # still fails must end as a command error (the previous tables
@@ -824,11 +913,14 @@ class Calibration(Runner):
         mg = self.merges.get(m.name)
         if mg:
             rows = merge.rows(mg["rows"], report, speeds, mg["from"],
-                              self.hs)
+                              self.hs_of(m))
             speeds = mg["plan"]["speeds"]
         deltas = {}
 
         def fits(v):
+            # a speed where nothing can be measured still takes its place
+            # (and is a speed of the plan the tables are built from); it
+            # only gets no strokes (calibrate_motor)
             deltas[v], why = self.plan(m, v)
             if deltas[v] is None:
                 self.info("%s: %g mm/s (between calibration speeds) not "
@@ -866,7 +958,7 @@ class Calibration(Runner):
             (float(v), int(sgn)))
         if not p:
             return None
-        if any(h not in p for h in self.hs if m.measurable(h, v)):
+        if any(h not in p for h in self.hs_of(m) if m.measurable(h, v)):
             return None
         return p
 
@@ -975,12 +1067,19 @@ class Calibration(Runner):
         self.pc.idle()
         for name in m.members:
             self.pc.store.clear(name)
-        measured = {(h, d): [] for h in self.hs for d in (0, 1)}
+        hs = self.hs_of(m)
+        measured = {(h, d): [] for h in hs for d in (0, 1)}
         report = []
         count = [0, 2 * len(plan)]      # strokes done, in all
         shown = [p[0] for p in plan]    # the panel's speed axis
 
         def speed(v, delta, gap=False):
+            if self.nothing_at(m, v):
+                # nothing to lock in on: no strokes (the speed stays in
+                # the plan the tables are built from)
+                count[0] += 2
+                self.p_done = getattr(self, "p_done", 0) + 2
+                return
             self.progress(m.name, v, 1, speeds=list(shown))
             both = self.drive(m, v, delta, {
                 sgn: self.point_retry(m, v, sgn, delta) for sgn in (1, -1)})
@@ -992,7 +1091,7 @@ class Calibration(Runner):
                 d = 1 if sgn > 0 else 0
                 parts = []
                 live = {}
-                for h in self.hs:
+                for h in hs:
                     r = res.get(h)
                     if r is None:
                         continue
@@ -1063,7 +1162,7 @@ class Calibration(Runner):
         tables, notes = models.build(
             self.model, measured, [v for v, _ in plan], vtop,
             models.low_hold(self.pc.steppers[m.name].fingerprint()),
-            models.failed_from_report(report, self.hs),
+            models.failed_from_report(report, hs),
             models.hold_max(m.period))
         return tables, report, notes
 
@@ -1076,9 +1175,13 @@ class Calibration(Runner):
     def prepare(self):
         """Checks, plan and announcement: {stepper: [(speed, delta)]}."""
         pc = self.pc
-        if len(self.hs) < len(pc.harmonics):
+        # a motor that keeps some of its harmonics' tables (HARMONICS=)
+        part = [mb for n in self.leaders
+                if len(self.hs_of(n)) < len(self.own_hs(n))
+                for mb in self.motors[n].members]
+        if part:
             pc.check_profile()
-            bad = [n for n in self.names if n in pc.profile_problems]
+            bad = [n for n in part if n in pc.profile_problems]
             if bad:
                 raise self.gcmd.error(
                     "%s: the saved calibration does not match the driver "
@@ -1087,6 +1190,7 @@ class Calibration(Runner):
         plans = {n: self.speeds_for(
             self.motors[n], self.suggested[n] if self.suggested
             else self.given_speeds, CAL_FE) for n in self.leaders}
+        plans = self.measurable_plans(plans)
         if self.merge:
             # before WARM=1: a merge refuses what WARM=1 only notes
             self.merges = self.load_merge(plans)
@@ -1102,7 +1206,8 @@ class Calibration(Runner):
                       ", ".join("%s %s mm/s" % (self.motors[n].label,
                                                 ",".join("%g" % v for v, _
                                                          in plans[n]))
-                                for n in self.leaders), self.hs, self.model,
+                                for n in self.leaders), self.hs_text(),
+                      self.model,
                       "per motor group (IDEX)" if self.idex is not None
                       else "%.1f,%.1f" % (self.center[0], self.center[1]),
                       self.z, est / 60.0))
@@ -1232,14 +1337,15 @@ class Calibration(Runner):
         from . import split_calibrate
         if self.axes3d or self.warm:
             raise self.gcmd.error("SPLIT=1 needs AXES=along and no WARM=1")
-        if len(self.hs) < len(self.pc.harmonics):
+        grouped = [n for n in self.leaders
+                   if len(self.motors[n].members) > 1]
+        if any(len(self.hs_of(n)) < len(self.own_hs(n)) for n in grouped):
             # the group's frame covers all its tables: the harmonics kept
-            # from before would lose their angle check
+            # from before would lose their angle check.  All of the
+            # group's own list (harmonics_<leader>) is what it takes
             raise self.gcmd.error("SPLIT=1 calibrates all harmonics (omit "
                                   "HARMONICS=)")
         frames = self.pc.group_frames()
-        grouped = [n for n in self.leaders
-                   if len(self.motors[n].members) > 1]
         if not grouped:
             raise self.gcmd.error("SPLIT=1: no motor group to split (it "
                                   "is for motors that turn together)")
@@ -1275,7 +1381,10 @@ class Calibration(Runner):
         before = self.saved or {}
         try:
             return self.write_json("calibration", {
-                "session": self.session, "harmonics": self.hs,
+                # all that were calibrated; per motor: its entry's
+                # "harmonics" (harmonics_<stepper>)
+                "session": self.session, "harmonics": sorted(set(
+                    h for n in results for h in self.hs_of(n))) or self.hs,
                 "tables_id": ids,
                 "runs": self.run_log,
                 "axes": "auto" if getattr(self, "axes_auto", False) else (
@@ -1323,6 +1432,12 @@ class Calibration(Runner):
                  for (h, d), t in r["notes"].items()}
         st = {
             "members": m.members,
+            # the harmonics calibrated on this motor (group) in this run
+            "harmonics": self.hs_of(m),
+            # ... and the motor's whole list then (harmonics_<stepper>;
+            # with HARMONICS= more than was calibrated): the panel offers
+            # a merge only while it is still the motor's list
+            "motor_harmonics": self.own_hs(m),
             "member_frames": {
                 mb: dict(m.group_entry(mb), **(
                     {"frame": "split", "rel": 1}
@@ -1399,17 +1514,20 @@ class Calibration(Runner):
             for mb, tabs in r["tables"].items()})
 
     def install(self, m, tables, saved):
-        """The group's new tables on every member (harmonics not calibrated
-        now keep each member's tables)."""
+        """The group's new tables on every member.  Harmonics of the
+        motor's own list that were not calibrated now (HARMONICS=) keep
+        each member's tables; harmonics outside its list (harmonics_
+        <stepper>) get none - an old table there is gone, not kept."""
         pc = self.pc
         when = time.strftime("%Y-%m-%d %H:%M:%S")
-        new = {d: {h: tables.get((h, d), []) for h in self.hs}
+        hs, own = self.hs_of(m), self.own_hs(m)
+        new = {d: {h: tables.get((h, d), []) for h in hs}
                for d in (0, 1)}
         split = self.split_results.get(m.name)
         for name in m.members:
             if split:
                 mine = {d: {h: split["tables"][name].get((h, d), [])
-                            for h in self.hs} for d in (0, 1)}
+                            for h in hs} for d in (0, 1)}
             else:
                 mine = m.member_tables(name, new)
             old = saved[name][0]
@@ -1425,8 +1543,8 @@ class Calibration(Runner):
             if group:
                 prov["group"] = group
             pc.store.replace(name, {d: {h: (
-                mine[d][h] if h in self.hs else old[d][h])
-                for h in pc.harmonics} for d in (0, 1)}, prov)
+                mine[d][h] if h in hs else old[d][h])
+                for h in own} for d in (0, 1)}, prov)
 
     def finish(self, plans, results, kept):
         """Enable and save the profile, write the report, summarise.  The

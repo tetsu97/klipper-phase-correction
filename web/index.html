@@ -489,6 +489,18 @@ const pc = () => S.status.phase_correction || {};
 // motor groups (AWD): measured, verified and reported by their first motor
 const leaders = p => (p.steppers || []).filter(n => !Object.values(p.groups || {}).some(g => g.indexOf(n) > 0));
 const glabel = (p, n) => (p.groups || {})[n] ? p.groups[n].join(" + ") : n;
+// harmonics per motor (status motor_harmonics, after plugin 0.15.2: printer.cfg
+// harmonics_<stepper>; a group has its leader's).  hsOf: one motor's list
+// (the configured ones without the field); hsOwn: [[group label, [h]]]
+// when a motor's list differs from `harmonics`, else null
+const hsText = hs => (hs || []).map(x => "H" + x).join(" ");
+const hsOf = (p, n) => { const m = (p.motor_harmonics || {})[n]; return (Array.isArray(m) ? m : p.harmonics || []).map(Number); };
+function hsOwn(p) {
+  const all = (p.harmonics || []).join(",");
+  if (!p.motor_harmonics || !leaders(p).some(n => hsOf(p, n).join(",") !== all)) return null;
+  return leaders(p).map(n => [glabel(p, n), hsOf(p, n)]);
+}
+const hsOwnText = p => (hsOwn(p) || []).map(([l, hs]) => `${l} ${hsText(hs)}`).join(" · ");
 function resultsDir() {
   const p = pc();
   if (!p.results_root) return null;
@@ -1127,7 +1139,7 @@ function viewOverview() {
   h += `<div id="ov-latest"><div class="empty">Loading results…</div></div>`;
   h += `<div class="card"><h3>Profile</h3><div class="kv" style="margin-top:6px">
     <span class="k">Steppers</span><span>${esc((p.steppers || []).join(", ") || "–")}</span>
-    <span class="k">Harmonics</span><span>${esc((p.harmonics || []).map(x => "H" + x).join(" ") || "–")}</span>
+    <span class="k">Harmonics</span><span>${esc(hsText(p.harmonics) || "–")}${hsOwn(p) ? `<br><span class="muted">per motor:</span> ${esc(hsOwnText(p))}` : ""}</span>
     <span class="k">Profile saved</span><span>${esc(p.saved || "never")}</span>
     ${p.previous ? `<span class="k">Previous</span><span>saved ${esc(p.previous)} <button class="btn" id="b-restore" style="margin-left:8px;padding:2px 10px" ${runState().busy || runState().printing ? "disabled" : ""} title="swap the current profile with the previous one (again swaps back)">Restore…</button></span>` : ""}
     <span class="k">Correction</span><span>${p.enabled ? "on" : "off"}${Object.entries(p.active || {}).length ? " (" + Object.entries(p.active).map(([n, a]) => `${esc(n)} ${a ? "attached" : "idle"}`).join(", ") + ")" : ""}</span>
@@ -1521,10 +1533,25 @@ function mergeTarget(data, n) {
   const st = data.steppers[n], p = pc();
   if (!(p.speeds || {}).merge || !data.session || (p.sources || {})[n] !== data.session || st.kept || st.split) return null;
   if (!Array.isArray(data.harmonics) || !data.harmonics.every(h => Number.isInteger(h))) return null;
+  // the harmonics this motor was calibrated with (after 0.15.2: per motor; a
+  // report from before: the report's list).  Another list than the motor
+  // has now (harmonics_<stepper> changed since, shorter or longer): no
+  // button - a harmonic it lost cannot be merged, one it gained was never
+  // measured and needs a full calibration
+  // The report's motor_harmonics is the motor's whole list then (with
+  // HARMONICS= more than was calibrated, which is fine); a report without
+  // it can only show a harmonic the motor lost.
+  const hs = calHs(data, n), then = st.motor_harmonics, key = a => a.map(Number).sort((x, y) => x - y).join(",");
+  if (p.motor_harmonics && (Array.isArray(then) ? key(then) !== key(hsOf(p, n)) : !hs.every(h => hsOf(p, n).includes(h)))) return null;
   // the session goes into the command (SOURCE=): only what a G-code
   // parameter carries
   if (!/^[0-9A-Za-z_.-]+$/.test(data.session)) return null;
-  return { stepper: n, axes: ["along", "3d", "auto"].includes(data.axes) ? data.axes : "along", harmonics: data.harmonics, session: data.session };
+  return { stepper: n, axes: ["along", "3d", "auto"].includes(data.axes) ? data.axes : "along", harmonics: hs, session: data.session };
+}
+// a calibration report's harmonics of one motor
+function calHs(data, n) {
+  const own = ((data.steppers || {})[n] || {}).harmonics;
+  return Array.isArray(own) && own.length && own.every(h => Number.isInteger(h)) ? own : data.harmonics;
 }
 function axesWarn(data, n) {
   const r = ((data && data.axes_check) || {})[n];
@@ -1574,7 +1601,8 @@ function viewCalibration(data, n) {
   // rejected_* (report / tables stay empty for readers that would refit it)
   const st0 = data.steppers[n], rej = st0.kept && Array.isArray(st0.rejected_report);
   const st = rej ? Object.assign({}, st0, { report: st0.rejected_report, speeds: st0.rejected_speeds || [], tables: st0.rejected_tables || {}, notes: st0.rejected_notes || {}, interval_checks: st0.rejected_interval_checks || {} }) : st0;
-  const rep = st.report, hs = data.harmonics, C = SERIES();
+  const rep = st.report, hs = calHs(data, n), C = SERIES();
+  const ownHs = hs.length < data.harmonics.length ? ` · ${hsText(hs)} (the harmonics calibrated on this motor)` : "";
   const period = st.period_mm;
   const speeds = uniq(rep.map(r => r.speed)).sort((a, b) => a - b);
   // MERGE=1: an "in-run estimate" is of the rows measured in that run
@@ -1595,7 +1623,7 @@ function viewCalibration(data, n) {
   const ml = metaLine(data);
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
   // first the one curve everybody reads (same look as the verification)
-  h += `<div class="card"><h3>All motor harmonics, before vs after</h3><div class="sub">in-run estimate, skipped points counted as unchanged${st.merged ? ` · only the ${nFresh} speed${nFresh === 1 ? "" : "s"} measured in this run (the carried-over ones are in the detail below)` : ""} · shaded = vibration removed · <b>Verify</b> measures it</div>${onOffChart({ c: { cells: calCurve(fresh) } }, "c", 220, ["before", "after"])}</div>`;
+  h += `<div class="card"><h3>All motor harmonics, before vs after</h3><div class="sub">in-run estimate, skipped points counted as unchanged${esc(ownHs)}${st.merged ? ` · only the ${nFresh} speed${nFresh === 1 ? "" : "s"} measured in this run (the carried-over ones are in the detail below)` : ""} · shaded = vibration removed · <b>Verify</b> measures it</div>${onOffChart({ c: { cells: calCurve(fresh) } }, "c", 220, ["before", "after"])}</div>`;
   let open = false;
   try { open = localStorage.getItem("ps-cal-detail") === "1"; } catch (e) {}
   h += `<details class="adv" data-remember="ps-cal-detail" ${open ? "open" : ""}><summary>Per-harmonic detail: heatmaps, harmonics, correction profile, table</summary>`;
@@ -1666,10 +1694,15 @@ function viewVerify(data, n) {
   const s = verSummary(data)[n], an = armNames(data);
   let h = `<div class="tiles" style="margin-bottom:12px">`;
   const kh = verKpi(s.disp_harm), kb = verKpi(s.disp_band);
+  // a motor with its own harmonics (after 0.15.2, harmonics_<stepper>): the
+  // figure counts them; disp_harm_all is the same with the others
+  const mine = (data.motor_harmonics || {})[n], ka = s.disp_harm_all && verKpi(s.disp_harm_all);
+  const rest = ka && Array.isArray(mine) ? (((data.meta || {}).harmonics) || []).filter(x => !mine.includes(x)) : [];
+  const own = ka && Array.isArray(mine) ? ` (${hsText(mine)})` : "";
   h = axesWarn(data, n) + verNotes(data, n) + h;
   if (kh) {
     const ci = kh.ci && kh.ci[0] != null ? ` · 95 % CI ${pct(kh.ci[0])} … ${pct(kh.ci[1])}` : "";
-    h += tile("Motor vibration change", pct(kh.change), `average over ${kh.lo}–${kh.hi} mm/s: ${fmt(kh.off_um)} → ${fmt(kh.on_um)} µm${ci}`, kh.change < 0);
+    h += tile("Motor vibration change" + own, pct(kh.change), `average over ${kh.lo}–${kh.hi} mm/s: ${fmt(kh.off_um)} → ${fmt(kh.on_um)} µm${ci}${ka ? ` · with ${hsText(rest) || "the other harmonics"}, not corrected on this motor: ${pct(ka.change)}` : ""}`, kh.change < 0);
   }
   if (kb) h += tile("All vibration", pct(kb.change), "≥20 Hz up to the accelerometer band, includes frame resonances", kb.change < 0);
   if (kh) h += tile("Per speed", `${pctRange(kh.worst.change, kh.best.change)}`, `weakest ${kh.worst.speed} mm/s (${fmt(kh.worst.off_um)} → ${fmt(kh.worst.on_um)} µm)${kh.typical != null ? ` · typical ${pct(kh.typical)}` : ""}`, kh.worst.change < 0);
@@ -1685,7 +1718,7 @@ function viewVerify(data, n) {
     return { y: c.change == null ? null : 100 * c.change, lo, hi, faded: unsure,
       tip: `<b>${c.speed} mm/s · ${label}</b><br>${fmt(c.off_um)} → ${fmt(c.on_um)} µm<br>${pct(c.change)} (95 % CI ${lo == null ? "not available (one repeat)" : `${pct(c.ci[0])} … ${pct(c.ci[1])}`})${unsure ? "<br><i>interval includes zero: the repeats do not show which state was lower here</i>" : ""}` }; }) });
   h += `<div class="grid2">
-    <div class="card"><h3>Motor harmonics, ${esc(an[0])} vs ${esc(an[1])}</h3><div class="sub">vibration at the motor's own frequencies · shaded = removed</div>${onOffChart(s, "disp_harm", 230, an)}</div>
+    <div class="card"><h3>Motor harmonics${esc(own)}, ${esc(an[0])} vs ${esc(an[1])}</h3><div class="sub">vibration at the motor's own frequencies${own ? ", the harmonics corrected on this motor" : ""} · shaded = removed</div>${onOffChart(s, "disp_harm", 230, an)}</div>
     <div class="card"><h3>Change, ${esc(an[1])} vs ${esc(an[0])}</h3>
       <div class="sub">lower is better · whiskers = 95 % confidence · faded = interval includes zero, direction uncertain</div>
       ${legend([{ label: "motor harmonics", color: "var(--s1)", sq: true },
@@ -1782,7 +1815,7 @@ function bindView() {
     const hs = b.dataset.hs.split(",").map(Number).filter(h => Number.isInteger(h) && h > 0);
     if (!sp.length || !hs.length) return;
     // GAPS=0: exactly the speeds shown here, nothing added on the way
-    if (await confirmRun("Measure these speeds?", `Measures only <b>${esc(sp.join(", "))} mm/s</b> on ${esc(n)} (about ${Math.max(1, Math.round(sp.length * (((pc().speeds || {}).sec_per_speed || {}).calibration || 30) / 60))} min) and merges them into the current calibration; the other points are kept as they were measured. The printer moves as in a calibration: whole bed clear, all axes homed. Run <b>Verify</b> afterwards.<ul>${NO_CANCEL()}</ul>`, null, "Measure") && stillOk()) {
+    if (await confirmRun("Measure these speeds?", `Measures only <b>${esc(sp.join(", "))} mm/s</b> on ${esc(n)}, ${esc(hsText(hs))} as in that calibration (about ${Math.max(1, Math.round(sp.length * (((pc().speeds || {}).sec_per_speed || {}).calibration || 30) / 60))} min) and merges them into the current calibration; the other points are kept as they were measured. The printer moves as in a calibration: whole bed clear, all axes homed. Run <b>Verify</b> afterwards.<ul>${NO_CANCEL()}</ul>`, null, "Measure") && stillOk()) {
       // the tables changed while the dialog was open (another calibration, a restore)
       if ((pc().sources || {})[n] !== b.dataset.session) { S.cmdError = { cmd: "Not started", msg: `The tables of ${n} no longer come from calibration ${b.dataset.session}` }; setTab("overview"); return; }
       S.log = []; setTab("overview"); gcode(`PHASE_CORRECTION_CALIBRATE STEPPER=${gq(n)} MERGE=1 GAPS=0 SOURCE=${b.dataset.session} SPEEDS=${sp.join(",")} HARMONICS=${hs.join(",")}${b.dataset.axes !== "along" ? ` AXES=${b.dataset.axes}` : ""}`);
@@ -2172,7 +2205,7 @@ const SECRET_RX = [
 ];
 function secretHits(text) { return SECRET_RX.filter(([rx]) => rx.test(text)).map(([, why]) => why); }
 // the plugin's status, field by field: no file paths, no live data
-const STATUS_KEYS = ["version", "enabled", "active", "steppers", "harmonics", "groups", "group_notes", "profile_ok",
+const STATUS_KEYS = ["version", "enabled", "active", "steppers", "harmonics", "motor_harmonics", "groups", "group_notes", "profile_ok",
   "profile_problems", "profile_notes", "profile_error", "forced", "models", "capabilities", "reversed", "saved", "broken",
   "last_run", "tables_id", "tables_id_profile", "checks", "speeds", "settings"];
 function statusSnapshot() {
@@ -2667,6 +2700,12 @@ function viewSettings() {
     <h3 style="margin-top:12px">Vibration test</h3>
     ${fld("vibration_test", `<select data-k="vibration_test">${SET_FIELDS.vibration_test.options.map(o => `<option ${o === d.vibration_test ? "selected" : ""}>${o}</option>`).join("")}</select>`)}
   </div></div></details>`;
+  // read-only: the harmonics are set in printer.cfg (a restart applies them)
+  const pp = pc();
+  if ((pp.harmonics || []).length) h += `<div class="card"><h3>Harmonics</h3><div class="kv" style="margin-top:6px">
+    <span class="k">Corrected</span><span>${esc(hsText(pp.harmonics))} <span class="src cfg">printer.cfg</span> <span class="muted"><code>harmonics</code></span></span>
+    ${pp.motor_harmonics ? leaders(pp).map(n => `<span class="k">${esc(glabel(pp, n))}</span><span>${esc(hsText(hsOf(pp, n)))}${hsOf(pp, n).length < pp.harmonics.length ? ` <span class="src cfg">printer.cfg</span> <span class="muted"><code>harmonics_${esc(n.replace(/ /g, "_"))}</code></span>` : ` <span class="muted">all</span>`}</span>`).join("") : ""}</div>
+    <div class="small muted" style="margin-top:6px">Set in <code>[phase_correction]</code> in printer.cfg; <code>harmonics_&lt;stepper&gt;: 1, 2</code> gives one motor (for a motor group: its first motor) a list of its own, a selection from <code>harmonics</code>. Calibrate that motor again afterwards.</div></div>`;
   const panel = Object.keys(st.values).filter(k => st.sources[k] === "panel");
   if (panel.length) h += `<details class="card" style="padding:8px 14px"><summary>Copy to printer.cfg (optional, ${panel.length} setting${panel.length > 1 ? "s" : ""} from the panel)</summary>
     <div class="small muted" style="margin-top:6px">The panel settings already persist. To keep them in printer.cfg instead, copy these lines into the <code>[phase_correction]</code> section and press <i>Reset all</i> here.</div>
@@ -2906,7 +2945,8 @@ document.getElementById("b-cal").onclick = async () => {
     "from the axis limits); nothing loose on the toolhead</li>" +
     "<li>All axes homed (G28), heaters may stay off</li>" +
     "<li>Z moves to the calibration height first</li>" +
-    "<li>The new profile is saved and enabled when it finishes" + (pc().previous !== undefined ? "; the current one is kept as the previous profile (Restore on the Overview)" : "") + "</li>" + NO_CANCEL() + "</ul>";
+    "<li>The new profile is saved and enabled when it finishes" + (pc().previous !== undefined ? "; the current one is kept as the previous profile (Restore on the Overview)" : "") + "</li>" +
+    (hsOwn(pc()) ? `<li>Harmonics per motor (printer.cfg): <b>${esc(hsOwnText(pc()))}</b>. A harmonic outside a motor's list is not measured on it, and a table it had there is dropped</li>` : "") + NO_CANCEL() + "</ul>";
   const r0 = runState();
   const ver = `<label class="toggle" style="margin:8px 0 4px"><input type="checkbox" id="cal-ver" checked> Verify afterwards (+ about ${estMin("verify")} min, with the verification defaults)</label>`;
   let after = false;
@@ -2933,7 +2973,8 @@ document.getElementById("b-live").onclick = async () => {
   let body = null;
   const check = () => {
     const r = read(body), okv = r.speed >= 5 && r.speed <= 400 && r.strokes >= 2 && r.strokes <= 400;
-    body.querySelector("#lv-note").textContent = !calibrated(r.stepper) ? "No usable calibration for this motor: only the uncorrected vibration is shown (MODE=off)." : "";
+    body.querySelector("#lv-note").textContent = (!calibrated(r.stepper) ? "No usable calibration for this motor: only the uncorrected vibration is shown (MODE=off). " : "") +
+      (hsOwn(p) ? `Harmonics of this motor: ${hsText(hsOf(p, r.stepper))}.` : "");
     document.getElementById("dlg-yes").disabled = !okv;
   };
   const af = accelForm();
@@ -2990,7 +3031,8 @@ document.getElementById("b-verify").onclick = async () => {
   const f = spForm("verify"), af = accelForm(), sw = sweepForm();
   const text = "Measures vibration with phase correction on and off in random order, with the same " +
     "strokes as the calibration. Time and speeds: see <i>Speeds</i> below.<ul>" +
-    "<li>Whole bed clear</li><li>The correction state is restored afterwards</li>" + NO_CANCEL() + "</ul>";
+    "<li>Whole bed clear</li><li>The correction state is restored afterwards</li>" +
+    (hsOwn(pc()) ? `<li>Motor vibration counts each motor's own harmonics: <b>${esc(hsOwnText(pc()))}</b></li>` : "") + NO_CANCEL() + "</ul>";
   const ok = () => sw.on() ? sw.valid() : f.valid();
   if (await confirmRun("Start verification?", text + sw.html + f.html + af.html, el => {
     f.bind(el); af.bind(el);
@@ -3390,8 +3432,13 @@ function hiwSetup() {
   const ok = h => Number.isInteger(h) && h >= 1 && h <= 16;
   let hs = (Array.isArray(p.harmonics) && p.harmonics.length ? p.harmonics : Array.isArray(prof.harmonics) && prof.harmonics.length ? prof.harmonics : inTables.slice().sort((a, b) => a - b)).map(Number).filter(ok);
   hs = uniq(hs).slice(0, 8);
-  const extra = inTables.filter(h => !hs.includes(h));
+  // the motor's own list (harmonics_<stepper>): what the plugin loads
+  const own = Array.isArray((p.motor_harmonics || {})[HIW.motor]) ? p.motor_harmonics[HIW.motor].map(Number) : null;
+  const perMotor = own ? inTables.filter(h => hs.includes(h) && !own.includes(h)) : [];
+  if (own) hs = hs.filter(h => own.includes(h));
+  const extra = inTables.filter(h => !hs.includes(h) && !perMotor.includes(h));
   if (extra.length) notes.push(`${extra.map(h => "H" + h).join(", ")} in the profile ${extra.length > 1 ? "are" : "is"} not in [phase_correction] harmonics: ignored, as the plugin does.`);
+  if (perMotor.length) notes.push(`${perMotor.map(h => "H" + h).join(", ")} in the profile ${perMotor.length > 1 ? "are" : "is"} not in this motor's harmonics (${hsText(own)}, harmonics_<stepper> in printer.cfg): not used, as in the plugin; calibrating this motor drops ${perMotor.length > 1 ? "them" : "it"}.`);
   return { names, entry, tabs, hs, notes };
 }
 function hiwRender() {
@@ -3505,7 +3552,7 @@ function hiwFacts(ps, geo, entry, partners, g) {
   const from = on => on ? `<span class="src cfg">printer.cfg</span>` : `<span class="src">default</span>`;
   row("Electrical period", `<b>${hiwSig(geo.period, 4)} mm</b> of travel = 4 full steps = ${geo.n} microsteps`);
   row("Microstep", `<b>${hiwSig(geo.stepDist * 1000, 4)} µm</b> (1/${hiwSig(geo.usteps, 4)} step) · <span class="muted">${esc(geo.src)}</span>`);
-  row("Harmonics", `${esc(ps.h.map(x => "H" + x).join(" "))} of the electrical angle <span class="muted">(${Array.isArray(p.harmonics) && p.harmonics.length ? "[phase_correction] harmonics" : "from the profile"})</span>`);
+  row("Harmonics", `${esc(ps.h.map(x => "H" + x).join(" "))} of the electrical angle <span class="muted">(${Array.isArray((p.motor_harmonics || {})[HIW.motor]) && p.motor_harmonics[HIW.motor].length < (p.harmonics || []).length ? "this motor's list: [phase_correction] harmonics_&lt;stepper&gt;" : Array.isArray(p.harmonics) && p.harmonics.length ? "[phase_correction] harmonics" : "from the profile"})</span>`);
   row("Ramps in", `${hiwSig(ps.vmin)} → ${hiwSig(ps.vfull)} mm/s ${from(s.speed_min || s.speed_full)} <span class="muted">${s.speed_min && s.speed_full ? "speed_min, speed_full" : "default: 0.625 → 3 Hz electrical (speed_min, speed_full)"}</span>`);
   row("Fades out", ps.vfade1 > ps.vfade0 ? `${hiwSig(ps.vfade0)} → ${hiwSig(ps.vfade1)} mm/s ${from(s.fade)} <span class="muted">${s.fade ? "fade_start, fade_end" : `default: 1.05 → 1.25 × the fastest calibrated speed (${hiwSig(ps.vtop)} mm/s)`}</span>` : `never ${from(s.fade)} <span class="muted">fade_start = fade_end = 0</span>`);
   row("Direction blend", `±${hiwSig(ps.vband)} mm/s around standstill ${from(s.blend_band)} <span class="muted">${s.blend_band ? "blend_band" : "default: 3 Hz electrical"}; outside it only the table of the direction of travel counts</span>`);

@@ -100,7 +100,7 @@ class Shifter:
         self.stepper = cal.pc.steppers[self.member].stepper
         self.dist = self.stepper.get_step_dist()
         self.spp = m.period / self.dist
-        self.steps, self.quality = split.shift_steps(cal.hs, self.spp)
+        self.steps, self.quality = split.shift_steps(cal.hs_of(m), self.spp)
         self.mm = self.steps * self.dist
         # get_mcu_position() follows the toolhead; at a fixed commanded
         # position it changes only with the step offset, which is what a
@@ -205,7 +205,7 @@ class Point:
 
     def __init__(self, cal, m, sh, v, delta):
         self.cal, self.m, self.sh, self.v, self.delta = cal, m, sh, v, delta
-        self.active = [h for h in cal.hs if m.measurable(h, v)]
+        self.active = [h for h in cal.hs_of(m) if m.measurable(h, v)]
 
     def block(self, state, wants, length=None):
         """wants: {sgn: [(c0, c1, kind)]} run at one angle, alternating the
@@ -228,7 +228,7 @@ class Point:
         at held[sgn] = ({h: c0}, {h: c1}).  -> {sgn: [(D, c0, c1, z,
         noise, angle)]}"""
         probes = {h: [0j] + [mag * np.exp(
-            probe_sign(self.cal.hs, h) * 2j * math.pi * k / 3)
+            probe_sign(self.cal.hs_of(self.m), h) * 2j * math.pi * k / 3)
             for k in range(3)] for h in hs}
 
         def cs(s, k):
@@ -467,7 +467,7 @@ def calibrate_group(cal, m, plan):
     cal.info("%s: each motor its own correction (SPLIT=1); %s is moved "
              "alone by %.3f mm (%d microsteps) between the measurements "
              "and back" % (m.label, sh.member, sh.mm, sh.steps))
-    measured = {mb: {(h, d): [] for h in cal.hs for d in (0, 1)}
+    measured = {mb: {(h, d): [] for h in cal.hs_of(m) for d in (0, 1)}
                 for mb in m.members}
     report = []
     mism = []
@@ -476,6 +476,11 @@ def calibrate_group(cal, m, plan):
     done = False
     try:
         for v, delta in plan:
+            if cal.nothing_at(m, v):
+                # no strokes, no solo move; the speed stays in the plan
+                i += 2
+                cal.p_done = getattr(cal, "p_done", 0) + 2
+                continue
             cal.progress(m.name, v, 1, speeds=[p[0] for p in plan])
             both = Point(cal, m, sh, v, delta).measure()
             pc.idle()
@@ -485,7 +490,7 @@ def calibrate_group(cal, m, plan):
                 i += 1
                 d = 1 if sgn > 0 else 0
                 parts, live = [], {}
-                for h in cal.hs:
+                for h in cal.hs_of(m):
                     r = both[sgn].get(h)
                     if r is None:
                         continue
@@ -568,7 +573,7 @@ def calibrate_group(cal, m, plan):
         tables[mb], notes[mb] = models.build(
             cal.model, measured[mb], [v for v, _ in plan], vtop,
             models.low_hold(pc.steppers[mb].fingerprint()),
-            models.failed_from_report(report, cal.hs, mb),
+            models.failed_from_report(report, cal.hs_of(m), mb),
             models.hold_max(m.period))
     points = {mb: sum(len(p) for p in measured[mb].values())
               for mb in m.members}

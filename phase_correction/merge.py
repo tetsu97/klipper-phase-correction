@@ -352,6 +352,23 @@ def entry_of(report, name, source=None, model="table"):
                          "(%s: %s)" % (type(e).__name__, e))
 
 
+def entry_harmonics(report, st):
+    """The harmonics a motor's entry was calibrated with: its own
+    "harmonics" (after 0.15.2: harmonics per motor, harmonics_<stepper>),
+    else the report's - a report from before counts as having calibrated
+    the whole list on every motor.  Raises MergeError."""
+    hs = report.get("harmonics")
+    if "harmonics" not in st:
+        return list(hs)
+    own = st["harmonics"]       # there: a list, null is damage too
+    if not isinstance(own, list) or not own or not all(
+            isinstance(h, int) and not isinstance(h, bool) and h in hs
+            for h in own) or len(set(own)) != len(own):
+        raise MergeError("the motor's \"harmonics\" are not a selection "
+                         "from the report's")
+    return list(own)
+
+
 def _entry_of(report, name, source, model):
     if not isinstance(report, dict) or report.get("type") != "calibration":
         raise MergeError("not a calibration report")
@@ -389,6 +406,7 @@ def _entry_of(report, name, source, model):
                              % (name, k))
         _setup(v, name)
     _setup(st, name)
+    hs = entry_harmonics(report, st)
     check_rows(st.get("report"), speeds, hs,
                (report.get("meta") or {}).get("plugin")
                if isinstance(report.get("meta"), dict) else None)
@@ -461,7 +479,7 @@ def carried_sessions(st, session, new_speeds=(), tol=MERGE_TOL):
 
 def prior_entry(report, name, members, harmonics, period, axes="along",
                 fingerprints=None, frames=None, source=None, new_speeds=(),
-                model="table", chip=None, where=None):
+                model="table", chip=None, where=None, own=None):
     """The stepper's entry of the previous calibration report when new
     points can be merged into it; raises MergeError with the reason.
     members: the motor group now (leader first); harmonics: the ones
@@ -471,12 +489,13 @@ def prior_entry(report, name, members, harmonics, period, axes="along",
     members after the leader; source: the session the tables name;
     new_speeds: this run's (their rows are not carried over); chip,
     where: the accelerometer of this run and its placement (Motor.where),
-    None: not compared."""
+    None: not compared; own: the motor's harmonics now (harmonics_
+    <stepper>; None: any) - HARMONICS= can only select within them."""
     st = entry_of(report, name, source, model)
     try:
         return _prior_entry(report, st, name, members, harmonics, period,
                             axes, fingerprints, frames, new_speeds, chip,
-                            where)
+                            where, own)
     except MergeError:
         raise
     except Exception as e:
@@ -485,8 +504,10 @@ def prior_entry(report, name, members, harmonics, period, axes="along",
 
 
 def _prior_entry(report, st, name, members, harmonics, period, axes,
-                 fingerprints, frames, new_speeds, chip=None, where=None):
-    hs = report["harmonics"]
+                 fingerprints, frames, new_speeds, chip=None, where=None,
+                 own=None):
+    # per motor after 0.15.2; before: the report's list
+    hs = entry_harmonics(report, st)
     if st.get("split"):
         raise MergeError("the tables come from a SPLIT=1 calibration")
     if list(st.get("members") or [name]) != list(members):
@@ -497,6 +518,12 @@ def _prior_entry(report, st, name, members, harmonics, period, axes,
     # with rows of two sessions and tolerances): refused in this version
     then = sorted(hs)
     if then != sorted(harmonics):
+        if own is not None and not set(then) <= set(own):
+            # no HARMONICS= brings back a harmonic the motor no longer has
+            raise MergeError(
+                "it calibrated the harmonics %s on this motor, whose "
+                "harmonics are now %s (harmonics_%s)" % (
+                    then, sorted(own), str(name).replace(" ", "_")))
         raise MergeError("it calibrated the harmonics %s, this run %s: use "
                          "HARMONICS=%s" % (
                              then, sorted(harmonics),

@@ -340,7 +340,8 @@ class CorrectedStepper:
         # a motor group as a whole: a member without its angle (driver
         # reset, reversed) takes the others off too, a lone share of a
         # joint split can add error
-        for m in self.pc.group_of(self.name):
+        # ... and the motors of one JOINT=1 calibration (unit_of)
+        for m in getattr(self.pc, "unit_of", self.pc.group_of)(self.name):
             st = self.pc.steppers.get(m)
             if st is None or st.reference() is None:
                 return False

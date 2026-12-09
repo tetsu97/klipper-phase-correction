@@ -25,9 +25,12 @@ DIRS = (0, 1)
 
 
 class TableStore:
-    def __init__(self, names, harmonics, error=ProfileError):
+    def __init__(self, names, harmonics, error=ProfileError, sets=None):
         self.names = list(names)
         self.harmonics = list(harmonics)
+        # stepper -> the harmonics it may have a table for (the plugin's
+        # motor_harmonics, read at every change); a stepper not in it: all
+        self.sets = sets if sets is not None else {}
         self.error = error             # exception class raised to callers
         self.tables = {n: profiles.empty_tables(self.harmonics)
                        for n in self.names}
@@ -38,6 +41,14 @@ class TableStore:
         self.trim = {}
 
     # queries ---------------------------------------------------------------
+    def own(self, name):
+        """The harmonics of this stepper (harmonics_<stepper>, else all),
+        in the order of the configured ones."""
+        mine = self.sets.get(name)
+        if mine is None:
+            return list(self.harmonics)
+        return [h for h in self.harmonics if h in mine]
+
     def has(self, name=None):
         """Any table of this stepper (or of any stepper)?"""
         names = [name] if name else self.names
@@ -107,6 +118,16 @@ class TableStore:
         cleared."""
         new = {d: {h: list(tables.get(d, {}).get(h, []))
                    for h in self.harmonics} for d in DIRS}
+        # a harmonic outside the motor's own list never gets a table: an
+        # empty table is what switches it off for this motor
+        own = self.own(name)
+        out = sorted(h for h in self.harmonics if h not in own and any(
+            new[d][h] for d in DIRS))
+        if out:
+            raise self.error("%s: no table for %s - not in this motor's "
+                             "harmonics (%s)" % (
+                                 name, ", ".join("H%d" % h for h in out),
+                                 ", ".join("%d" % h for h in own)))
         try:
             for d in DIRS:
                 for h in self.harmonics:
@@ -149,8 +170,9 @@ class TableStore:
         """Speed-independent correction {h: complex rad} on both directions
         (identification probes); provenance unchanged."""
         t = {}
+        own = self.own(name)
         for h in self.harmonics:
-            c = cs.get(h, 0j)
+            c = cs.get(h, 0j) if h in own else 0j
             t[h] = [(0.0, abs(c), cmath.phase(c))] if c else []
         self.replace(name, {d: t for d in DIRS})
 
@@ -190,14 +212,23 @@ def refit(store, report, model, names):
 def _refit(store, report, model, names):
     """A motor group's entry (key = leader, "members", "member_frames")
     refits every member the caller asked for."""
-    harmonics = store.harmonics
-    hs = [h for h in report["harmonics"] if h in harmonics]
     out, notes = {}, {}
     for leader, st in (report.get("steppers") or {}).items():
         members = st.get("members") or [leader]
         todo = [n for n in members if n in names]
         if not todo:
             continue
+        # the harmonics this motor was calibrated with (a report from
+        # up to 0.15.2: the report's list), as far as it still has them
+        own = store.own(todo[0])
+        if any(store.own(n) != own for n in todo):
+            raise ProfileError("%s: the motors of the group have different "
+                               "harmonics" % groups.label(members))
+        hs = [h for h in report_harmonics(report, st) if h in own]
+        if not hs:
+            raise ProfileError(
+                "%s: the report has none of this motor's harmonics (%s)"
+                % (groups.label(members), ", ".join("%d" % h for h in own)))
         if st.get("kept"):
             # nothing usable was measured (with MERGE=1: no new point):
             # its rows are the failed attempt, not the tables in use
@@ -246,8 +277,43 @@ def _refit(store, report, model, names):
     return out, notes
 
 
+def _same_frame(a, b):
+    """Two provenance "group" entries describe the same group, frame and
+    (where the tables depend on it: frames leader / joint) angle offset."""
+    if not a and not b:
+        return True
+    if not a or not b:
+        return False
+    if any(a.get(k) != b.get(k) for k in ("members", "leader", "frame",
+                                          "rel")):
+        return False
+    if a.get("frame") not in ("leader", "joint"):
+        return True
+    x, y = a.get("offset"), b.get("offset")
+    if x is None or y is None:
+        return x is None and y is None
+    return abs(x - y) <= 1e-6
+
+
+def report_harmonics(report, st):
+    """The harmonics one motor's entry of a calibration report was
+    calibrated with: its own "harmonics" (after 0.15.2, harmonics per
+    motor), else the report's."""
+    if not isinstance(st, dict) or "harmonics" not in st:
+        return list(report["harmonics"])
+    hs = st["harmonics"]        # there: a list, null is damage too
+    # there and not a selection from the report's: damage.  Read as "all
+    # of them" it would clear tables the calibration never measured
+    if not isinstance(hs, list) or not hs or len(set(hs)) != len(hs) \
+            or not all(isinstance(h, int) and not isinstance(h, bool)
+                       and h in report["harmonics"] for h in hs):
+        raise ProfileError("the report's \"harmonics\" of a motor are not a "
+                           "selection from the report's harmonics")
+    return list(hs)
+
+
 def _refit_one(store, report, model, n, hs, mine, nt, fp, group):
-    harmonics = store.harmonics
+    harmonics = store.own(n)
     # harmonics this report did not calibrate keep their tables, but
     # only if they were measured on the same driver setup: the refitted
     # motor gets the report's fingerprint
@@ -262,6 +328,19 @@ def _refit_one(store, report, model, n, hs, mine, nt, fp, group):
                 "these harmonics come from another driver setup - "
                 "refit from a report with all harmonics"
                 % (n, ", ".join("H%d" % h for h in kept)))
+        # ... and, for a motor that applies its group's tables turned by
+        # the angle to the leader, at the same angle: the refitted motor
+        # gets the report's group entry, which the kept tables would then
+        # be checked against
+        old = (store.provenance[n] or {}).get("group")
+        if not _same_frame(old, group):
+            raise ProfileError(
+                "%s: the report has no %s, and the current tables of "
+                "these harmonics were made at another angle between the "
+                "motors of the group (offset %s rad, the report's %s) - "
+                "refit from a report with all harmonics"
+                % (n, ", ".join("H%d" % h for h in kept),
+                   (old or {}).get("offset"), (group or {}).get("offset")))
     tables = {d: {h: ([] if h in hs else list(store.tables[n][d][h]))
                   for h in harmonics} for d in DIRS}
     for d in DIRS:
@@ -269,6 +348,10 @@ def _refit_one(store, report, model, n, hs, mine, nt, fp, group):
             tables[d][h] = profiles.validate_points(mine[d][h],
                                                     "%s H%d" % (n, h))
     profiles.check_limits(tables, harmonics, n)
+    # every configured harmonic has an entry (the profile writer and the
+    # store read them all); outside the motor's list: empty
+    tables = {d: {h: tables[d].get(h, []) for h in store.harmonics}
+              for d in DIRS}
     prov = {"fingerprint": fp or None,
             "calibrated": (report.get("meta") or {}).get("time"),
             "model": model, "source": report.get("session")}

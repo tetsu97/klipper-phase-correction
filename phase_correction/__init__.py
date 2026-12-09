@@ -18,6 +18,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import importlib
 import importlib.util
+import json
 import logging
 import os
 import time
@@ -70,6 +71,17 @@ class PhaseCorrection:
                 len(set(self.harmonics)) != len(self.harmonics):
             raise config.error("phase_correction: harmonics: up to %d distinct "
                                "values 1..16" % MAXH)
+        # per motor, e.g. harmonics_stepper_y: 1, 2 (issue #35: H4 helps
+        # one motor and not the other).  A selection from `harmonics` (the
+        # C helper's slots and the tables are set up from that list); for
+        # a motor group it is given for the leader and holds for the whole
+        # group (checked at connect, when the groups are known)
+        self.harmonics_cfg = self._motor_harmonics_cfg(config)
+        # stepper -> its harmonics, in the order of `harmonics`; changed
+        # in place (the table store reads it)
+        self.motor_harmonics = {
+            n: list(self.harmonics_cfg.get(n, self.harmonics))
+            for n in self.names}
         self.speed_min = config.getfloat("speed_min", None, minval=0.0)
         self.speed_full = config.getfloat("speed_full", None, minval=0.0)
         self.fade_start = config.getfloat("fade_start", None, minval=0.0)
@@ -215,7 +227,8 @@ class PhaseCorrection:
         self.steppers = {}
         # the live tables and their provenance (tables.py)
         self.store = tables.TableStore(self.names, self.harmonics,
-                                       self.printer.command_error)
+                                       self.printer.command_error,
+                                       self.motor_harmonics)
         self.store.push = self._push
         self.profile = None           # last loaded/saved profile dict
         self.profile_error = None     # why the profile could not be loaded
@@ -249,6 +262,13 @@ class PhaseCorrection:
         # stepper -> (harmonics, entry) of the profile it was loaded from:
         # the source of the left-out tables a SAVE keeps
         self._profile_src = {}
+        # stepper -> harmonics the profile has a table for that the
+        # motor's own list leaves out (harmonics_<stepper>): not loaded
+        self._profile_unused = {}
+        # stepper -> (calibrated, source) its tables had when the profile
+        # was loaded / saved: tables of another calibration are not "the
+        # loaded ones", however equal their points are
+        self._profile_key = {}
         self.has_numpy = importlib.util.find_spec("numpy") is not None
         self.caps = {}                # stepper -> {capability: bool}
         self.printer.register_event_handler("klippy:connect", self._connect)
@@ -300,6 +320,71 @@ class PhaseCorrection:
         gcode.register_command("PHASE_CORRECTION_SETTINGS",
                                self.cmd_SETTINGS,
                                desc=self.cmd_SETTINGS_help)
+
+    # harmonics per motor ---------------------------------------------------
+    def _motor_harmonics_cfg(self, config):
+        """{stepper: [harmonics]} of the harmonics_<stepper> options (a
+        stepper without one is not in it)."""
+        out, known = {}, set()
+        for n in self.names:
+            keys = ("harmonics_" + n.replace(" ", "_"), "harmonics_" + n)
+            known.update(keys)
+            for key in keys:
+                v = config.get(key, None)
+                if v is None:
+                    continue
+                try:
+                    hs = [int(h) for h in v.split(",") if h.strip()]
+                except ValueError:
+                    raise config.error("phase_correction: %s must be "
+                                       "integers" % key)
+                if not hs or len(set(hs)) != len(hs):
+                    raise config.error(
+                        "phase_correction: %s: a list of distinct harmonics "
+                        "(leave the option out for all of them)" % key)
+                bad = [h for h in hs if h not in self.harmonics]
+                if bad:
+                    raise config.error(
+                        "phase_correction: %s: %s %s not in harmonics (%s) "
+                        "- a motor's list selects from it, add %s there"
+                        % (key, ", ".join("H%d" % h for h in bad),
+                           "are" if len(bad) > 1 else "is",
+                           ", ".join("%d" % h for h in self.harmonics),
+                           "them" if len(bad) > 1 else "it"))
+                out[n] = [h for h in self.harmonics if h in hs]
+                break
+        # an option for a stepper that is not corrected: say so (Klipper
+        # itself would only call the option invalid)
+        prefixed = getattr(config, "get_prefix_options", None)
+        for key in (prefixed("harmonics_") if prefixed else ()):
+            if key not in known:
+                raise config.error(
+                    "phase_correction: %s: no stepper %s in steppers (%s)"
+                    % (key, key[len("harmonics_"):], ", ".join(self.names)))
+        return out
+
+    def _group_harmonics(self):
+        """After the motor groups are known: a group has one list, its
+        leader's (the motors of a group get one calibration)."""
+        for g in self.groups:
+            for mb in g[1:]:
+                if mb in self.harmonics_cfg:
+                    raise self.printer.config_error(
+                        "phase_correction: harmonics_%s: %s turns together "
+                        "with %s and is calibrated with it - one list for "
+                        "the group, set harmonics_%s instead"
+                        % (mb.replace(" ", "_"), mb, g[0],
+                           g[0].replace(" ", "_")))
+            for mb in g:
+                self.motor_harmonics[mb] = list(self.motor_harmonics[g[0]])
+
+    def harmonics_of(self, name):
+        """The harmonics corrected on this stepper (harmonics, or its
+        group's harmonics_<leader>)."""
+        return list(self.motor_harmonics.get(name, self.harmonics))
+
+    def harmonics_text(self, name):
+        return ", ".join("H%d" % h for h in self.harmonics_of(name))
 
     # measurement settings (printer.cfg + web panel overrides) -------------
     def apply_settings(self):
@@ -511,6 +596,7 @@ class PhaseCorrection:
         self._orig_check_windows = orig_check
         self.mq.check_step_generation_scan_windows = check_windows
         self._find_groups()
+        self._group_harmonics()
         if self.link_guard_on:
             try:
                 self.guard = linkguard.LinkGuard(self, self.link_budget)
@@ -887,7 +973,7 @@ class PhaseCorrection:
         the others carry theirs."""
         return all(self.store.has(n) and (
             self.forced or n not in self.profile_problems)
-            for n in self.group_of(name))
+            for n in self.unit_of(name))
 
     def is_active(self, name):
         if self.broken:
@@ -1049,6 +1135,15 @@ class PhaseCorrection:
         problems, notes = {}, {}
         for n in self.names:
             if not self.store.has(n):
+                # every table of the profile left out by the motor's list
+                un = self._unused_note(n)
+                if un:
+                    notes[n] = un
+                # ... of a JOINT=1 calibration: a problem like its
+                # partners', not only a note
+                jp = self._joint_problems(n)
+                if jp:
+                    problems[n] = jp
                 continue
             saved = (self.store.provenance[n] or {}).get("fingerprint")
             if not saved:
@@ -1062,10 +1157,10 @@ class PhaseCorrection:
             # sample of the setup
             d = list(self.driver_diffs.get(n, ()))
             gp, gn = self._group_problems(n)
-            d += gp
+            d += gp + self._joint_problems(n)
             if d:
                 problems[n] = d
-            gn = gn + self._stale_note(n)
+            gn = gn + self._stale_note(n) + self._unused_note(n)
             if gn:
                 notes[n] = gn
         self.profile_problems = problems
@@ -1083,6 +1178,132 @@ class PhaseCorrection:
                 continue
             parts += ["%s: %s" % (n, t) for t in notes]
         return "; ".join(parts)
+
+    def _unused_note(self, n):
+        """[note] when the profile has tables of n for harmonics its own
+        list leaves out: they are not loaded.  While its tables are the
+        loaded ones a save keeps them in the file (profiles.keep_left_out),
+        the next calibration of the motor drops them."""
+        hs = self._profile_unused.get(n)
+        if not hs or not self._as_loaded(n):
+            return []
+        return ["the profile's %s table%s not used (harmonics_%s: %s); "
+                "calibrating this motor drops %s" % (
+                    ", ".join("H%d" % h for h in hs),
+                    "s are" if len(hs) > 1 else " is",
+                    self.group_of(n)[0].replace(" ", "_"),
+                    ", ".join("%d" % h for h in self.harmonics_of(n)),
+                    "them" if len(hs) > 1 else "it")]
+
+    # Lists per motor (harmonics_<stepper>) and tables of a JOINT=1
+    # calibration do not mix: a harmonic solved over the motors together
+    # is shared between them, and a motor's list would take or leave one
+    # share.  While any list is configured, joint tables are off and
+    # nothing writes them (calibration, REFIT, TRIM, file arms; a save
+    # keeps their entries as loaded): without the lists the profile is
+    # the one from before.
+    JOINT_MIX = ("harmonics_<stepper> cannot be combined with tables from a "
+                 "JOINT=1 calibration: remove the override, or recalibrate "
+                 "without JOINT")
+
+    def _entry_now(self, n):
+        """n's provenance; for a motor whose tables the profile has and
+        its own list leaves out entirely: the profile's entry."""
+        prov = self.store.provenance.get(n)
+        if prov is None and self._as_loaded(n):
+            prov = self._profile_src.get(n, (None, None))[1]
+        return prov if isinstance(prov, dict) else None
+
+    def _joint_problems(self, n):
+        """[problem] for joint tables while a list per motor is configured
+        (any, whose ever)."""
+        if self.harmonics_cfg and profiles.is_joint(
+                self._entry_now(n)) is not None:
+            return [self.JOINT_MIX]
+        return []
+
+    def joint_mix(self, names):
+        """Why a command must not measure for or change these steppers'
+        tables (joint tables, a list per motor configured), or None."""
+        bad = [n for n in names if self._joint_problems(n)]
+        if not bad:
+            return None
+        return ("%s: %s (PHASE_CORRECTION_CLEAR STEPPER= clears the tables "
+                "of that joint calibration)" % (", ".join(bad),
+                                                self.JOINT_MIX))
+
+    def joint_unit(self, n):
+        """The steppers with tables of the JOINT=1 calibration n's come
+        from (n included), None when n's are of another kind.  By the
+        saved session; joint tables without one count as one calibration.
+        A motor whose joint tables its own list leaves out entirely is
+        of it too (the profile's entry)."""
+        src = profiles.is_joint(self._entry_now(n))
+        if src is None:
+            return None
+        return [o for o in self.names
+                if profiles.is_joint(self._entry_now(o)) == src]
+
+    def joint_write(self, names, joint_hs=None, whole=False):
+        """Why a command must not give these steppers new tables, or
+        None.  Tables of a JOINT=1 calibration are one unit: a harmonic
+        is solved over the motors together, so one motor's tables (or
+        some harmonics) replaced alone leave the others' parts running
+        without theirs.  They are written only as a whole:
+        - joint_hs (a JOINT=1 run with these harmonics): every motor of
+          the unit selected, every harmonic the unit has among them;
+        - whole (one gain for all, TRIM GAIN=): every motor selected;
+        - anything else (a calibration without JOINT=1, REFIT): refused.
+        PHASE_CORRECTION_CLEAR (the whole unit) is the way out."""
+        why = self.joint_mix(names)
+        if why:
+            return why
+        for n in names:
+            unit = self.joint_unit(n)
+            if unit is None:
+                continue
+            others = [o for o in unit if o != n]
+            what = "%s has tables from a JOINT=1 calibration%s" % (
+                n, " with %s" % ", ".join(others) if others else "")
+            fix = ("recalibrate %s with JOINT=1, or PHASE_CORRECTION_CLEAR "
+                   "first" % ("them together" if others else "it"))
+            if joint_hs is None and not whole:
+                return "%s: %s" % (what, fix)
+            missing = [o for o in unit if o not in names]
+            if missing:
+                return "%s, and %s %s not selected: %s" % (
+                    what, ", ".join(missing),
+                    "are" if len(missing) > 1 else "is", fix)
+            if joint_hs is not None:
+                left = [h for h in self.harmonics if h not in joint_hs
+                        and any(self.store.tables[o][d][h]
+                                for o in unit for d in (0, 1))]
+                if left:
+                    return "%s, also for %s, which HARMONICS= leaves out: " \
+                        "%s" % (what, ", ".join("H%d" % h for h in left),
+                                fix.replace("JOINT=1,",
+                                            "JOINT=1 and all harmonics,"))
+        return None
+
+    def unit_of(self, name):
+        """The steppers corrected as a whole or not at all with 'name':
+        its motor group and, for tables of a JOINT=1 calibration, every
+        motor with tables of that calibration (and their groups).  Joint
+        tables without a recorded session count as one calibration."""
+        unit = list(self.group_of(name))
+        todo = list(unit)
+        while todo:
+            n = todo.pop()
+            src = profiles.is_joint(self.store.provenance.get(n))
+            if src is None:
+                continue
+            for o in self.names:
+                if o not in unit and profiles.is_joint(
+                        self.store.provenance.get(o)) == src:
+                    more = [m for m in self.group_of(o) if m not in unit]
+                    unit += more
+                    todo += more
+        return unit
 
     def _stale_note(self, n):
         """[note] when n's H1/H2 tables start at zero (built before 0.12)."""
@@ -1186,7 +1407,7 @@ class PhaseCorrection:
         """Why n's tables are not used: its own problems or those of
         another member of its group (a group is corrected as a whole)."""
         return "; ".join("%s: %s" % (m, ", ".join(self.profile_problems[m]))
-                         for m in self.group_of(n)
+                         for m in self.unit_of(n)
                          if m in self.profile_problems)
 
     def note_text(self):
@@ -1209,7 +1430,8 @@ class PhaseCorrection:
                 return False
             raise ProfileError("no profile %s" % path)
         data = profiles.read(path)
-        parsed, warnings = profiles.parse(data, self.names, self.harmonics)
+        parsed, warnings = profiles.parse(data, self.names, self.harmonics,
+                                          self.motor_harmonics)
         for w in warnings:
             logging.warning("phase_correction: %s", w)
         for n in self.names:
@@ -1265,25 +1487,91 @@ class PhaseCorrection:
         steppers' tables (left-out harmonics, tables_id_profile)."""
         ph = data.get("harmonics")
         src = data.get("steppers") or {}
-        ids = profiles.profile_tables_ids(data, names, self.harmonics)
+        ids = profiles.profile_tables_ids(data, names, self.harmonics,
+                                          self.motor_harmonics)
+        unused = profiles.unused_tables(data, names, self.harmonics,
+                                        self.motor_harmonics)
         for n in names:
+            self._profile_unused.pop(n, None)
+            if n in unused:
+                self._profile_unused[n] = unused[n]
             self._profile_ids.pop(n, None)
             if n in ids:
                 self._profile_ids[n] = ids[n]
             self._profile_src[n] = (ph, src.get(n))
             self._profile_base[n] = profiles.tables_id(self.store.tables[n],
                                                        self.harmonics)
+            self._profile_key[n] = self._prov_key(n)
+
+    def _prov_key(self, n):
+        # the model too: a REFIT of the same report with another model
+        # is another set of tables, also when the points in use are equal
+        p = self.store.provenance.get(n) or {}
+        return (p.get("calibrated"), p.get("source"), p.get("model"))
+
+    def _forget_profile(self, names):
+        """These steppers' tables are no longer the profile's (CLEAR):
+        nothing of the profile's entry - the tables their list leaves
+        out, their calibration - is kept by the next save."""
+        for n in names:
+            for d in (self._profile_ids, self._profile_unused,
+                      self._profile_base, self._profile_key):
+                d.pop(n, None)
+            self._profile_src[n] = (None, None)
+
+    def _as_loaded(self, n):
+        """n's tables are still the ones the profile was loaded (or
+        saved) with: the same points of the same calibration.  A new
+        calibration that happens to give the same points is not (its
+        left-out tables must not be kept under the new source)."""
+        if self.tables_ids().get(n) != self._profile_base.get(n):
+            return False
+        # without any harmonics_<stepper>: the rule as it always was (the
+        # points alone; what it keeps then is a harmonic left out of
+        # `harmonics` for every motor)
+        # Tables of a JOINT=1 calibration always go by the calibration
+        # too: what a save keeps for them is never put under another
+        # calibration's name
+        joint = profiles.is_joint(self.store.provenance.get(n)) is not None \
+            or profiles.is_joint(
+                self._profile_src.get(n, (None, None))[1]) is not None
+        return not (self.harmonics_cfg or joint) or \
+            self._prov_key(n) == self._profile_key.get(n)
 
     def unchanged_profile_ids(self):
         """tables_id_profile of the steppers whose tables are still the
         ones loaded from the profile (a verification put them back)."""
-        ids = self.tables_ids()
         return {n: v for n, v in self._profile_ids.items()
-                if ids.get(n) == self._profile_base.get(n)}
+                if self._as_loaded(n)}
+
+    def status_profile_ids(self):
+        """The status object's tables_id_profile: the reports that carry
+        this id count as measuring the tables in use.  Not for a motor
+        whose own list leaves a table out (harmonics_<stepper>): those
+        reports measured it with that harmonic corrected."""
+        return {n: v for n, v in self.unchanged_profile_ids().items()
+                if n not in self._profile_unused}
 
     def save_profile(self, extra=None):
+        """Write the profile -> its path.  Whatever fails on the way
+        (putting it together included) is a command error and the file
+        stays as it was: the callers answer "profile NOT SAVED", also
+        after a measurement, where an internal error would shut Klipper
+        down with the new tables unsaved."""
+        try:
+            return self._save_profile(extra)
+        except self.printer.command_error:
+            raise
+        except Exception as e:
+            logging.exception("phase_correction: saving the profile")
+            raise self.printer.command_error(
+                "cannot save %s (%s: %s)" % (self.profile_path,
+                                             type(e).__name__, e))
+
+    def _save_profile(self, extra=None):
         data = profiles.build(self.names, self.harmonics, self.store.tables,
-                              self.store.provenance, extra)
+                              self.store.provenance, extra,
+                              self._override_sets())
         unchanged = self.unchanged_profile_ids()
         hs = set()
         for n in unchanged:
@@ -1295,17 +1583,69 @@ class PhaseCorrection:
         loaded = {"harmonics": sorted(hs),
                   "steppers": {n: self._profile_src[n][1]
                                for n in unchanged}}
-        profiles.keep_left_out(data, loaded, unchanged)
+        try:
+            profiles.keep_left_out(data, loaded, unchanged,
+                                   bool(self.harmonics_cfg))
+            self._keep_joint_entries(data)
+        except Exception as e:
+            # whatever a loaded entry can hold: a save that follows a
+            # measurement must end as a command error (the caller says
+            # "profile NOT SAVED" and keeps the report), never as an
+            # internal one
+            logging.exception("phase_correction: profile entries to keep")
+            raise self.printer.command_error(
+                "cannot keep the loaded profile's entries (%s: %s)"
+                % (type(e).__name__, e))
         try:
             # the profile it replaces stays as profile.prev.json
             profiles.backup_previous(self.profile_path, data)
             profiles.write_atomic(self.profile_path, data)
         except ProfileError as e:
             raise self.printer.command_error(str(e))
-        self._remember_profile(data, list(self.names))
+        except Exception as e:
+            # e.g. a RecursionError of the JSON writer on a kept entry:
+            # the file is as it was (written to a temporary one first)
+            logging.exception("phase_correction: writing the profile")
+            raise self.printer.command_error(
+                "cannot write %s (%s: %s)" % (self.profile_path,
+                                              type(e).__name__, e))
+        try:
+            self._remember_profile(data, list(self.names))
+        except Exception:
+            # written; what the next save keeps of it is then nothing
+            logging.exception("phase_correction: reading back the profile")
+            self._forget_profile(self.names)
         self.profile = data
         self.profile_error = None
         return self.profile_path
+
+    def _keep_joint_entries(self, data):
+        """A profile about to be written while a list per motor is
+        configured: the entries of joint tables stay exactly as they
+        were loaded (nothing changes them meanwhile but a CLEAR or a
+        LOAD), the tables a list leaves out included."""
+        if not self.harmonics_cfg:
+            return
+        for n in self.names:
+            entry = self._profile_src.get(n, (None, None))[1]
+            if profiles.is_joint(entry) is None or not self._as_loaded(n):
+                continue
+            keep = json.loads(json.dumps(entry))
+            data["steppers"][n] = keep
+            hs = set(data["harmonics"])
+            tabs = keep.get("tables")
+            for per in (tabs.values() if isinstance(tabs, dict) else ()):
+                for h, pts in (per.items() if isinstance(per, dict)
+                               else ()):
+                    if pts and str(h).isdigit():
+                        hs.add(int(h))
+            data["harmonics"] = sorted(hs)
+
+    def _override_sets(self):
+        """{stepper: its harmonics} of the steppers with a list of their
+        own (their group's harmonics_<leader>)."""
+        return {n: self.harmonics_of(n) for n in self.names
+                if self.group_of(n)[0] in self.harmonics_cfg}
 
     def get_names(self, gcmd):
         """The steppers a command works on; STEPPER= one of a group selects
@@ -1397,6 +1737,8 @@ class PhaseCorrection:
                 line += ", off with its group (%s)" % self.group_problem_text(n)
             if n in self.profile_notes:
                 line += ", note: " + ", ".join(self.profile_notes[n])
+            if self.harmonics_of(n) != self.harmonics:
+                line += ", harmonics %s" % self.harmonics_text(n)
             model = (self.store.provenance[n] or {}).get("model")
             if model:
                 line += ", model %s" % model
@@ -1715,6 +2057,12 @@ class PhaseCorrection:
             raise gcmd.error("SPLIT=1 is not available with JOINT=1 yet")
         if gcmd.get_int("JOINT", 0) and gcmd.get_int("MERGE", 0):
             raise gcmd.error("MERGE=1 is not available with JOINT=1 yet")
+        if gcmd.get_int("JOINT", 0) and self.harmonics_cfg:
+            raise gcmd.error(
+                "JOINT=1 cannot be combined with harmonics_<stepper> (%s): "
+                "remove the override, or calibrate without JOINT" % ", ".join(
+                    "harmonics_%s" % n.replace(" ", "_")
+                    for n in sorted(self.harmonics_cfg)))
         if gcmd.get_int("JOINT", 0):     # experimental joint calibration
             self._measure(gcmd, "joint_calibrate", "JointCalibration")
             return
@@ -1759,6 +2107,12 @@ class PhaseCorrection:
                 if not names:
                     raise gcmd.error("phase correction: no calibrated motor "
                                      "to trim")
+            # joint tables with a list per motor configured: not touched
+            # (RESET=1 only takes a gain away)
+            why = self.joint_write(names, whole=True) \
+                if gain != 1.0 else None
+            if why:
+                raise gcmd.error(why)
             # every motor first: a group changes together or not at all
             for n in names:
                 self.store.check_trim(n, gain)
@@ -2072,6 +2426,11 @@ class PhaseCorrection:
         path = self.resolve_file(gcmd.get("REPORT"))
         names = self.get_names(gcmd)
         outfile = gcmd.get("OUT", None)
+        # tables of a JOINT=1 calibration are not replaced one motor or
+        # some harmonics at a time
+        why = self.joint_write(names)
+        if why:
+            raise gcmd.error("refit: %s" % why)
         try:
             res, notes = tables.refit(self.store, profiles.read(path), model,
                                       names)
@@ -2090,7 +2449,7 @@ class PhaseCorrection:
                 list(res), self.harmonics,
                 {n: t for n, (t, _) in res.items()},
                 {n: p for n, (_, p) in res.items()},
-                {"refit": os.path.basename(path)})
+                {"refit": os.path.basename(path)}, self._override_sets())
             try:
                 profiles.write_atomic(outfile, data)
             except ProfileError as e:
@@ -2115,11 +2474,30 @@ class PhaseCorrection:
     def cmd_CLEAR(self, gcmd):
         self.check_not_printing(gcmd)
         self.idle()
-        for n in self.get_names(gcmd):
+        names = self.get_names(gcmd)
+        # tables of a JOINT=1 calibration go as a whole: every motor of
+        # it (one motor's part alone corrects something else)
+        # ... and their motor groups, and what those belong to: until
+        # nothing more comes in
+        more, todo = [], list(names)
+        while todo:
+            n = todo.pop()
+            for o in self.joint_unit(n) or ():
+                new = [m for m in self.group_of(o)
+                       if m not in names and m not in more]
+                more += new
+                todo += new
+        joint = [n for n in names + more if self.joint_unit(n) is not None]
+        for n in names + more:
             self.store.clear(n)
+        # nothing of a cleared joint entry is kept by the next save
+        self._forget_profile(names + more if self.harmonics_cfg else joint)
         self.check_profile()
         self.idle()
-        gcmd.respond_info("cleared")
+        gcmd.respond_info("cleared" + (
+            " %s, and with %s: %s (tables of the same JOINT=1 calibration)"
+            % (", ".join(names), "them" if len(names) > 1 else "it",
+               ", ".join(more)) if more else ""))
 
     # debug commands ----------------------------------------------------------
     def _dbg_args(self, gcmd):
@@ -2133,8 +2511,9 @@ class PhaseCorrection:
         if dirs is None:
             raise gcmd.error("DIR must be POS, NEG or BOTH")
         h = gcmd.get_int("H")
-        if h not in self.harmonics:
-            raise gcmd.error("H must be one of %s" % self.harmonics)
+        if h not in self.harmonics_of(n):
+            raise gcmd.error("H must be one of %s (the harmonics of %s)"
+                             % (self.harmonics_of(n), n))
         return n, dirs, h
 
     cmd_SET_help = "Debug: constant STEPPER= DIR= H= MAG=<rad> PHA=<rad>"
@@ -2234,6 +2613,9 @@ class PhaseCorrection:
                 "firmware": core.FIRMWARE,
                 "step_history": self.step_history,
                 "kinematics": kin, "harmonics": self.harmonics,
+                # per motor (harmonics_<stepper>; else the list above)
+                "motor_harmonics": {n: self.harmonics_of(n)
+                                    for n in self.names},
                 "steppers": steppers}
 
     def get_status(self, eventtime):
@@ -2247,6 +2629,9 @@ class PhaseCorrection:
                 "active": {n: st.attached for n, st in self.steppers.items()},
                 "steppers": list(self.names),
                 "harmonics": list(self.harmonics),
+                # per stepper: harmonics, or its group's harmonics_<leader>
+                "motor_harmonics": {n: self.harmonics_of(n)
+                                    for n in self.names},
                 "calibrating": self.calibrating,
                 "groups": {g[0]: list(g) for g in self.groups if len(g) > 1},
                 "trim": {n: round(self.trim_gain(n), 4) for n in self.names
@@ -2274,7 +2659,7 @@ class PhaseCorrection:
                 "last_report": self.last_report,
                 "last_run": self.last_run,
                 "tables_id": self.tables_ids(),
-                "tables_id_profile": self.unchanged_profile_ids(),
+                "tables_id_profile": self.status_profile_ids(),
                 # the calibration session each motor's tables come from
                 # (the report MERGE=1 merges into), or None
                 "sources": {n: (self.store.provenance.get(n) or {}).get(

@@ -1173,7 +1173,7 @@ function viewLive(p, done) {
     const frac = pr.total ? (pr.index - 1) / pr.total : 0;
     h += `<div class="row" style="justify-content:space-between"><div><h3>${title} running${cmp ? "" : " · " + esc(stepper)}</h3>
       <div class="sub" style="margin:0">${cmp ? `Run ${pr.index} of ${pr.total} · ${pr.stepper === "warm" ? "warm-up (correction on, not compared)" : `correction <b>${pr.stepper === "off" ? "OFF" : "ON"}</b>`}${mode === "wobblescope" ? " · the test itself runs in Wobblescope" : ""}` : `Point ${pr.index} of ${pr.total} · ${fmt(pr.speed, 0)} mm/s ${pr.dir > 0 ? "→ forward" : "← reverse"}`}${mode === "verification" ? ` · arm <b>${esc(pr.arm || (pr.on ? "on" : "off"))}</b> · repeat ${pr.repeat}/${pr.repeats}` : ""}</div></div>
-      <div style="text-align:right"><div class="big">${pr.eta != null ? fmtTime(pr.eta) : "…"}</div><div class="muted small">remaining · ${fmtTime(pr.elapsed || 0)} elapsed</div></div></div>
+      <div style="text-align:right"><div class="big">${pr.eta != null ? fmtTime(pr.eta) : "…"} <span class="muted small" style="font-weight:normal">remaining</span></div><div class="muted small">${fmtTime(pr.elapsed || 0)} elapsed</div></div></div>
       <div class="progress"><div style="width:${(100 * frac).toFixed(1)}%"></div></div>
       ${mode === "live" ? "" : `<div class="row" style="justify-content:flex-end;margin-top:8px;gap:8px">${canStop() ? `<button class="btn" id="b-run-stop" ${S.stopping ? "disabled" : ""} title="${cmp ? "ends after the running test; the runs so far are compared" : mode === "calibration" ? "ends before the next point; the previous calibration is kept" : "ends before the next point; no report, the correction state is restored"}">${S.stopping ? (cmp ? "Stopping after this test…" : "Stopping after this point…") : cmp ? "Stop after this test" : "Stop after this point"}</button>` : `<span class="muted small">cannot be cancelled otherwise</span>`}<button class="btn crit" id="b-estop" title="Klipper shuts down at once and needs FIRMWARE_RESTART">${S.estopArm ? "Click again: emergency stop" : "Emergency stop"}</button></div>`}`;
   } else {
@@ -2554,7 +2554,7 @@ function speedEditor(key) {
       <div class="row" style="gap:6px">${autoBox(key, isAuto)}${srcBadge(key)}${rstBtn(key)}</div></div>
     ${speedStrip(list, lim, info)}
     <div class="chips" style="margin-top:6px">${chips}</div>
-    ${isAuto ? `<div class="sub" style="margin:6px 0 0">Automatic: electrical ${type === "calibration" ? "25–350 Hz, 12 points" : "25–350 Hz, 8 points"} for this motor. Untick <i>automatic</i> or generate a list to change it.</div>` : `
+    ${isAuto ? `<div class="sub" style="margin:6px 0 0">Automatic: electrical ${type === "calibration" ? "25–350 Hz, 12 points" : "12.5–350 Hz, 10 points"} for this motor. Untick <i>automatic</i> or generate a list to change it.</div>` : `
     <div class="sp-row"><span class="muted">Add</span><input type="number" data-add="${key}" min="1" max="1000" step="1" placeholder="mm/s" ${list.length >= info.maxPoints ? "disabled" : ""}>
       <span class="muted">${list.length}/${info.maxPoints} points</span></div>`}
     <div class="sp-row"><span class="muted">Generate</span><input type="number" data-gen="${key}" data-g="lo" class="nar" min="1" max="1000" value="${esc(g.lo)}"> –

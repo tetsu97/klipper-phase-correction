@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* **Panel:** the running card shows "23:45 remaining" on one line, with
+  the elapsed time below (it wrapped "remaining" to the next line). The
+  automatic verification speeds are described correctly (12.5–350 Hz,
+  10 points; it said 25–350 Hz, 8 points).
+
 ## 0.14.4 (2026-12-08)
 
 * **A calibration of fast speeds only no longer corrects the slow ones.**

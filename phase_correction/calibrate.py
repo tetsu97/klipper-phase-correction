@@ -1440,7 +1440,7 @@ class Calibration(Runner):
             "motor_harmonics": self.own_hs(m),
             "member_frames": {
                 mb: dict(m.group_entry(mb), **(
-                    {"frame": "split", "rel": 1}
+                    {"frame": "split"}
                     if n in self.split_results else {}))
                 for mb in m.members[1:]},
             "speeds": self.plan_speeds(n, plans),
@@ -1539,7 +1539,9 @@ class Calibration(Runner):
                 # each motor its own table: independent of the angle
                 # between them (offset: the one at the calibration, for
                 # information)
-                group.update(frame="split", rel=1)
+                # ("rel": that offset is member - leader, or member +
+                # leader for a pair turning in opposite senses)
+                group.update(frame="split")
             if group:
                 prov["group"] = group
             pc.store.replace(name, {d: {h: (

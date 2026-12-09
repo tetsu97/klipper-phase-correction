@@ -990,7 +990,10 @@ class Runner:
                 # the carriages back where they were, in their old modes;
                 # not when a cleanup step failed to restore a driver (MSLUT)
                 # or the tables: then nothing more moves
-                broken = getattr(self.pc, "broken", None)
+                # ... or a motor was moved alone and its place is not
+                # confirmed (SPLIT=1, split_calibrate.Shifter)
+                broken = getattr(self.pc, "broken", None) or getattr(
+                    self, "hold_carriages", None)
                 if broken:
                     self.idex.restore(move=False)
                     self.info("carriages NOT moved back (%s); their modes "

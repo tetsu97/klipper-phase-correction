@@ -400,8 +400,11 @@ class SplitPlant(unittest.TestCase):
         # the original error is the one raised, and the console says
         # where the member is
         self.assertIn("shutdown", str(cm.exception))
-        self.assertTrue([x for x in msgs if "could not be moved back" in x
-                         and "0.259 mm" in x], msgs)
+        # (the move back was started and not confirmed: last confirmed
+        # out by the shift, not "back")
+        self.assertTrue([x for x in msgs if "was NOT moved back" in x
+                         and "Last confirmed: 85 microsteps (0.259 mm) out"
+                         in x], msgs)
         # the next start says so too (and only once)
         note = split_calibrate.interrupted_note(cal.pc)
         self.assertIn(MEMB, note)
@@ -544,7 +547,16 @@ class SplitPlant(unittest.TestCase):
         cal.pc.steppers[MEMB].stepper.offset += 500 * STEP
         with self.assertRaises(RuntimeError) as cm:
             sh.go(0)
-        self.assertIn("refusing", str(cm.exception))
+        # (500 solo microsteps the drivers never confirmed: stopped
+        # before the size limit is even asked)
+        self.assertIn("the host counts 500 solo microsteps, the drivers "
+                      "confirmed 0", str(cm.exception))
+        self.assertEqual(cal.fm.moves, [])
+        # the size limit itself
+        sh.lost, sh.verified = None, sh.out()   # had they confirmed them
+        with self.assertRaises(RuntimeError) as cm:
+            sh.go(0)
+        self.assertIn("refusing a solo move of", str(cm.exception))
         self.assertEqual(cal.fm.moves, [])
 
     def test_no_refine_with_one_motor_left_out(self):
@@ -579,8 +591,11 @@ class SplitPlant(unittest.TestCase):
         m = motor()
         self.assertIsNone(split_calibrate.check(
             cal, m, {MEMB: ("own", 1)}))
-        self.assertIn("same direction", split_calibrate.check(
+        # a member that turns the other way round: supported
+        # (test_split_opposite.py); an unknown sense is not
+        self.assertIsNone(split_calibrate.check(
             cal, m, {MEMB: ("leader", -1)}))
+        self.assertIn("does not know how", split_calibrate.check(cal, m, {}))
         m3 = measure.Motor(LEAD, St(), np.array([0.0, 1.0, 0.0]),
                            "adxl345", None, [LEAD, MEMB, "stepper_y2"], {})
         self.assertIn("two motors", split_calibrate.check(cal, m3, {}))

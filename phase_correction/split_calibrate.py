@@ -34,6 +34,10 @@ from .measure import FIT_RMS_MAX, SNR_PROBE, displacement_um
 # the angle actually reached may differ from the requested one by this
 # many microsteps (the driver counts whole microsteps)
 SHIFT_TOL_STEPS = 2
+# the solo move must be at least this many times that tolerance, or a
+# driver that ignored it would pass the check
+SHIFT_MIN_TOL = 3
+MIN_MICROSTEPS = 8      # on either motor of the pair
 # written while the member is out, removed when it is back: after a
 # shutdown, the next start says which motor is still out
 MARKER = "split-shift.json"
@@ -57,11 +61,12 @@ def interrupted_note(pc):
         with open(path) as f:
             d = json.load(f)
         text = ("phase_correction: a SPLIT=1 calibration was interrupted "
-                "(%s) while %s was moved alone by %.3f mm - the gantry may "
+                "(%s) while %s was moved alone by %s%.3f mm - the gantry may "
                 "still be out of square by that: home it (with an endstop "
                 "per motor that squares it) or switch the motors off, square "
                 "it as you normally do, and home" % (
                     d.get("time", "?"), d.get("member", "?"),
+                    "up to " if d.get("unconfirmed") else "",
                     float(d.get("mm", 0.0))))
     except (OSError, ValueError, TypeError):
         text = ("phase_correction: a SPLIT=1 calibration was interrupted "
@@ -79,14 +84,49 @@ def check(cal, m, frames):
     if len(m.members) != 2:
         return ("%s: SPLIT=1 supports groups of two motors"
                 % m.label)
-    frame, rel = frames[m.members[1]]
-    if rel != 1:
-        return ("%s: SPLIT=1 needs both motors with the same direction "
-                "sense (dir_pin); %s runs the other way round"
-                % (m.label, m.members[1]))
+    if frames.get(m.members[1], (None, None))[1] not in (1, -1):
+        return ("%s: SPLIT=1 does not know how %s turns against %s"
+                % (m.label, m.members[1], m.name))
     if not getattr(m, "isolated", True):
         return ("%s: SPLIT=1 needs the group to turn on its own (here "
                 "only JOINT=1 measures it)" % m.label)
+    return coarse(cal, m)
+
+
+def coarse(cal, m):
+    """Why the member's microsteps are too coarse for SPLIT=1, or None.
+    The solo move is checked by the driver's microstep counter, to
+    SHIFT_TOL_STEPS microsteps; a move of fewer than SHIFT_MIN_TOL times
+    that cannot be told from no move (microsteps: 1 or 2: the whole shift
+    is within the tolerance)."""
+    try:
+        dist = cal.pc.steppers[m.members[1]].stepper.get_step_dist()
+        lead = cal.pc.steppers[m.name].stepper.get_step_dist()
+        hs = cal.hs_of(m)
+    except AttributeError:
+        return None     # no stepper to ask (offline)
+    # Both motors: the pair's angle is checked within both drivers'
+    # resolution, and with whole or half steps on either that is no
+    # check (a full step of the motor that should stand still is within
+    # it; the counter wraps at +-512)
+    for name, d in ((m.name, lead), (m.members[1], dist)):
+        if m.period / d < 4 * MIN_MICROSTEPS - 1e-6:
+            return ("%s: SPLIT=1 needs microsteps: %d or more on both "
+                    "motors; %s has %g (the solo move is checked by the "
+                    "drivers' microstep counters, which is no check with "
+                    "steps that coarse)" % (
+                        m.label, MIN_MICROSTEPS, name,
+                        round(m.period / d / 4.0, 3)))
+    spp = m.period / dist
+    steps = split.shift_steps(hs, spp)[0]
+    need = SHIFT_MIN_TOL * SHIFT_TOL_STEPS
+    if steps < need:
+        return ("%s: SPLIT=1 needs finer microsteps on %s: the solo move "
+                "would be %d microstep%s, too few for the driver's "
+                "microstep counter to tell it from no move (at least %d; "
+                "microsteps: 8 or more)" % (
+                    m.label, m.members[1], steps, "" if steps == 1 else "s",
+                    need))
     return None
 
 
@@ -97,16 +137,146 @@ class Shifter:
     def __init__(self, cal, m):
         self.cal, self.m = cal, m
         self.member = m.members[1]
+        # +1: the member turns like the leader (their angles differ by a
+        # constant), -1: the other way round (their angles add up to
+        # one) - which of the two the solo move changes (split.py)
+        frames = getattr(m, "frames", None) or {}
+        self.rel = -1 if frames.get(self.member, (None, 1))[1] == -1 else 1
         self.stepper = cal.pc.steppers[self.member].stepper
         self.dist = self.stepper.get_step_dist()
         self.spp = m.period / self.dist
         self.steps, self.quality = split.shift_steps(cal.hs_of(m), self.spp)
         self.mm = self.steps * self.dist
+        why = coarse(cal, m)
+        if why:
+            raise cal.gcmd.error(why)
         # get_mcu_position() follows the toolhead; at a fixed commanded
         # position it changes only with the step offset, which is what a
         # force move changes: the solo steps
         self.cmd0 = self.stepper.get_commanded_position()
         self.base = self.stepper.get_mcu_position(self.cmd0)
+        # Solo microsteps out as the drivers' microstep counters confirmed
+        # them (go()).  A move they did not confirm - the member's counter
+        # did not follow, a counter could not be read, a motor lost its
+        # angle - leaves the real displacement unknown ('lost': why):
+        # nothing moves after that, not the member back by a step count
+        # that may be wrong, not the carriages of an IDEX
+        self.verified = 0
+        self.lost = None
+        # Each driver's counter against where its own steps put it, at
+        # the start of the session: the reference of every later check
+        # (a constant error of a motor's angle reference is in it).  A
+        # motor that loses steps in a stroke both make, or whose driver
+        # is reset, is then off it - whichever of the two it is
+        self.tol = 1024.0 * SHIFT_TOL_STEPS / self.spp
+        try:
+            lspp = m.period / cal.pc.steppers[m.name].stepper.get_step_dist()
+        except Exception:
+            lspp = self.spp
+        self.ltol = 1024.0 * SHIFT_TOL_STEPS / lspp
+        self.start = self._errors()
+        if None in self.start:
+            raise cal.gcmd.error(
+                "%s: the microstep counter or the electrical angle of %s "
+                "cannot be read - SPLIT=1 not started" % (
+                    m.label, self.member if self.start[0] is None
+                    else m.name))
+
+    def _off(self, errs):
+        """Why the counters (member, leader) are not where each motor's
+        own steps since the start put them, or None."""
+        for name, e, e0, tol in (
+                (self.member, errs[0], self.start[0], self.tol),
+                (self.m.name, errs[1], self.start[1], self.ltol)):
+            d = (e - e0 + 512.0) % 1024.0 - 512.0
+            if abs(d) > tol:
+                return ("%s: the driver's microstep counter is %.0f counts "
+                        "from where the motor's steps since the start of "
+                        "this calibration put it (tolerance %.0f) - it "
+                        "lost steps or its driver was reset" % (name, d,
+                                                               tol))
+        return None
+
+    def check(self):
+        """Both motors where their steps put them?  Also with the member
+        back at its start by the host's count: a motor that lost steps
+        in a stroke of both is out of place all the same.  Raises (for
+        good: nothing is installed, an IDEX keeps its carriages)."""
+        if self.lost:
+            raise self.cal.gcmd.error(
+                "%s: %s (last confirmed: %s)" % (
+                    self.member, self.lost, self.where()))
+        errs = self._errors()
+        if None in errs:
+            raise self._lose(
+                "the microstep counter or the electrical angle of %s "
+                "cannot be read" % (
+                    self.member if errs[0] is None else self.m.name))
+        why = self._off(errs)
+        if why:
+            raise self._lose(why)
+
+    def where(self):
+        """The last displacement the drivers confirmed, for the console."""
+        return ("at its start" if not self.verified else
+                "%d microsteps (%.3f mm) out" % (
+                    self.verified, self.verified * self.dist))
+
+    def _errors(self):
+        """(member, leader) counter - predicted, in counts; None for a
+        motor whose counter or angle cannot be read (no exception: a
+        motor without its angle reference has no prediction)."""
+        out = []
+        for name in (self.member, self.m.name):
+            st = self.cal.pc.steppers[name]
+            try:
+                if getattr(st, "reference", lambda: True)() is None:
+                    out.append(None)    # no angle to predict from
+                    continue
+                e = st.mscnt_error()[2]
+                # the read itself can find the driver somewhere else and
+                # drop the reference: the number is then worth nothing
+                if getattr(st, "reference", lambda: True)() is None:
+                    out.append(None)
+                    continue
+                out.append(float(e) if math.isfinite(e) else None)
+            except Exception:
+                logging.exception("phase_correction: MSCNT of %s", name)
+                out.append(None)
+        return out
+
+    def _hold(self, on):
+        """An IDEX keeps its carriages where they are (measure.Runner
+        .end: modes only) while the member is not confirmed at its
+        start."""
+        self.cal.hold_carriages = (
+            "%s was moved alone for SPLIT=1 and the motors are not "
+            "confirmed back at their places" % self.member) if on else None
+
+    def _stop(self, msg):
+        """The error of a solo move that cannot be made.  With the
+        member out there is then no way back either: for good."""
+        if self.verified:
+            return self._lose(msg)
+        return self.cal.gcmd.error(
+            "%s - no solo move (last confirmed: %s %s)" % (
+                msg, self.member, self.where()))
+
+    def _lose(self, why):
+        """The member's place is not confirmed, or it is out and cannot
+        be moved back: stop for good."""
+        self.lost = why
+        self._hold(True)
+        self._marker(True)
+        named = why.startswith((self.member + ":", self.m.name + ":",
+                                self.m.label + ":"))
+        return self.cal.gcmd.error(
+            "%s%s - stopped. Last confirmed: %s %s. It is NOT moved back "
+            "(its real place is not known) and nothing else moves: home "
+            "again (with an endstop per motor that squares the gantry), or "
+            "switch the motors off, square the gantry and home" % (
+                "" if named else self.member + ": ", why, self.member,
+                self.where()))
 
     @property
     def state(self):
@@ -117,7 +287,7 @@ class Shifter:
         return self.stepper.get_mcu_position(self.cmd0) - self.base
 
     def offset(self):
-        off = self.cal.pc.group_offset(self.m.name, self.member, 1)
+        off = self.cal.pc.group_offset(self.m.name, self.member, self.rel)
         if off is None:
             raise self.cal.gcmd.error(
                 "%s: lost the electrical angle while split-calibrating"
@@ -140,6 +310,9 @@ class Shifter:
                 with open(path, "w") as f:
                     json.dump({"member": self.member,
                                "mm": round(self.mm, 6),
+                               # not confirmed by the drivers' counters:
+                               # the real displacement is not known
+                               "unconfirmed": getattr(self, "lost", None),
                                "time": time.strftime("%Y-%m-%d %H:%M:%S")},
                               f)
             elif os.path.exists(path):
@@ -149,38 +322,96 @@ class Shifter:
 
     def go(self, state):
         self.cal.pc.idle()
-        n = (self.steps if state else 0) - self.out()
+        if self.lost:
+            raise self.cal.gcmd.error(
+                "%s: no further solo move (%s; last confirmed: %s)" % (
+                    self.member, self.lost, self.where()))
+        target = self.steps if state else 0
+        if self.out() != self.verified:
+            # the host's step count is not the one the drivers confirmed
+            # (something else moved the motor)
+            raise self._lose(
+                "the host counts %d solo microsteps, the drivers confirmed "
+                "%d" % (self.out(), self.verified))
+        n = target - self.out()
         if n == 0:
             return
         if abs(n) > self.steps + SHIFT_TOL_STEPS:
-            raise self.cal.gcmd.error(
+            raise self._stop(
                 "%s: refusing a solo move of %d microsteps (at most %d) - "
                 "stopped" % (self.member, n, self.steps))
         if not self._enabled():
-            raise self.cal.gcmd.error(
+            raise self._stop(
                 "%s is not powered: cannot move it for SPLIT=1"
                 % self.member)
-        if state:
-            self._marker(True)
+        # both drivers' counters before the move: what counts afterwards
+        # is how they changed (a constant error of a motor's angle
+        # reference - a coarse phase, a fine offset that could not be
+        # read - is in both readings)
+        m0, l0 = self._errors()
+        if m0 is None or l0 is None:
+            raise self._stop(
+                "%s: the microstep counter or the electrical angle of %s "
+                "cannot be read" % (
+                    self.m.label,
+                    self.member if m0 is None else self.m.name))
+        # ... and both must be where their own steps since the start put
+        # them: no move from a place that is not the confirmed one (a
+        # driver that was reset meanwhile counts from somewhere else; a
+        # leader that lost steps in a stroke is off before and after the
+        # solo move alike, a change over the move would not show it).
+        # One check everywhere - here, after the move, at the start and
+        # at the end: against the start's reading, wrapped, and every
+        # mismatch is for good (_lose), also one that reads fine again
+        # later
+        why = self._off((m0, l0))
+        if why:
+            raise self._lose(why)
+        # Not confirmed from here on, until the counters say so: whatever
+        # ends this move early (the move itself, the wait after it) must
+        # find it marked - the host has counted the steps by then, the
+        # driver may not have made them.  The marker file says the same
+        # ("up to" the shift) should Klipper stop here
+        self.lost = ("a solo move of %d microsteps was started and not "
+                     "confirmed" % n)
+        self._hold(True)
+        self._marker(True)
         fm = self.cal.printer.lookup_object("force_move")
         fm.manual_move(self.stepper, n * self.dist, split.SHIFT_SPEED,
                        split.SHIFT_ACCEL)
         self.cal.pc.idle()
+        m1, l1 = self._errors()
+        if m1 is None or l1 is None:
+            raise self._lose(
+                "after a solo move of %d microsteps the microstep counter "
+                "or the electrical angle of %s cannot be read" % (
+                    n, self.member if m1 is None else self.m.name))
         # the driver's own microstep counter (MSCNT) must have followed
         # the steps: a driver that did not shows the whole shift
-        err = self.cal.pc.steppers[self.member].mscnt_error()[2]
-        tol = 1024.0 * SHIFT_TOL_STEPS / self.spp
-        if abs(err) > tol:
-            raise self.cal.gcmd.error(
-                "%s: the driver's microstep counter is %.0f counts off "
-                "after a solo move of %d microsteps (tolerance %.0f) - "
-                "stopped" % (self.member, err, n, tol))
-        if self.out() == 0:
+        why = self._off((m1, l1))
+        if why:
+            raise self._lose(why)
+        if self.out() != target:
+            # the move did not happen on the host's side either (no step
+            # went out): the member is not where the calibration needs
+            # it - nothing may go on as if it were
+            raise self._lose(
+                "a solo move of %d microsteps left the motor at %d instead "
+                "of %d" % (n, self.out(), target))
+        self.verified = target
+        self.lost = None
+        if self.verified == 0:
+            self._hold(False)
             self._marker(False)
+        else:
+            self._marker(True)      # out, by a confirmed distance
 
     def home(self):
-        """Back to the start (also cleanup)."""
+        """Back to the start (also cleanup), and both motors confirmed
+        where their steps put them - before anything is installed and
+        before an IDEX moves its carriages."""
         self.go(0)
+        self.check()
 
 
 def run(cal, m, sh, v, sgn, length, c0, c1, active, kind):
@@ -235,8 +466,10 @@ class Point:
             c0 = {h: held[s][0].get(h, 0j) for h in self.active}
             c1 = {h: held[s][1].get(h, 0j) for h in self.active}
             for h in hs:
-                # the member's sequence turns the other way round
-                c0[h], c1[h] = probes[h][k], np.conj(probes[h][k])
+                # the member's sequence turns the other way round in the
+                # model (split.member_probe: by the pair's sense)
+                c0[h], c1[h] = probes[h][k], split.member_probe(
+                    probes[h][k], self.sh.rel)
             return c0, c1
         runs = {s: [] for s in sgns}
         for state, ks in ((0, range(4)), (1, range(2))):
@@ -415,7 +648,8 @@ def identify(pt, rs, hs, mag):
     out = {}
     for h in hs:
         f = split.fit([(D, c0[h], c1[h], z[h])
-                       for D, c0, c1, z, _, _ in rs], h)
+                       for D, c0, c1, z, _, _ in rs], h,
+                      getattr(pt.sh, "rel", 1))
         c = list(split.corrections(f))
         use = [True, True]
         whys = [None, None]
@@ -466,7 +700,10 @@ def calibrate_group(cal, m, plan):
     sh = Shifter(cal, m)
     cal.info("%s: each motor its own correction (SPLIT=1); %s is moved "
              "alone by %.3f mm (%d microsteps) between the measurements "
-             "and back" % (m.label, sh.member, sh.mm, sh.steps))
+             "and back%s" % (m.label, sh.member, sh.mm, sh.steps,
+                             "" if sh.rel > 0 else
+                             " (the motors turn in opposite senses: the sum "
+                             "of their angles is what the move changes)"))
     measured = {mb: {(h, d): [] for h in cal.hs_of(m) for d in (0, 1)}
                 for mb in m.members}
     report = []
@@ -558,11 +795,21 @@ def calibrate_group(cal, m, plan):
         except Exception:
             out = sh.out() * sh.dist
             try:
-                cal.info(cal._warn(
-                    "%s could not be moved back: it is %.3f mm off its "
-                    "place, so the gantry is out of square by that - home "
-                    "again (with an endstop per motor), or switch the "
-                    "motors off and on" % (sh.member, out)))
+                if sh.lost:
+                    # not by the host's step count: that is what the
+                    # drivers did not confirm
+                    cal.info(cal._warn(
+                        "%s was NOT moved back: %s. Last confirmed: %s; "
+                        "the gantry may be out of square by up to %.3f mm "
+                        "- home again (with an endstop per motor), or "
+                        "switch the motors off, square it and home" % (
+                            sh.member, sh.lost, sh.where(), sh.mm)))
+                else:
+                    cal.info(cal._warn(
+                        "%s could not be moved back: it is %.3f mm off its "
+                        "place, so the gantry is out of square by that - "
+                        "home again (with an endstop per motor), or switch "
+                        "the motors off and on" % (sh.member, out)))
             except Exception:
                 pass
             if done:
@@ -577,7 +824,8 @@ def calibrate_group(cal, m, plan):
             models.hold_max(m.period))
     points = {mb: sum(len(p) for p in measured[mb].values())
               for mb in m.members}
-    info = {"member": sh.member, "shift_mm": round(sh.mm, 6),
+    info = {"member": sh.member, "rel": sh.rel,
+            "shift_mm": round(sh.mm, 6),
             "shift_steps": sh.steps, "shift_quality": round(sh.quality, 3),
             "points": points, "mismatch": sum(mism)}
     cal.info("%s: corrected points per motor: %s" % (m.label, ", ".join(

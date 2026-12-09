@@ -22,7 +22,7 @@
 #   while the offset stays as calibrated.
 # "split" frame (SPLIT=1, split.py): every member has its own table that
 #   cancels its own error, measured at two offsets: independent of the
-#   offset.
+#   offset.  Also for opposite dir_sign (rel -1: the offset is kappa).
 #
 # No klippy or numpy imports: unit-tested offline.
 #

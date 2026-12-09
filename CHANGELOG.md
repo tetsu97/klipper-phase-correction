@@ -117,6 +117,58 @@
   calibration is not verified along: the arm installed the one motor's
   tables from the file next to the other motor's current ones. Verify
   them together (no `STEPPER=`).
+* **`SPLIT=1` for a pair whose motors turn in opposite senses.** Until
+  now `PHASE_CORRECTION_CALIBRATE SPLIT=1` was refused when the second
+  motor of a group has the other direction sense (one `dir_pin`
+  inverted: the two Y motors of a hybrid IDEX, Phoenix MINI `stepper y0`
+  + `stepper y1`). There the second motor's electrical angle runs
+  backwards along the travel, and normal motion keeps the sum of the two
+  angles, not their difference. The split model now covers that: in the
+  first motor's lock-in the second motor's own error and the effect of
+  its correction appear conjugated and turn with −h × that sum,
+  `z = a0 + G0 c0 + conj(a1 + G1 c1) e^(−i h K)`, the same for H1, H2
+  and H4 (no sign that depends on the harmonic). Each motor gets a table
+  in its own angle that cancels its own error (`c = −a / G`), independent
+  of the angle between the motors, and the runtime applies it per motor
+  as before. The two angles of a point differ by the same solo move of
+  the second motor (size and limit unchanged); its probes run with the
+  first motor's sequence, which the conjugation turns into the opposite
+  one. The second motor's microstep counter is checked against its
+  steps after every solo move as before; now both drivers' counters
+  are, each against its own motor's steps since the start of the
+  calibration (what keeps the difference of the two angles, for such a
+  pair their sum, where it was), before and after every solo move and
+  once more at the end, for every pair. The profile's group entry of a split member keeps `rel`
+  (−1 for such a pair; it was always written as 1). Checked in a
+  simulation that adds up each motor's ripple in its own angle sample
+  by sample: the tables found at one angle leave under 2 % at others,
+  and the previous model on the same pair is rejected. Not yet measured
+  on a printer.
+* **`SPLIT=1`: a solo move the drivers do not confirm is not undone
+  by guesswork.** When the second motor's driver did not follow the
+  move out (its microstep counter showed the whole shift), the clean-up
+  moved the motor "back" by the host's step count: 85 microsteps away
+  from where it really was, with `0.000 mm off` on the console, and on
+  an IDEX the carriages were then moved home. Now a move that the
+  counters do not confirm (also: a counter or a motor's electrical
+  angle cannot be read) ends the calibration with the motor left where
+  it is, the carriages of an IDEX not moved, the marker for the next
+  start kept, and an error that names the motor and the last place the
+  drivers confirmed. A move is unconfirmed from the moment it is sent
+  (so also when the move or the wait after it fails), the carriages of
+  an IDEX stay whenever the motor is not confirmed back at its place,
+  and a motor's angle reference is checked again after its counter was
+  read. Before a solo move the motor's counter must be where the last
+  move left it (a driver reset while the motor was out: no move
+  "back"), and a way back that does not arrive at the start ends the
+  calibration instead of going on with the motor out. A motor of the
+  pair that loses steps in a stroke of both (either one, also in the
+  last stroke) is found by its counter and named; nothing is installed
+  then. With whole to
+  quarter steps the counters cannot check a move (the whole shift, or a
+  full step of the motor that should stand still, is within the
+  tolerance): `SPLIT=1` needs `microsteps: 8` or more on both motors
+  and is refused otherwise.
 * **Tables from `JOINT=1` are written and cleared as a whole unit
   only** (this changes 0.15.2). A joint calibration solves each harmonic
   over the motors together; one motor's tables, or some harmonics,

@@ -493,17 +493,48 @@ While it is out, the gantry is that much out of square (like an endstop
 that triggers 0.26 mm later), and the belt between AWD motors is that
 much tighter or looser. Both motors are probed in the same runs; the
 motor is moved back after every point and also when the calibration
-fails; after each move the driver's own microstep counter (MSCNT) is
-checked against the steps, and a solo move larger than the shift is
-refused. If Klipper shuts down while it is out, the console says so at
+fails; before and after each move, and once more at the end before
+anything is installed, the microstep counter (MSCNT) of each of the two
+drivers is checked against that motor's own steps since the start of the
+calibration (a motor that lost steps in a stroke, or whose driver was
+reset, is named), and a solo move larger than the shift is refused. A move the counters do not confirm
+(the driver did not follow, a counter or a motor's angle cannot be read)
+stops the calibration for good: the motor is **not** moved back by a
+step count that may be wrong, on an IDEX the carriages stay where they
+are, and the console names the motor and the last place the drivers
+confirmed; home again, or switch the motors off, square the gantry and
+home. A move counts as unconfirmed from the moment it is sent until the
+counters have been read, so the same holds when the move itself fails;
+and the carriages of an IDEX stay put whenever the motor is not
+confirmed back at its place. Before every solo move the motor's counter
+must still be where the last move left it (a driver that was reset
+meanwhile is not moved "back"), and a way back that does not arrive at
+the start ends the calibration. The counters are no check with coarse
+steps: `SPLIT=1` needs `microsteps: 8` or more on both motors of the
+pair and is refused otherwise. If Klipper shuts down while it is out, the console says so at
 the next start: home again (with an endstop per motor that squares the
 gantry), or switch the motors off, square the gantry as you normally do
 and home.
 
-* Groups of two motors with the same direction sense (`dir_pin`) that turn
-  on their own; a motor that runs the other way round is refused for now,
-  and so is `JOINT=1 SPLIT=1`. Single motors in the same run are
-  calibrated as usual (a run with no pair to split is refused).
+* Groups of two motors that turn on their own, with the same direction
+  sense (`dir_pin`) or with opposite ones; `JOINT=1 SPLIT=1` is refused.
+  Single motors in the same run are calibrated as usual (a run with no
+  pair to split is refused).
+* A pair that turns in opposite senses (one `dir_pin` inverted, both in
+  the same kinematic row: e.g. the two Y motors of a hybrid IDEX). The
+  second motor's electrical angle then runs backwards along the travel,
+  and what normal motion keeps constant is the **sum** of the two
+  angles (of the two drivers' microstep counters), not their difference.
+  The solo move changes that sum, the console says so
+  (`the motors turn in opposite senses`), and the checks after the move
+  read both counters: each against its own steps, then their sum. Seen
+  from the first motor, the second one's part of the vibration, and the
+  effect of its correction, is the complex conjugate and turns with
+  −h × the sum, for every harmonic alike. Each motor still gets a table
+  in its own angle that cancels its own error, so the result holds at
+  any angle as for other pairs, and the correction is applied per motor
+  as always. The profile records the sum as the pair's angle at the
+  calibration (`group.rel: -1`, for information).
 * All harmonics of the group (no `HARMONICS=` that leaves one out; with
   `harmonics_<stepper>` for the group that list is all of them),
   `AXES=along` only, no `WARM=1`, no `REFIT` of the report yet.

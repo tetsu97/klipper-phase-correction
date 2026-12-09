@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.1 (2026-12-09)
 
 * **A calibration point that leaves most of a large vibration is not
   kept** (`little improvement`: more than 3 µm and more than half of the

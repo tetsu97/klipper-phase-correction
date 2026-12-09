@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 (2026-12-09)
 
 * **Tables hold 32 speed points (16 before), so `SPEEDS=` takes up to 31
   speeds (15 before).** Room for speeds added to a calibration later (the

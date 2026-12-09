@@ -71,7 +71,7 @@ be read, it stops too). `--force` skips this check.
 ### A specific release: `--version`
 
 ```bash
-~/klipper-phase-correction/install.sh --version v0.14.4   # that release
+~/klipper-phase-correction/install.sh --version v0.15.0   # that release
 ~/klipper-phase-correction/install.sh --version main      # back to the newest
 ```
 

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+* **A calibration point that leaves most of a large vibration is not
+  kept** (`little improvement`: more than 3 µm and more than half of the
+  vibration left with the correction). The table interpolates there from
+  the neighbouring speeds, and the point is measured once more like one
+  with no improvement. Seen at a frame resonance: with H2 at about 75 Hz
+  (30 mm/s on a 0.8 mm period) the probes fitted a correction the motor
+  does not have, the point was kept at 12.4 → 9.4 µm, and the
+  verification next to it left 2.1 of 7.9 µm, while the other motor, whose
+  point there failed and was interpolated, verified 9.1 → 0.14 µm. Which
+  motor it hit changed from one calibration to the next. No accepted point
+  of 28 other calibrations is affected. A weak low-speed H1 whose longer
+  probe fitted a correction that then failed (no or little improvement)
+  now keeps that reason: the table ramps in from zero there instead of
+  holding a faster speed's correction across it.
+* **Panel:** a verification sweep (`SWEEP=`, one repeat) no longer hides an
+  earlier full verification of the same tables, however many sweeps
+  follow it: the overview stopped asking to verify again after a sweep. The sweep's tile is labelled
+  *sweep*.
+
 ## 0.15.0 (2026-12-09)
 
 * **Tables hold 32 speed points (16 before), so `SPEEDS=` takes up to 31

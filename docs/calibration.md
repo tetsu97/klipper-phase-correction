@@ -185,9 +185,13 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
   * `correction too large` (above 0.06 rad for H1/H2, 0.045 for H4,
     0.015 for H8);
   * `no improvement` (the measured result with the fitted correction was
-    not better than without it).
+    not better than without it);
+  * `little improvement` (more than 3 µm and more than half of the
+    vibration was left with the correction: typical of a frame resonance,
+    where the table does better interpolating from the neighbouring
+    speeds).
 
-  A point rejected as inconsistent or without improvement, with at least
+  A point rejected as inconsistent or with no or little improvement, with at least
   0.5 µm of vibration, is measured once more (`re-measuring H1` in the
   console, `(retry)` when the second run passed, `... twice` when it failed
   again). The second attempt probes around the corrections that already

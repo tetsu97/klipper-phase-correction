@@ -1295,14 +1295,15 @@ async function fillOverview() {
   try {
     const want = leaders(pc());
     // newest report per stepper (a run may cover only some steppers)
-    const latest = async (type, names) => {
+    // all: read every report until each motor has one (else the newest 8)
+    const latest = async (type, names, all) => {
       const out = {};
       const pin = (S.pin || {})[type === "verify" ? "verify" : "calibration"];
       const files = S.files.filter(f => f.filename.startsWith(type + "-"));
       // a report given in the URL comes first, then the newest ones
       files.sort((a, b) => (b.filename === pin) - (a.filename === pin));
       // the newest report per motor; one of the tables in use wins over newer ones of other tables
-      for (const f of files.slice(0, 8)) {
+      for (const f of all ? files : files.slice(0, 8)) {
         if (want.length && want.every(n => out[n] && fits(out[n].data, n) !== false)) break;
         let d; try { d = await loadReport(f.filename); } catch (e) { continue; }
         if (!readable(d)) continue;
@@ -1310,7 +1311,11 @@ async function fillOverview() {
       }
       return out;
     };
-    const [cals, vers] = await Promise.all([latest("calibration", d => Object.keys(d.steppers)), latest("verify", d => Object.keys(verSummary(d)))]);
+    // vers: the newest verification report per motor (shown); vok: the
+    // newest one that counts as verified (a later sweep or other arm
+    // comparison does not undo a verification of the same tables)
+    const [cals, vers, vok] = await Promise.all([latest("calibration", d => Object.keys(d.steppers)), latest("verify", d => Object.keys(verSummary(d))),
+      latest("verify", d => verifies(d) ? Object.keys(verSummary(d)) : [], true)]);
     if (!document.body.contains(el)) return;
     let h = `<div class="tiles" style="margin-bottom:12px">`;
     const names = uniq(Object.keys(vers).concat(Object.keys(cals))).sort();
@@ -1323,7 +1328,7 @@ async function fillOverview() {
       const ci = kh && kh.ci && kh.ci[0] != null ? kh.ci : null;
       const clear = ci ? ci[1] < 0 : kh && kh.change < 0;
       const ciTxt = ci ? ` · 95 % ${pctRange(ci[0], ci[1])}` : "";
-      if (kh && !stale) h += tile(`${n} · ${verifies(vers[n].data) ? "verified" : armNames(vers[n].data).join(" vs ")} ${kh.lo}–${kh.hi} mm/s · ${reportDate(vers[n].file)}`, clear ? pct(kh.change) : ci && ci[0] > 0 ? `higher ${pct(kh.change)}` : `no clear change`,
+      if (kh && !stale) h += tile(`${n} · ${verifies(vers[n].data) ? "verified" : vers[n].data.sweep ? "sweep" : armNames(vers[n].data).join(" vs ")} ${kh.lo}–${kh.hi} mm/s · ${reportDate(vers[n].file)}`, clear ? pct(kh.change) : ci && ci[0] > 0 ? `higher ${pct(kh.change)}` : `no clear change`,
         `motor vibration${ciTxt} · per speed ${pctRange(kh.worst.change, kh.best.change)}${kb ? ` · all vibration ${pct(kb.change)}` : ""}`, clear);
       else if (k) h += tile(`${n} · calibration estimate ${k.lo}–${k.hi} mm/s · ${reportDate(cals[n].file)}`, pct(k.change),
         `weakest ${k.worst.speed} mm/s ${pct(k.worst.change)}${fits(cals[n].data, n) === false ? " · not the tables in use" : ""} · ${stale ? `last verification (${reportDate(vers[n].file)}) measured other tables: verify again` : "not verified yet: press Verify"}`, false);
@@ -1333,7 +1338,7 @@ async function fillOverview() {
     // verified: every motor (group leader) in a fresh off/on verification,
     // on its own or as one of the motors of a verified move
     const done = new Set();
-    for (const [key, v] of Object.entries(vers))
+    for (const [key, v] of Object.entries(vok))
       if (verifies(v.data) && !isStale(v, cals[key], key)) covered(v.data, key).forEach(s => done.add(s));
     const okAll = want.length > 0 && want.every(n => done.has(n));
     if (okAll !== !!S.verified) {

@@ -78,7 +78,7 @@ LOW_RAMP_HARMONICS = (4,)
 # at 30 mm/s from 0.69 to 1.55 um (- direction, only an 80 mm/s point) and
 # 0.75 to 1.80 um (+) in all six verifications.
 FAILED_WHY = ("no improvement", "inconsistent probes", "correction too large",
-              "model does not fit")
+              "model does not fit", "little improvement")
 # A plan that starts above this electrical frequency (40 mm/s at a 0.4 mm
 # period, 80 mm/s at 0.8 mm) measured nothing near the slow speeds: no
 # table is held down from it, every harmonic ramps in from zero (at the

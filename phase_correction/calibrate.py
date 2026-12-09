@@ -52,7 +52,23 @@ from .speeds import CAL_FE, CAL_SEC_PER_SPEED, MAX_SPEEDS
 PROBE_MAG = 0.010      # rad probe amplitude
 SNR_DIST = 3.0
 CAP = models.CAP       # rad per harmonic, others models.CAP_OTHER (.02)
-RETRY_WHY = ("inconsistent probes", "no improvement")
+RETRY_WHY = ("inconsistent probes", "no improvement", "little improvement")
+# An accepted point whose measured residual stays above both of these is
+# not kept ("little improvement"): the table interpolates there from its
+# neighbours instead.  Seen at a frame resonance, where the point's
+# uncorrected displacement is several times its neighbours' and the probes
+# fit a correction the motor does not have.  pc-report PC-HH7Z-X5U4
+# (TinyT 185, H2 resonance near 30 mm/s): X 31 mm/s+ kept 12.35 -> 9.37 um
+# (0.040 rad at -2 deg, neighbours 0.027-0.030 at +17..22 deg) and the
+# verification at 33 mm/s left 2.10 of 7.86 um, Y 31 mm/s failed in the same
+# run and verified 9.12 -> 0.14 um; the next calibration the other way
+# round (Y 29 mm/s+ kept 13.88 -> 9.89 um, Y 30.4 mm/s verified 12.00 ->
+# 5.06; X interpolated, 12.91 -> 0.60).  In 28 other calibrations no
+# accepted point is above both (the largest residual is 2.0 um).
+POOR_FRAC = 0.5        # share of the uncorrected displacement
+# failed after the corrected run was measured (check_refine)
+MEASURED_WHY = ("no improvement", "little improvement")
+POOR_MIN_UM = 3.0      # um
 RETRY_MIN_UM = 0.5     # re-measure a rejected point once if it matters
 # a refine step runs while the residual is above both thresholds; they are
 # low because the mid speeds otherwise stop at c1, 2-4x above what a refine
@@ -402,6 +418,10 @@ class Calibration(Runner):
                 # the measured result with the correction is not better
                 # than no correction: do not keep this point
                 r["ok"], r["why"] = False, "no improvement"
+            elif r["ok"] and displacement_um(r["resid"], h, v, m.period) > max(
+                    POOR_MIN_UM,
+                    POOR_FRAC * displacement_um(r["d"], h, v, m.period)):
+                r["ok"], r["why"] = False, "little improvement"
         return res
 
     def point_warm(self, m, v, sgn, delta, prior):
@@ -880,8 +900,11 @@ class Calibration(Runner):
             return (yield from self.weak_retry(m, v, sgn, res))
         res = yield from self.point_steps(m, v, sgn, delta)
         res = yield from self.weak_retry(m, v, sgn, res)
+        # a failure of weak_retry's long probe is not retried on the short
+        # stroke: it would be judged against the long stroke's baseline
         retry = [h for h, r in res.items()
                  if not r["ok"] and r["why"] in RETRY_WHY
+                 and r.get("weak_retry") != "failed"
                  and displacement_um(r["d"], h, v, m.period) >= RETRY_MIN_UM]
         if not retry:
             return res
@@ -930,6 +953,12 @@ class Calibration(Runner):
             r2 = res2.get(h)
             if r2 is not None and r2["ok"]:
                 r2["weak_retry"] = True
+                res[h] = r2
+            elif r2 is not None and str(r2["why"]).startswith(MEASURED_WHY):
+                # the long probe fitted a correction and its measured result
+                # failed: a failed correction, not a weak signal (the table
+                # ramps in from zero there instead of holding across it)
+                r2["weak_retry"] = "failed"
                 res[h] = r2
             else:
                 res[h]["weak_retry"] = "failed"

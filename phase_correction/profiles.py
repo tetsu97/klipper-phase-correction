@@ -19,7 +19,9 @@ MONOTONIC_LIMIT = 0.9   # sum h*mag < 1 keeps the shifted angle monotonic
 # joint IDEX calibration), it keeps a hand-made or broken table from
 # shifting faster than the motor moves.
 MAX_SPEED_SLOPE = 0.1
-NSPD = 16               # speed points per table (C side: PS_NSPD)
+# 32 since 9. 12. 2026 (16 before; a profile with up to 16 points loads as
+# it is, one with more is refused by an older plugin)
+NSPD = 32               # speed points per table (C side: PS_NSPD)
 DIRS = ((1, "pos"), (0, "neg"))
 
 
@@ -234,6 +236,7 @@ def parse(data, names, harmonics):
                   "adopted": entry.get("adopted"),
                   "model": entry.get("model"),
                   "source": entry.get("source"),
+                  "joint": bool(entry.get("joint")),
                   "present": n in src}
     for n in src:
         if n not in names:
@@ -285,7 +288,9 @@ def build(names, harmonics, tables, provenance, extra=None):
             "adopted": prov.get("adopted"),
             "tables": {dn: {str(h): [list(p) for p in tables[n][d][h]]
                             for h in harmonics} for d, dn in DIRS}}
-        for k in ("model", "source", "group"):   # how they were derived
+        # how they were derived ("joint": no calibration report of its
+        # own kind to refit / merge into; kept across a restart)
+        for k in ("model", "source", "group", "joint"):
             if prov.get(k):
                 steppers[n][k] = prov[k]
     data = {"version": PROFILE_VERSION, "plugin": "phase_correction",

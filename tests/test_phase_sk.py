@@ -3,15 +3,21 @@
 # position, and no jump at the end of a very short move (audit of 0.12.2:
 # a move under 20 us returned the uncorrected position at its end).
 # Skipped without a C compiler.
+import cmath
 import ctypes
 import math
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from _pc import load  # noqa: E402
+
+models = load("models")
 CC = shutil.which("cc") or shutil.which("gcc")
 K = 2 * math.pi / 0.8          # rad per motor mm (0.8 mm electrical period)
 MAG = 0.01                     # mm
@@ -148,6 +154,36 @@ class QueuedMoves(unittest.TestCase):
             lib.phase_sk_set_table(sk, d, 1, 3, v, arr(0.001, 0.003, 0.006),
                                    arr(-0.7, 0.2 * sign, 2.5))
         cls.sk = sk
+
+    def test_full_table(self):
+        # 32 speed points (16 until 9. 12. 2026): every interval and both
+        # ends are found, as models.lookup does; one more is refused and
+        # leaves the table as it was
+        lib = self.lib
+        sk = lib.phase_sk_alloc()
+        lib.phase_sk_attach(sk, lib.harness_inner())
+        lib.phase_sk_set_params(sk, 0.0, 0.0, K, 1.0, 5.0, 0.0, 0.0, 0.0)
+        lib.phase_sk_set_harmonics(sk, 1, (ctypes.c_int * 1)(1))
+        n = 32
+        table = [(10.0 + 7.0 * i, 0.002 + 0.0003 * ((i * 5) % 7),
+                  0.4 * ((i * 3) % 11) - 2.0) for i in range(n)]
+        arr = ctypes.c_double * n
+        cols = [arr(*[p[k] for p in table]) for k in range(3)]
+        for d in (0, 1):
+            self.assertEqual(
+                lib.phase_sk_set_table(sk, d, 0, n, *cols), 0)
+        more = ctypes.c_double * (n + 1)
+        z = more(*range(n + 1))
+        self.assertEqual(lib.phase_sk_set_table(sk, 1, 0, n + 1, z, z, z),
+                         -1)
+        speeds = [6.0, 10.0, 12.0] + [p[0] for p in table[1:]] + [
+            p[0] + 3.5 for p in table] + [400.0]
+        for v in speeds:
+            t = 0.5
+            got = lib.harness_pos(sk, 0.0, 1.0, v, 0.0, t) - v * t
+            c = models.lookup(table, v)
+            want = abs(c) * math.sin(K * v * t + cmath.phase(c))
+            self.assertAlmostEqual(got, want, delta=2e-8, msg=v)
 
     def q(self, moves, idx, t, start=5.0):
         n = len(moves)

@@ -160,21 +160,37 @@ class Warm(unittest.TestCase):
              "why": "weak probe response"},
             {"speed": V, "dir": 1, "h": 8, "G": [9.0, 0.0], "ok": False,
              "why": "inconsistent probes twice"},
+            # taken over by WARM=1 from s0, whose setup is recorded
             {"speed": V, "dir": -1, "h": 1, "G": [7.0, 0.0], "ok": False,
              "why": "weak probe response (previous calibration)",
-             "warm": True}]
+             "warm": True, "probed": "s0"},
+            # the same from a report written before "probed": the origin
+            # is unknown, the point is probed again
+            {"speed": V, "dir": -1, "h": 2, "G": [7.0, 0.0], "ok": False,
+             "why": "weak probe response (previous calibration)",
+             "warm": True},
+            {"speed": 2 * V, "dir": 1, "h": 1, "G": [7.0, 0.0], "ok": True,
+             "why": None, "warm": True}]
         with tempfile.TemporaryDirectory() as d:
             cal.pc.results_dir = d
             cal.pc.store.provenance["stepper_x"] = {"source": "s1"}
             with open(os.path.join(d, "calibration-s1.json"), "w") as f:
-                json.dump({"steppers": {"stepper_x": {"report": entries}}},
-                          f)
+                json.dump({"session": "s1", "steppers": {"stepper_x": {
+                    "report": entries,
+                    "sources": {"s0": {"accel_chip": "adxl345"}}}}}, f)
             p = cal.load_prior()["stepper_x"]
         self.assertEqual(p[(V, 1)][1], 100 + 0j)
         self.assertEqual(p[(V, 1)][2], 50 + 5j)
         self.assertIn("previous calibration", p[(V, 1)][4])
         self.assertNotIn(8, p[(V, 1)])          # probe again: full point
         self.assertIn("previous calibration", p[(V, -1)][1])
+        self.assertNotIn(2, p[(V, -1)])
+        self.assertNotIn((2 * V, 1), p)
+        self.assertEqual(cal.prior_origin["stepper_x"][(V, -1)], {1: "s0"})
+        self.assertEqual(cal.prior_origin["stepper_x"][(V, 1)][1], "s1")
+        # the fixture's own dictionaries, not the class's
+        self.assertEqual(calibrate.Calibration.prior_origin, {})
+        self.assertEqual(calibrate.Calibration.prior_setups, {})
 
     def test_load_prior_refuses_changed_setup(self):
         cal, _, _ = make()

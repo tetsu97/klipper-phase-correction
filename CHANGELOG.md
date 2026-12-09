@@ -2,6 +2,130 @@
 
 ## Unreleased
 
+* **Tables hold 32 speed points (16 before), so `SPEEDS=` takes up to 31
+  speeds (15 before).** Room for speeds added to a calibration later (the
+  two entries below). The default speed lists are unchanged. Saved
+  profiles load as they are; a profile with more than 16 points is
+  refused by an older plugin version (a downgrade needs a recalibration
+  or the previous profile). The C helper is rebuilt by itself at the next
+  Klipper start (about 2 s, as after any update of it), and its table
+  lookup is now a binary search, so longer tables cost no step-generation
+  time. The panel takes the new limit from the plugin's status.
+* **A calibration measures the flagged gaps itself.** Where the interval
+  check finds that "the correction changes fast between 75–90 mm/s (H1−:
+  45°)", the suggested speed in between is now measured in the same
+  run, right after the planned speeds, and the tables are built with it:
+  at most 3 more speeds per motor (the intervals with the most at stake
+  first; a speed the limits refuse takes none of the three), one round,
+  only what fits the 31 speeds, about 30 s each. The console says what is
+  added, the report lists the speeds (`gap_points`, `"gap": true` on the
+  rows). On by default, `GAPS=0` switches it off; also with `MERGE=1`,
+  not in a run with `SPLIT=1` / `JOINT=1`.
+* **Suggested speeds lie inside their interval and replace nothing.** A
+  suggestion is a whole mm/s (0.1 mm/s in a narrow interval) at least 5 %
+  away from both ends of its interval and from every planned speed.
+  Before, 2.6–2.8 mm/s suggested 3, and 100–108 mm/s suggested 104,
+  which `MERGE=1` would have measured in place of both. Two speeds less
+  than about 10 % apart get no suggestion (the note says so). The report
+  stores the speeds (`interval_checks.suggested`, no more than the table
+  has places for); the console note, `SPEEDS=suggested` and the panel use
+  that one list, and check it again before they follow it. The panel no
+  longer computes midpoints of its own for older reports.
+* **`SPEEDS=suggested MERGE=1`** measures the speeds the previous
+  calibration's note asked for ("add 83 to SPEEDS="), per motor. Motors
+  whose report suggests nothing are left out; with no suggestion at all,
+  or when the report of one of the selected motors is missing or damaged
+  (each is checked in full first), the command is refused before
+  anything moves. Panel: a *Measure these
+  speeds* button next to that note in the calibration report, while the
+  motor's tables come from that report (new status field `sources`). It
+  sends `GAPS=0` and the report's `HARMONICS=` / `AXES=`, so the run is
+  exactly the speeds the confirmation shows, and `SOURCE=<session>` (new,
+  with `MERGE=1`): the plugin refuses the command before anything moves
+  if the tables no longer come from that calibration when it runs.
+* **A calibration that fails late keeps the previous one.** The previous
+  tables and on/off state now come back also when the stop, a Klipper
+  shutdown or an error arrives after the last point: before the next
+  motor of the run moves, on the way back (on an IDEX the carriages are
+  moved back there) and in the waits before the profile is saved. One
+  rollback covers all of it, and a wait that fails does not keep it from
+  putting the tables back. Before, a stop during the last stroke of a
+  motor let the next motor's carriages move first, a stop after the last
+  point could still save the new calibration, and an error on the way
+  back left the new tables active after a command that reported a
+  failure.
+* **The calibration report is written before the profile is saved**
+  (`JOINT=1` as before: profile first, then its `joint-*.json`). When
+  the report cannot be written (disk full, read-only results directory):
+  `MERGE=1` fails and the previous tables come back; a calibration
+  without `MERGE=1` keeps and saves its tables as before, now without
+  naming the missing report as their source and with a WARNING that
+  `WARM=1`, `MERGE=1` and `REFIT` cannot work from them (the profile used
+  to name a report that did not exist).
+* **A run that kept the previous calibration (no usable point) can no
+  longer be refitted.** Its report says `"kept": true` with
+  `effective_source`, has no `tables_id` for that motor, and holds what
+  was measured under `rejected_report` / `rejected_speeds` /
+  `rejected_tables` with `report`, `speeds` and `tables` empty, so `REFIT`
+  of this and of older plugin versions refuses it ("no accepted point")
+  instead of installing the discarded attempt. Panel and PNG say *Not
+  installed* and show what the run measured.
+* **Profiles from a `JOINT=1` calibration keep that mark across a
+  restart** (`"joint": true` per stepper); it was only in memory.
+* **`SPEEDS=`: two speeds closer than 0.01 mm/s are refused** (a table
+  stores 0.01 mm/s; both were measured and the table then failed with
+  "speeds must ascend"). Only for the calibration: `VERIFY`, `TRIM` and
+  `CALIBRATE_LUT` take such speeds as before. `WARM=1` no longer starts
+  from rows that were measured with another (or an unrecorded)
+  accelerometer or with a driver setup or group angle outside the
+  tolerances of the live one (checked per row's own session, also for the
+  "weak probe response" rows it would skip without probing; a row that
+  started from an earlier calibration keeps that session as `"probed"`,
+  and the report keeps its setup in `"sources"`; `WARM=1` rows of older
+  reports have no recorded origin and are probed again, and `MERGE=1`
+  refuses to carry such rows, naming the speeds to measure again;
+  `MERGE=1` also refuses to carry a point skipped for want of signal
+  across a change of the accelerometer); a
+  report that is not the
+  one of the session the tables name, or has a damaged row, means a full
+  calibration. A point with a noise of nearly zero in a
+  report no longer overflows its weight.
+* **Panel, profile view:** tables longer than 16 points are no longer cut
+  (it drew the correction and the fade-out from the first 16).
+* **Panel:** a report of a run that installed nothing no longer counts as
+  "the tables in use" for a motor without tables; the report view follows
+  a change of the tables' source (status `sources`). A merged report's
+  in-run numbers and chart, and the PNG's "expected reduction", are of
+  the points measured in that run.
+* **`PHASE_CORRECTION_CALIBRATE SPEEDS=<list> MERGE=1`: re-measure or add
+  some speeds without a full calibration.** Only the given speeds are
+  measured; the other points come from the report of the calibration the
+  current tables were built from, and the tables are rebuilt from all of
+  them by the rules of a full calibration. For the speed the interval
+  check asks for ("the correction changes fast between 75–90 mm/s ...
+  add 83 to SPEEDS=") or a few speeds that verified badly. A previous
+  speed within 5 % of a new one is replaced by it; more than 31 speeds in
+  total are refused before anything moves (the message lists the
+  calibrated speeds). The console says beforehand what is kept, replaced
+  and added. The report is a normal calibration report (`REFIT`, `WARM=1`
+  and the next `MERGE=1` work from it) with a `merged` entry per motor and
+  `carried` on every row (and `sources`: accelerometer, driver setups and
+  group frames per session that measured some of the rows).
+  Refused when the previous report is missing or damaged (also: an
+  accepted correction above the cap of its harmonic, which the `static`
+  model could average into the table), the driver
+  setup of any motor of the group differs from the one recorded for the
+  points that are carried over (each session by itself, also after `SAVE
+  ADOPT=1`), the motor group, the angle
+  between its motors or the electrical period changed, with
+  `JOINT=1` / `SPLIT=1` (now or in the previous calibration) and with
+  other `HARMONICS=`, `AXES=` or `MODEL=` than the previous calibration.
+  The carried-over points were measured at another time: verify
+  afterwards. Downgrade: a plugin version from before this one reads a
+  merged report as one run (one accelerometer, one driver setup); do not
+  use its `WARM=1` on tables from a merged report, calibrate in full. The Calibrate dialog of the panel has no option for it (its
+  speed choice is a range, not single speeds). See
+  [docs/calibration.md](docs/calibration.md#merge1-re-measure-or-add-some-speeds).
 * **Panel:** the running card shows "23:45 remaining" on one line, with
   the elapsed time below (it wrapped "remaining" to the next line). The
   automatic verification speeds are described correctly (12.5–350 Hz,

@@ -19,7 +19,7 @@ class Validate(unittest.TestCase):
                          [20.0, 40.0, 280.0])
         self.assertEqual(settings.validate("verify_speeds", [64, 20.5]),
                          [20.5, 64.0])
-        for bad in ("a,b", [0.5], list(range(1, 17)), [2000]):
+        for bad in ("a,b", [0.5], list(range(1, 33)), [2000]):
             with self.assertRaises(E):
                 settings.validate("calibration_speeds", bad)
 

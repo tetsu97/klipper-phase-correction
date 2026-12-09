@@ -64,7 +64,7 @@ steppers: stepper_x, stepper_y
 #   Z during calibration. Default: [resonance_tester] probe point Z,
 #   else 20.
 #calibration_speeds:
-#   Motor speeds (mm/s, comma separated, at most 15). Default: electrical
+#   Motor speeds (mm/s, comma separated, at most 31). Default: electrical
 #   frequencies 25..350 Hz x electrical period, 12 points (= 20..280 mm/s
 #   for 1.8 deg motors with rotation_distance 40).
 #verify_speeds:

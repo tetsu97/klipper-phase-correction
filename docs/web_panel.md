@@ -178,6 +178,28 @@ below).
 * **Axes check**: a report whose axes check points to a wrong `axes_map`
   shows a warning above the numbers
   ([troubleshooting](troubleshooting.md)).
+* **Between calibration speeds**: a calibration report whose interval
+  check flags speeds shows the note with the suggested speeds. For the
+  calibration in use, *Measure these speeds* next to it measures only
+  those on that motor and merges them into the calibration
+  (`PHASE_CORRECTION_CALIBRATE STEPPER=... MERGE=1 GAPS=0 SOURCE=...
+  SPEEDS=...` with the report's `HARMONICS=` and `AXES=`, after a
+  confirmation; `SOURCE=` is the report's session, so the plugin refuses
+  the command if the tables changed before it runs; see
+  [MERGE=1](calibration.md#merge1-re-measure-or-add-some-speeds)). The
+  speeds are the ones the plugin stored in the report
+  (`interval_checks.suggested`); `GAPS=0` keeps the run to exactly the
+  speeds the dialog shows. The button is there while the motor's tables
+  come from that report (status `sources`), and only for speeds that
+  are safe to add (inside a flagged interval, 5 % from its ends and from
+  every calibrated speed, a free place in the table); a report from
+  before the plugin stored the suggestions shows the intervals without
+  advice. A merged report's tiles, speed count and "before vs after"
+  chart are of the points measured in that run (the detail below shows
+  all); a report of a run that kept the previous calibration says *Not
+  installed* and shows what that run measured. The PNG does the same.
+* **Profile view**: tables with up to 32 speed points (the connected
+  plugin's capacity; 32 for a profile opened without a printer).
 
 Hover (or tap) any mark for exact values. Reports of another format (pre-release
 plugin versions) are not shown; run the command again.

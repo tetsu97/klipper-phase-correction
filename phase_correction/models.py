@@ -29,9 +29,24 @@ import cmath
 import math
 
 MODELS = ("table", "static")
+# The largest correction (rad) a calibration accepts per harmonic; a point
+# above it is rejected as "correction too large" (calibrate.py).  Here
+# because a report's accepted rows are checked against it before they are
+# merged (merge.py): "static" averages the rows, and one damaged row of
+# 0.30 rad, an outlier while the others stood, became a 0.15 rad H1
+# correction over the whole range once two of them were measured again
+# and failed (review 9. 12. 2026).
+CAP = {1: .06, 2: .06, 3: .03, 4: .045, 5: .02, 6: .02, 8: .015}
+CAP_OTHER = .02
+
+
+def cap(h):
+    return CAP.get(h, CAP_OTHER)
+
+
 STATIC_HARMONICS = (1, 2)
 STATIC_OUTLIER = 0.5    # drop points further than 0.5*|mean| from the mean
-NSPD = 16               # = profiles.NSPD (this module is loaded on its own)
+NSPD = 32               # = profiles.NSPD (this module is loaded on its own)
 TAPER = 1.15            # taper to zero at 1.15x the last accepted speed
 # Below the first accepted speed these harmonics hold their lowest value
 # instead of ramping in from zero.  Offline on 8 calibrations (3 printers):
@@ -98,12 +113,18 @@ def low_hold(fingerprint):
         else LOW_HOLD_HARMONICS
 
 
+# G / noise above this counts as this: a noise of 1e-200 in a report (a
+# damaged or hand-edited file; a real one is 1e-4 .. 1 of G) overflowed the
+# square and ended the command after its measurement with an OverflowError
+WEIGHT_SNR_MAX = 1e6
+
+
 def point_weight(G, noise):
     """Inverse variance of a fitted correction c = -d/G: the error of c
     scales with noise / |G|."""
     G = abs(G)
     if noise and noise > 0 and G > 0:
-        return (G / noise) ** 2
+        return min(G / noise, WEIGHT_SNR_MAX) ** 2
     return 1.0
 
 
@@ -362,6 +383,93 @@ def interval_checks(report, period=None):
     return {"intervals": intervals, "dips": dips}
 
 
+# The speeds suggested for a flagged interval, and measured right away by
+# the calibration (GAPS=1, the default): at most this many per motor, the
+# intervals with the most at stake first.
+GAP_MAX = 3
+# A suggested speed must stay this far (relative to itself) from both ends
+# of its interval and from every planned speed.  MERGE=1 replaces a
+# calibrated speed within 5 % of a new one (merge.MERGE_TOL, the same
+# number): a suggestion closer than that to an end of its interval would
+# take out a point that flagged it (100-108 mm/s: 104 would replace both).
+# And the ends are the neighbouring ACCEPTED speeds of one harmonic: a speed
+# planned between them was measured and rejected for it, measuring next to
+# it again gains nothing.  An interval narrower than about 10 % gets no
+# suggestion.
+GAP_TOL = 0.05
+
+
+def _mid(a, b, tol):
+    """The speed suggested for the interval a..b: its middle in whole mm/s
+    when that is inside and clear of both ends, else to 0.1 mm/s (2.6-2.8:
+    2.7, not 3), else None."""
+    mid = a + (b - a) / 2.0     # not (a + b) / 2: the sum can overflow
+    if not math.isfinite(mid):
+        return None
+    for v in (float(round(mid)), round(mid, 1)):
+        if a < v < b and min(v - a, b - v) > tol * v + 1e-9:
+            return v
+    return None
+
+
+def interval_mids(checks, limit=GAP_MAX, speeds=(), tol=GAP_TOL):
+    """The speeds interval_checks() suggests: one inside each flagged
+    interval (_mid), the intervals with the most at stake first; limit: at
+    most so many (None: all); speeds: the plan - no suggestion within tol
+    of one of its speeds.  A stored list (checks["suggested"], written by
+    the calibration with its plan) is not used here: see suggested()."""
+    mids = []
+    for x in sorted(checks["intervals"], key=lambda x: -x["stake_um"]):
+        v = _mid(float(x["from"]), float(x["to"]), tol)
+        if v is None or v in mids or any(
+                abs(s - v) <= tol * v + 1e-9 for s in speeds):
+            continue
+        mids.append(v)
+    return mids if limit is None else mids[:limit]
+
+
+def suggested(checks, speeds=(), room=None, tol=GAP_TOL):
+    """The suggestions of a report's interval checks, ascending: the list
+    the calibration stored ("suggested": what its console note named and
+    the panel offers), for a report without one computed from its
+    intervals.  A stored speed counts only if it still is a safe one:
+    inside a flagged interval, tol away from its ends and from every speed
+    of the plan 'speeds' (a list edited by hand or written by another
+    version must not make MERGE=1 replace calibrated speeds).  room: free
+    places of the plan (None: not limited) - no more than fit."""
+    got = checks.get("suggested")
+    if got is None:
+        got = interval_mids(checks, GAP_MAX, speeds, tol)
+    else:
+        def safe(v):
+            return isinstance(v, (int, float)) and not isinstance(v, bool) \
+                and v > 0 and math.isfinite(v) and any(
+                    float(x["from"]) < v < float(x["to"])
+                    and min(v - float(x["from"]), float(x["to"]) - v)
+                    > tol * v + 1e-9 for x in checks["intervals"]) \
+                and not any(abs(s - v) <= tol * v + 1e-9 for s in speeds)
+        got = [v for v in got if safe(v)][:GAP_MAX]
+    got = sorted(set(float(v) for v in got))
+    return got if room is None else got[:max(0, room)]
+
+
+def gap_speeds(checks, speeds, room, limit=GAP_MAX, tol=GAP_TOL, fits=None):
+    """Suggested speeds to measure on top of the plan 'speeds': at most
+    'limit' and 'room' (free places in the plan), none within tol of a
+    planned speed or of each other.  fits(v): can this speed be measured
+    (speed / travel limits)?  One that cannot does not count against the
+    caps: the next suggestion takes its place.  Ascending."""
+    out = []
+    for v in interval_mids(checks, None, speeds, tol):
+        if len(out) >= min(limit, room):
+            break
+        if any(abs(s - v) <= tol * v + 1e-9 for s in out):
+            continue
+        if fits is None or fits(v):
+            out.append(v)
+    return sorted(out)
+
+
 def interval_note(label, checks):
     """One console line for a motor's interval checks, or None."""
     iv = checks["intervals"]
@@ -370,12 +478,7 @@ def interval_note(label, checks):
     # more than the line holds: those with the most at stake
     iv = sorted(iv, key=lambda x: -x["stake_um"])
     worst = iv[0]
-    mids = []
-    for x in iv:
-        mid = round((x["from"] + x["to"]) / 2.0)
-        if mid not in mids:
-            mids.append(mid)
-    mids = sorted(mids[:3])
+    mids = suggested(checks)
     txt = ", ".join("%g-%g mm/s (H%d%s: %.0f deg%s)" % (
         x["from"], x["to"], x["h"], "+" if x["dir"] > 0 else "-",
         x["dphi_deg"], ", x%.1f" % x["ratio"] if x["ratio"] > 1.5 else "")
@@ -384,11 +487,16 @@ def interval_note(label, checks):
     hz = sorted(set(d["hz"] for d in checks["dips"] if d["hz"]))
     return ("%s: the correction changes fast between %s%s; between these "
             "speeds it is interpolated, not measured%s (largest at stake "
-            "%.2f um). For measured values add %s to SPEEDS=" % (
+            "%.2f um). %s" % (
                 label, txt, " and %d more" % more if more > 0 else "",
                 "; probe response dips near %s Hz" % "/".join(
                     "%.0f" % f for f in hz[:3]) if hz else "",
-                worst["stake_um"], ",".join("%g" % v for v in mids)))
+                worst["stake_um"],
+                "For measured values add %s to SPEEDS=" % ",".join(
+                    "%g" % v for v in mids) if mids else
+                "No speed in between is suggested (the calibration speeds "
+                "there are less than about 10 % apart, or one in between "
+                "was measured and rejected)"))
 
 
 def joint_units(moves):

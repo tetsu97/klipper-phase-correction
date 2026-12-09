@@ -118,7 +118,7 @@ class TableModel(unittest.TestCase):
         t = models.table_model(pts, plan, 90, 1, (1, 2), (), vh)
         self.assertEqual(t[0], (40, 0.008, 3.0))
         # a full table keeps NSPD points: the first one becomes the zero
-        pts = [(150 + 10 * i, c(.01, .2)) for i in range(16)]
+        pts = [(150 + 5 * i, c(.01, .2)) for i in range(models.NSPD)]
         t = models.table_model(pts, [v for v, _ in pts], 300, 1, (1, 2), (),
                                vh)
         self.assertEqual(len(t), models.NSPD)
@@ -200,7 +200,8 @@ class TableModel(unittest.TestCase):
         self.assertEqual(t[0], (10, 0.0, 2.0))
         self.assertEqual(t[1][0], 20)
         # a full table keeps its taper point instead
-        many = [(20 + 10 * i, c(.004, 2.0)) for i in range(15)]
+        many = [(20 + 10 * i, c(.004, 2.0))
+                for i in range(models.NSPD - 1)]
         t = models.table_model(many, [v for v, _ in many], 400, 4, (1, 2))
         self.assertEqual(len(t), models.NSPD)
         self.assertEqual(t[0][0], 20)

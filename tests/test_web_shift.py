@@ -324,6 +324,34 @@ class WebShift(unittest.TestCase):
             exact, _ = self.compare([{"c": c, "q": q}], js)
             self.assertTrue(any(got["shift"]))
 
+    def test_table_sizes(self):
+        # 16 knots (the table size until 9. 12. 2026), 17 and the full 32
+        # are all used; the viewer cut tables at 16 and drew the correction
+        # and the fade-out from the cut one.  Without a connected plugin
+        # (this harness, a profile opened offline) the capacity is 32
+        def table(n):
+            return {"pos": {"1": [[10.0 + 5.0 * i, 0.004 + 0.0002 * (i % 5),
+                                   0.1 * i] for i in range(n)]}}
+        # just below the last knot of each table
+        sets = [{"model": [table(n), [1], 0.8, 1, {}],
+                 "q": [[0.13, 10.0 + 5.0 * (n - 1) - 2.0]]}
+                for n in (16, 17, 32, 33)]
+        # the first 16 knots of the 32: its fade-out ends below that speed
+        sets.append({"model": [table(16), [1], 0.8, 1, {}],
+                     "q": sets[2]["q"]})
+        js = run_js(sets)["sets"]
+        for i in range(3):
+            self.assertEqual(js[i]["bad"], [], i)
+            self.assertNotEqual(js[i]["shift"][0], 0.0, i)
+        self.assertEqual(js[4]["shift"][0], 0.0)
+        self.assertNotEqual(js[2]["params"], js[4]["params"])  # the fade
+        self.assertEqual(js[3]["bad"], ["33 speed points in a table (the "
+                                        "plugin takes 32)"])
+        for n in (16, 17, 32):
+            profiles.validate_points(table(n)["pos"]["1"])
+        with self.assertRaises(profiles.ProfileError):
+            profiles.validate_points(table(33)["pos"]["1"])
+
     def test_refused_points_are_reported(self):
         tables = {"pos": {"1": [[20.0, 0.01, 0.0], [10.0, 0.01, 0.0],
                                 [30.0, -1.0, 0.0], [40.0, 0.01, 0.5]]}}

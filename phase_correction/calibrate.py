@@ -32,6 +32,8 @@ import time
 
 import numpy as np
 
+from . import groups
+from . import merge
 from . import metrics
 from . import models
 from .actuators import has_field
@@ -45,11 +47,11 @@ from .measure import (
     parse_speeds,
     project,
     response_axis)
-from .speeds import CAL_FE, CAL_SEC_PER_SPEED
+from .speeds import CAL_FE, CAL_SEC_PER_SPEED, MAX_SPEEDS
 
 PROBE_MAG = 0.010      # rad probe amplitude
 SNR_DIST = 3.0
-CAP = {1: .06, 2: .06, 3: .03, 4: .045, 5: .02, 6: .02, 8: .015}
+CAP = models.CAP       # rad per harmonic, others models.CAP_OTHER (.02)
 RETRY_WHY = ("inconsistent probes", "no improvement")
 RETRY_MIN_UM = 0.5     # re-measure a rejected point once if it matters
 # a refine step runs while the residual is above both thresholds; they are
@@ -104,9 +106,35 @@ def high_plan_note(m, speeds, current=None):
 
 
 class Calibration(Runner):
+    merges = {}     # MERGE=1 (load_merge); empty: a normal calibration
+    gaps = False    # GAPS=1: measure the flagged gaps in the same run
+    gap_points = {}     # leader -> speeds added that way
+    suggested = None    # SPEEDS=suggested: leader -> speeds
+    # the tables and the correction state before the run, until the result
+    # is final (measure_motors .. finish): rollback() puts them back, once
+    saved = flags = None
+    rolled = False
+    # WARM=1 (prior_points): leader -> {(speed, dir): {h: session that
+    # probed the reused response}}, leader -> {session: its setup}
+    prior_origin = {}
+    prior_setups = {}
+
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
-        self.given_speeds = parse_speeds(gcmd, "SPEEDS", self.cfg["speeds"])
+        suggest = (gcmd.get("SPEEDS", None)
+                   or "").strip().lower() == "suggested"
+        if suggest:
+            # the speeds the previous calibration's interval check asks
+            # for, per motor (load_suggested, below)
+            if not gcmd.get_int("MERGE", 0):
+                raise gcmd.error("SPEEDS=suggested needs MERGE=1 (the "
+                                 "suggested speeds are merged into the "
+                                 "current calibration)")
+            self.given_speeds = None
+        else:
+            # table=True: the speeds become table points (0.01 mm/s)
+            self.given_speeds = parse_speeds(gcmd, "SPEEDS",
+                                             self.cfg["speeds"], table=True)
         # AXES=3d (experimental): read each harmonic along the direction
         # the probes move the accelerometer (all three axes) instead of
         # along the motor direction - independent of axes_map.  AXES=auto:
@@ -131,10 +159,50 @@ class Calibration(Runner):
         self.split = bool(gcmd.get_int("SPLIT", 0, minval=0, maxval=1))
         self.split_results = {}
         self.prior = {}
+        self.prior_origin, self.prior_setups = {}, {}
+        # MERGE=1: measure only SPEEDS= and merge them into the calibration
+        # the current tables come from (merge.py); leader -> load_merge()
+        self.merge = bool(gcmd.get_int("MERGE", 0, minval=0, maxval=1))
+        self.merges = {}
+        # GAPS=1 (default): where the interval check flags the main pass
+        # ("the correction changes fast between 75-90 mm/s ... add 83 to
+        # SPEEDS="), the suggested speeds are measured right away - one
+        # round, at most models.GAP_MAX per motor.  Not with SPLIT=1 / JOINT=1
+        # (the whole command: a single motor next to a split group gets
+        # none either, as documented)
+        self.gaps = bool(gcmd.get_int("GAPS", 1, minval=0, maxval=1)) \
+            and not self.split
+        self.gap_points = {}
+        if self.merge and gcmd.get("SPEEDS", None) is None:
+            # the configured speeds would measure (nearly) all of it again
+            raise gcmd.error("MERGE=1 needs SPEEDS= (the speeds to measure "
+                             "again or to add)")
         self.model = gcmd.get("MODEL", self.cfg.get("model", "table")).lower()
         if self.model not in models.MODELS:
             raise gcmd.error("MODEL must be one of %s"
                              % ", ".join(models.MODELS))
+        # SOURCE=<session> (with MERGE=1): the calibration the caller saw
+        # when it chose the speeds.  The panel's button sends it: between
+        # its confirmation and this command another one can run (a queued
+        # PHASE_CORRECTION_RESTORE, a calibration), and speeds chosen
+        # for one calibration replace points of another
+        self.source = gcmd.get("SOURCE", None)
+        if self.source is not None:
+            if not self.merge:
+                raise gcmd.error("SOURCE= belongs to MERGE=1")
+            # every selected motor, the followers of a group too, and
+            # before SPEEDS=suggested leaves any of them out
+            for mb in self.names:
+                now = (pc.store.provenance.get(mb) or {}).get("source")
+                if now != self.source:
+                    raise gcmd.error(
+                        "%s: the tables come from calibration %s, not from "
+                        "%s (SOURCE=): they changed since the speeds were "
+                        "chosen. Nothing was measured; open the current "
+                        "calibration report and choose again" % (
+                            mb, now or "an unknown source", self.source))
+        if suggest:
+            self.suggested = self.load_suggested()
 
     def set_group(self, m, cs):
         """The constant correction cs on every member of the group."""
@@ -408,28 +476,367 @@ class Calibration(Runner):
                 except (OSError, ValueError, KeyError, TypeError):
                     why = "report %s not readable" % os.path.basename(path)
                 else:
-                    if rep.get("axes", "along") != "along":
+                    if rep.get("session") != prov["source"]:
+                        # another calibration's report under this name:
+                        # its "weak probe response" rows would switch
+                        # points off that this motor measures well
+                        why = "report %s is of another calibration" \
+                            % os.path.basename(path)
+                    elif rep.get("axes", "along") != "along":
                         why = "it was read with AXES=%s" % rep.get("axes")
             if why is not None:
                 self.info("%s: WARM=1 not possible (%s): full calibration"
                           % (m.label, why))
                 continue
-            p = {}
-            for e in entries:
-                key = (float(e["speed"]), int(e["dir"]))
-                h = int(e["h"])
-                why = (e.get("why") or "").replace(
-                    " (previous calibration)", "")
-                if e.get("ok") or (why in WARM_G_OK and not e.get("warm")):
-                    G = complex(*e["G"])
-                    if abs(G) > 0:
-                        p.setdefault(key, {})[h] = G
-                elif why in WARM_SKIP:
-                    p.setdefault(key, {})[h] = "%s (previous calibration)" \
-                        % why
+            try:
+                p, other = self.prior_points(
+                    m, rep["steppers"][n], entries, rep.get("session"))
+            except (KeyError, TypeError, ValueError, AttributeError,
+                    ArithmeticError, IndexError):
+                # a row without its numbers, a response abs() overflows
+                # on: an internal error here would shut Klipper down
+                self.info("%s: WARM=1 not possible (report %s not "
+                          "readable): full calibration" % (
+                              m.label, os.path.basename(path)))
+                continue
+            if other:
+                self.info("%s: WARM=1: %d point(s) of calibration %s were "
+                          "measured with another accelerometer or driver "
+                          "setup - probed again" % (m.label, other,
+                                                    prov["source"]))
             out[n] = p
             self.info("%s: WARM=1 starts from calibration %s" % (
                 m.label, prov["source"]))
+        return out
+
+    def prior_points(self, m, st, entries, session=None):
+        """WARM=1: ({(speed, dir): {h: G or reason}}, rows left out) of a
+        report's rows (session: the report's).  A response G, and just as
+        much a "weak probe response" that says not to probe again, belongs
+        to the accelerometer and the driver setup that probed it: rows
+        of another accelerometer, of a setup outside the plugin's
+        tolerances against the live one (merge.check_setup) or of an
+        unknown one are left out, and their points are probed in full.
+        The session that probed a row is its "probed" (a WARM=1 row: the
+        session its start came from, however many warm runs ago), else
+        its "measured" (a carried row of a merged report), else the
+        report's; all but the last have their setup in "sources".  A
+        current can drift from run to run, each step within the
+        tolerance, and the profile check only sees the last.
+        Also fills self.prior_origin[leader][(speed, dir)][h] (that
+        session) and self.prior_setups[leader][session]."""
+        chip = getattr(m, "chip_name", None)
+        st = st if isinstance(st, dict) else {}
+        srcs = st.get("sources") if isinstance(st.get("sources"),
+                                               dict) else {}
+        steppers = getattr(self.pc, "steppers", None)
+        fits = {}
+        # the instance's own (the class attributes are shared defaults)
+        origins = self.__dict__.setdefault(
+            "prior_origin", {}).setdefault(m.name, {})
+        setups = self.__dict__.setdefault(
+            "prior_setups", {}).setdefault(m.name, {})
+
+        def origin(e):
+            """(session that probed the row, its setup or None)"""
+            if "probed" in e:
+                s = e["probed"]
+            elif merge.inherited(e):
+                # a WARM=1 row from before "probed" was written: taken
+                # over from some earlier calibration, nothing says which
+                # (the row's own session would be a false origin)
+                return None, None
+            elif e.get("carried"):
+                s = e.get("measured")
+            else:
+                return session, st
+            if not s or not isinstance(s, str):
+                return None, None       # not recorded: probe again
+            return s, (st if s == session and not e.get("carried")
+                       else srcs.get(s))
+
+        def usable(s, then):
+            if not isinstance(then, dict) or not then:
+                return False
+            if chip and then.get("accel_chip") != chip:
+                return False
+            if steppers is None:
+                return True
+            if s not in fits:
+                try:
+                    merge.check_setup(
+                        then, list(m.members),
+                        {mb: steppers[mb].fingerprint()
+                         for mb in m.members},
+                        {mb: m.group_entry(mb) for mb in m.members[1:]},
+                        s)
+                    fits[s] = True
+                except merge.MergeError:
+                    fits[s] = False
+            return fits[s]
+        p, other = {}, 0
+        for e in entries:
+            key = (float(e["speed"]), int(e["dir"]))
+            h = int(e["h"])
+            s, then = origin(e)
+            if not usable(s, then):
+                other += 1
+                continue
+            why = (e.get("why") or "").replace(
+                " (previous calibration)", "")
+            if e.get("ok") or (why in WARM_G_OK and not e.get("warm")):
+                G = complex(*e["G"])
+                if not 0 < abs(G) <= merge.PAIR_MAX:
+                    continue
+                p.setdefault(key, {})[h] = G
+            elif why in WARM_SKIP:
+                p.setdefault(key, {})[h] = "%s (previous calibration)" \
+                    % why
+            else:
+                continue
+            origins.setdefault(key, {})[h] = s
+            if s is not None and s not in setups:
+                setups[s] = merge.setup_of(then, m.name)
+        return p, other
+
+    def load_suggested(self):
+        """SPEEDS=suggested (with MERGE=1): {leader: [speeds]} from the
+        interval check of the calibration report each motor's tables come
+        from (models.suggested: what its note names, checked again against
+        its intervals, its plan and the free places of the table).  Every
+        selected motor's report is read and checked in full first
+        (merge.entry_of, rows included): one that is missing or damaged
+        refuses the whole command - it could not be merged either, and
+        leaving the motor out silently would start the others.  Then the
+        motors whose report suggests nothing are taken out of this run;
+        refused when no motor has a suggestion.  Called from __init__:
+        nothing is set up yet."""
+        pc = self.pc
+        out, none, bad = {}, [], []
+        for g in self.groups:
+            n = g[0]
+            src = (pc.store.provenance.get(n) or {}).get("source")
+            if not src:
+                bad.append("%s (no calibration report recorded)"
+                           % groups.label(g))
+                continue
+            name = "calibration-%s.json" % src
+            try:
+                with open(os.path.join(pc.results_dir, name)) as f:
+                    rep = json.load(f)
+            except (OSError, ValueError):
+                bad.append("%s (report %s not readable)" % (
+                    groups.label(g), name))
+                continue
+            try:
+                st = merge.entry_of(rep, n, src, merge.effective_model(
+                    (pc.store.provenance.get(n) or {}).get("model"), rep))
+                chk = st.get("interval_checks")
+                if chk is None or not isinstance(chk.get("intervals"),
+                                                 list):
+                    raise merge.MergeError("it has no interval checks")
+                plan = [float(v) for v in st["speeds"]]
+                mids = models.suggested(chk, plan, MAX_SPEEDS - len(plan))
+            except merge.MergeError as e:
+                bad.append("%s (report %s: %s)" % (groups.label(g), name, e))
+                continue
+            except (KeyError, TypeError, ValueError, AttributeError,
+                    ArithmeticError) as e:
+                bad.append("%s (report %s: interval checks not readable, "
+                           "%s)" % (groups.label(g), name,
+                                    type(e).__name__))
+                continue
+            if mids:
+                out[n] = mids
+            else:
+                none.append("%s (%s %s)" % (
+                    groups.label(g), name,
+                    "has all %d speeds a table holds" % MAX_SPEEDS
+                    if len(plan) >= MAX_SPEEDS else
+                    "flags no interval that a speed fits into"))
+        if bad:
+            raise self.gcmd.error(
+                "SPEEDS=suggested: no suggestions can be read for %s. "
+                "Nothing was measured; name the motors with a calibration "
+                "report (STEPPER=) or calibrate in full" % ", ".join(bad))
+        if not out:
+            raise self.gcmd.error(
+                "SPEEDS=suggested: no speed is suggested for %s. The "
+                "suggestions are the calibration's \"the correction "
+                "changes fast between ... add ... to SPEEDS=\" note; "
+                "without one give the speeds yourself (SPEEDS=<list> "
+                "MERGE=1)" % ", ".join(none))
+        for txt in none:
+            self.info("SPEEDS=suggested: nothing for %s - not measured"
+                      % txt)
+        self.groups = [g for g in self.groups if g[0] in out]
+        self.leaders = [g[0] for g in self.groups]
+        self.names = [n for g in self.groups for n in g]
+        return out
+
+    def load_merge(self, plans):
+        """MERGE=1: {leader: {"from": session, "rows": the previous
+        report's rows, "plan": merge.plan(), "model"}} from the
+        calibration report the current tables come from.  Refuses (before
+        anything moves) what cannot be merged; sets the model to the one
+        the tables were built with."""
+        pc = self.pc
+        if self.split:
+            raise self.gcmd.error("MERGE=1 is not available with SPLIT=1 "
+                                  "yet")
+        pc.check_profile()
+        axes = "auto" if self.axes_auto else (
+            "3d" if self.axes3d else "along")
+        out = {}
+        for n in self.leaders:
+            m = self.motors[n]
+            prov = pc.store.provenance.get(n) or {}
+            src = prov.get("source")
+            new = [v for v, _ in plans[n]]
+            try:
+                # the checks of WARM=1 (load_prior) first
+                if any(mb in pc.profile_problems for mb in m.members):
+                    raise merge.MergeError("the driver setup changed")
+                if prov.get("joint"):
+                    raise merge.MergeError(
+                        "the tables come from a joint calibration")
+                if (prov.get("group") or {}).get("frame") == "split":
+                    raise merge.MergeError(
+                        "the tables come from a SPLIT=1 calibration")
+                if (prov.get("group") or {}).get("frame") == "joint":
+                    # survives a restart (the provenance's own "joint"
+                    # mark is saved only since 9. 12. 2026)
+                    raise merge.MergeError(
+                        "the tables come from a joint calibration")
+                if not src or not pc.store.has(n):
+                    raise merge.MergeError("no calibration report recorded")
+                if any((pc.store.provenance.get(mb) or {}).get("source")
+                       != src for mb in m.members):
+                    raise merge.MergeError("the motors of the group come "
+                                           "from different calibrations")
+                name = "calibration-%s.json" % src
+                try:
+                    with open(os.path.join(pc.results_dir, name)) as f:
+                        rep = json.load(f)
+                except (OSError, ValueError):
+                    raise merge.MergeError("report %s not readable" % name)
+                try:
+                    model = merge.effective_model(prov.get("model"), rep)
+                    st = merge.prior_entry(
+                        rep, n, m.members, self.hs, m.period, axes,
+                        {mb: pc.steppers[mb].fingerprint()
+                         for mb in m.members},
+                        {mb: m.group_entry(mb) for mb in m.members[1:]},
+                        src, new, model, m.chip_name, m.where())
+                except merge.MergeError as e:
+                    raise merge.MergeError("report %s: %s" % (name, e))
+            except merge.MergeError as e:
+                raise self.gcmd.error(
+                    "%s: MERGE=1 not possible (%s). Nothing was measured; "
+                    "calibrate in full (omit MERGE=1)" % (m.label, e))
+            try:
+                p = merge.plan(st["speeds"], new, label=m.label)
+            except merge.MergeError as e:
+                raise self.gcmd.error(str(e))
+            out[n] = {"from": src, "file": name, "rows": st["report"],
+                      "st": st,
+                      "plan": p, "model": model}
+        # the merged tables are rebuilt as a whole: by the model the
+        # current ones were built with (a REFIT may have changed it since
+        # the report), not by this run's default
+        used = sorted(set(x["model"] for x in out.values()))
+        given = self.gcmd.get("MODEL", None)
+        if len(used) > 1:
+            raise self.gcmd.error(
+                "MERGE=1: the motors were calibrated with different models "
+                "(%s); merge them one at a time (STEPPER=)" % ", ".join(
+                    "%s %s" % (self.motors[n].label, out[n]["model"])
+                    for n in self.leaders))
+        if given is not None and given.lower() != used[0]:
+            raise self.gcmd.error(
+                "MERGE=1 keeps the model of the current calibration (%s); "
+                "omit MODEL= (PHASE_CORRECTION_REFIT changes the model)"
+                % used[0])
+        self.model = used[0]
+        return out
+
+    def merged(self, m, plan, report):
+        """MERGE=1: this run's rows merged into the previous report's ->
+        (tables, merged rows, notes), built like a calibration's from all
+        the rows and the merged plan speeds."""
+        mg = self.merges[m.name]
+        # no accepted point in this run (accelerometer, a stop ...): the
+        # previous calibration is kept, like in a full calibration
+        mg["usable"] = any(x["ok"] for x in report)
+        try:
+            report = merge.rows(mg["rows"], report, [v for v, _ in plan],
+                                mg["from"], self.hs)
+            tables, notes = merge.build(
+                self.model, report, sorted(
+                    mg["plan"]["speeds"] + self.gap_points.get(m.name, [])),
+                self.pc.steppers[m.name].fingerprint(), m.period, self.hs)
+        except (KeyError, TypeError, ValueError, IndexError) as e:
+            # load_merge checked the rows (merge.check_rows); whatever
+            # still fails must end as a command error (the previous tables
+            # come back), not as an internal error (Klipper shuts down)
+            raise self.gcmd.error(
+                "%s: MERGE=1: the rows of %s cannot be merged (%s: %s) - "
+                "the previous calibration is kept" % (
+                    m.label, mg["file"], type(e).__name__, e))
+        return tables, report, notes
+
+    def plan_speeds(self, n, plans):
+        """The speeds a motor's tables are built from (report "speeds"):
+        this run's plan, with MERGE=1 the merged one; plus the gap points
+        measured on top."""
+        base = self.merges[n]["plan"]["speeds"] if n in self.merges \
+            else [v for v, _ in plans[n]]
+        return sorted(list(base) + self.gap_points.get(n, []))
+
+    def gap_plan(self, m, plan, report):
+        """GAPS=1: [(speed, delta)] to measure on top of the plan - the
+        speeds the interval check suggests for the points so far (with
+        MERGE=1: for the merged points), as far as they fit under
+        MAX_SPEEDS and the speed / travel limits."""
+        if not self.gaps:
+            return []
+        rows, speeds = report, [v for v, _ in plan]
+        mg = self.merges.get(m.name)
+        if mg:
+            rows = merge.rows(mg["rows"], report, speeds, mg["from"],
+                              self.hs)
+            speeds = mg["plan"]["speeds"]
+        deltas = {}
+
+        def fits(v):
+            deltas[v], why = self.plan(m, v)
+            if deltas[v] is None:
+                self.info("%s: %g mm/s (between calibration speeds) not "
+                          "measured - %s" % (m.name, v, why))
+            return deltas[v] is not None
+        # a speed that cannot be measured takes no place: the next
+        # suggestion is tried (the caps count what is measured)
+        try:
+            checks = models.interval_checks(rows, m.period)
+            out = [(v, deltas[v]) for v in models.gap_speeds(
+                checks, speeds, MAX_SPEEDS - len(speeds), fits=fits)]
+        except (ArithmeticError, ValueError, TypeError, KeyError) as e:
+            # the strokes are done: no gap points rather than an internal
+            # error (Klipper shuts down on one)
+            self.info("%s: no gap points (the interval check failed: %s)"
+                      % (m.label, type(e).__name__))
+            return []
+        if out:
+            self.info("%s: the correction changes fast between calibration "
+                      "speeds (%s): measuring %s mm/s as well, about %.0f s "
+                      "(GAPS=0 switches this off)" % (
+                          m.label, ", ".join(
+                              "%g-%g mm/s" % (x["from"], x["to"])
+                              for x in sorted(
+                                  checks["intervals"],
+                                  key=lambda x: -x["stake_um"])[:3]),
+                          merge.fmt(v for v, _ in out),
+                          len(out) * CAL_SEC_PER_SPEED))
         return out
 
     def warm_prior(self, m, v, sgn):
@@ -541,17 +948,18 @@ class Calibration(Runner):
             self.pc.store.clear(name)
         measured = {(h, d): [] for h in self.hs for d in (0, 1)}
         report = []
-        total = 2 * len(plan)
-        i = 0
-        for v, delta in plan:
-            self.progress(m.name, v, 1, speeds=[p[0] for p in plan])
+        count = [0, 2 * len(plan)]      # strokes done, in all
+        shown = [p[0] for p in plan]    # the panel's speed axis
+
+        def speed(v, delta, gap=False):
+            self.progress(m.name, v, 1, speeds=list(shown))
             both = self.drive(m, v, delta, {
                 sgn: self.point_retry(m, v, sgn, delta) for sgn in (1, -1)})
             self.pc.idle()
             self.set_group(m, {})
             for sgn in (1, -1):
                 res = both[sgn]
-                i += 1
+                count[0] += 1
                 d = 1 if sgn > 0 else 0
                 parts = []
                 live = {}
@@ -586,6 +994,16 @@ class Calibration(Runner):
                               "weak_retry"):
                         if k in r:
                             report[-1][k] = r[k]
+                    if r.get("warm") or (r["why"] or "").endswith(
+                            "(previous calibration)"):
+                        # WARM=1: the response, or the decision not to
+                        # probe, is the previous calibration's - the
+                        # session that really probed it stays with the
+                        # row (None: unknown, the next WARM=1 probes)
+                        report[-1]["probed"] = self.prior_origin.get(
+                            m.name, {}).get((float(v), sgn), {}).get(h)
+                    if gap:
+                        report[-1]["gap"] = True
                     live[str(h)] = [round(before, 3), round(after, 3),
                                     bool(r["ok"])]
                     if r["ok"]:
@@ -594,8 +1012,24 @@ class Calibration(Runner):
                 self.progress_step({"m": "cal", "s": m.name, "v": v,
                                     "d": sgn, "h": live})
                 self.info("%s [%d/%d] %.0f mm/s %s: %s um" % (
-                    m.name, i, total, v, "+" if sgn > 0 else "-",
+                    m.name, count[0], count[1], v, "+" if sgn > 0 else "-",
                     ", ".join(parts)))
+
+        for v, delta in plan:
+            speed(v, delta)
+        # one round only: the gap points are not checked for gaps again
+        extra = self.gap_plan(m, plan, report)
+        self.gap_points = dict(self.gap_points,
+                               **{m.name: [v for v, _ in extra]})
+        if extra:
+            count[1] += 2 * len(extra)
+            self.p_total = getattr(self, "p_total", 0) + 2 * len(extra)
+            shown[:] = sorted(shown + [v for v, _ in extra])
+            for v, delta in extra:
+                speed(v, delta, True)
+            plan = sorted(plan + extra)
+        if m.name in self.merges:
+            return self.merged(m, plan, report)
         vtop = max(v for v, _ in plan)
         tables, notes = models.build(
             self.model, measured, [v for v, _ in plan], vtop,
@@ -621,8 +1055,12 @@ class Calibration(Runner):
                     "%s: the saved calibration does not match the driver "
                     "setup; recalibrate all harmonics (omit HARMONICS=)"
                     % ", ".join(bad))
-        plans = {n: self.speeds_for(self.motors[n], self.given_speeds,
-                                    CAL_FE) for n in self.leaders}
+        plans = {n: self.speeds_for(
+            self.motors[n], self.suggested[n] if self.suggested
+            else self.given_speeds, CAL_FE) for n in self.leaders}
+        if self.merge:
+            # before WARM=1: a merge refuses what WARM=1 only notes
+            self.merges = self.load_merge(plans)
         if self.warm:
             if self.axes3d:
                 raise self.gcmd.error("WARM=1 needs AXES=along")
@@ -640,7 +1078,12 @@ class Calibration(Runner):
                       else "%.1f,%.1f" % (self.center[0], self.center[1]),
                       self.z, est / 60.0))
         for n in self.leaders:
-            note = high_plan_note(self.motors[n], [v for v, _ in plans[n]],
+            if n in self.merges:
+                self.info(merge.describe(
+                    self.motors[n].label, self.merges[n]["from"],
+                    self.merges[n]["plan"]))
+        for n in self.leaders:
+            note = high_plan_note(self.motors[n], self.plan_speeds(n, plans),
                                   pc.store.copy(n) if pc.store.has(n)
                                   else None)
             if note:
@@ -665,12 +1108,28 @@ class Calibration(Runner):
                                                                      semin))
         return plans
 
+    def check_abort(self):
+        """A stop request or a Klipper shutdown ends the calibration
+        through the error path (the previous tables come back)."""
+        self.check_stop()
+        if getattr(self.printer, "is_shutdown", lambda: False)():
+            raise self.gcmd.error("Klipper shut down during the "
+                                  "calibration - the previous calibration "
+                                  "is kept")
+
     def measure_motors(self, plans):
         """Calibrate motor after motor; a motor's new tables replace its
-        old ones as soon as it is done.  On an error every motor gets its
-        previous tables back.  -> ({stepper: results}, [steppers kept])"""
+        old ones as soon as it is done.  On an error, a stop or a shutdown
+        every motor gets its previous tables back (rollback) - up to the
+        end of the way back (end(): the last waits, on an IDEX the
+        carriages), which can fail or take a stop as well.  The result is
+        final only in finish(), after its last wait.
+        -> ({stepper: results}, [steppers kept])"""
         pc = self.pc
-        saved = pc.store.snapshot()
+        self.saved = pc.store.snapshot()
+        self.flags = (pc.enabled, pc.forced)
+        self.rolled = False
+        saved = self.saved
         results = {}
         self.progress_start("calibration",
                             sum(2 * len(p) for p in plans.values()))
@@ -680,6 +1139,10 @@ class Calibration(Runner):
             self.begin()
             for name in self.leaders:
                 m = self.motors[name]
+                # before the next motor moves (on an IDEX enter() moves
+                # the carriages): a stop in the previous motor's last
+                # point, e.g. a gap point
+                self.check_abort()
                 self.enter(m)
                 pc.idle()
                 pc.calibrating = name
@@ -696,23 +1159,44 @@ class Calibration(Runner):
                     pc.store.restore({n: saved[n] for n in m.members})
                     continue
                 self.install(m, tables, saved)
-            self.check_stop()       # a stop in the last point: keep the old
+            self.check_abort()      # a stop in the last point: keep the old
             ok = True
         finally:
             pc.calibrating = None
             pc.calibrating_members = set()
-
-            def restore():
-                if ok:
-                    return
-                try:
-                    pc.store.restore(saved)
-                except Exception:
-                    pc.fatal("could not restore the tables after the "
-                             "calibration - restart Klipper")
-                    raise
-            self.cleanup([pc.idle, restore, pc.idle, self.end], ok)
+            if not ok:
+                self.cleanup([self.rollback, self.end], False)
+        # the way back belongs to the calibration: until it is done
+        # without an error or a stop, the new tables are not final
+        try:
+            self.cleanup([pc.idle, self.end, pc.idle], True)
+            self.check_abort()
+        except Exception:
+            self.rollback()
+            raise
         return results, kept
+
+    def rollback(self):
+        """The tables and the correction state from before the run, once
+        (from measure_motors' first move to finish()'s last wait every
+        failure ends here).  Each step is attempted whatever the one
+        before it did: a wait that fails (the reason for the rollback may
+        be just that) must not leave the new tables in place."""
+        if self.rolled or self.saved is None:
+            return
+        self.rolled = True
+        pc = self.pc
+
+        def restore():
+            try:
+                pc.store.restore(self.saved)
+            except Exception:
+                pc.fatal("could not restore the tables after the "
+                         "calibration - restart Klipper")
+                raise
+            pc.enabled, pc.forced = self.flags
+            pc.check_profile()
+        self.cleanup([pc.idle, restore, pc.idle], False)
 
     def check_split(self):
         """SPLIT=1: refuse what the split calibration does not support."""
@@ -740,9 +1224,140 @@ class Calibration(Runner):
         member without any - a group is corrected as a whole or not at
         all."""
         split = self.split_results.get(name)
+        if name in self.merges and not self.merges[name].get("usable"):
+            # MERGE=1 without a new accepted point: the merged tables would
+            # only lose what was measured again
+            return True
         if split is None:
             return not any(tables.values())
         return not all(any(t.values()) for t in split["tables"].values())
+
+    def publish(self, plans, results, kept, checks, ids):
+        """Write the calibration report -> its path (or "NOT WRITTEN").
+        It comes before the profile, which names it as the source of the
+        tables (REFIT, WARM=1 and MERGE=1 read it).  When it cannot be
+        written (disk full, a read-only results directory): MERGE=1 fails,
+        the previous tables come back - merged tables are nothing without
+        the rows they were built from.  A plain calibration keeps and
+        saves its tables without a source, with a warning (as before
+        9. 12. 2026, when the profile then named a report that did not
+        exist): the measurement is worth more than its report."""
+        pc = self.pc
+        before = self.saved or {}
+        try:
+            return self.write_json("calibration", {
+                "session": self.session, "harmonics": self.hs,
+                "tables_id": ids,
+                "runs": self.run_log,
+                "axes": "auto" if getattr(self, "axes_auto", False) else (
+                    "3d" if self.axes3d else "along"),
+                "warm": sorted(self.prior) if self.prior else None,
+                "model": self.model,
+                "center": list(self.center), "accel": self.accel,
+                "groups": {n: self.motors[n].members for n in self.leaders
+                           if len(self.motors[n].members) > 1},
+                "steppers": {n: self.stepper_report(
+                    n, r, plans, n in kept, checks[n],
+                    ((before.get(n) or (None, None))[1] or {}).get("source"))
+                    for n, r in results.items()}})
+        except self.printer.command_error as e:
+            if self.merges:
+                raise self.gcmd.error(
+                    "calibration report not written (%s): the previous "
+                    "calibration is kept. Free the disk / fix the results "
+                    "directory and merge again" % e)
+            for n in results:
+                if n in kept:
+                    continue
+                for mb in self.motors[n].members:
+                    prov = pc.store.provenance.get(mb)
+                    if prov:
+                        pc.store.provenance[mb] = dict(prov, source=None)
+            # said by finish(), after the profile: whether they are
+            # saved is known only then
+            self.no_report = str(e)
+            return "NOT WRITTEN (%s)" % e
+
+    def stepper_report(self, n, r, plans, kept, checks, source_before):
+        """One motor's entry of the report.  A motor that kept its
+        previous calibration (no usable point; MERGE=1: no new one): what
+        was measured goes under "rejected_*", and "report" / "speeds" /
+        "tables" stay empty.  A reader that does not know "kept" (a
+        plugin from before 9. 12. 2026, same report format) then finds no
+        accepted point and refuses to REFIT it, instead of installing the
+        discarded attempt."""
+        pc, m = self.pc, self.motors[n]
+        key = "%d-%s"
+        tabs = {key % (h, "pos" if d else "neg"): t
+                for (h, d), t in r["tables"].items()}
+        notes = {key % (h, "pos" if d else "neg"): t
+                 for (h, d), t in r["notes"].items()}
+        st = {
+            "members": m.members,
+            "member_frames": {
+                mb: dict(m.group_entry(mb), **(
+                    {"frame": "split", "rel": 1}
+                    if n in self.split_results else {}))
+                for mb in m.members[1:]},
+            "speeds": self.plan_speeds(n, plans),
+            "merged": self.merge_report(n, plans),
+            "sources": self.sources_report(n, r["report"]),
+            "gap_points": self.gap_points.get(n, []),
+            "kept": kept,
+            "effective_source": source_before if kept else self.session,
+            "period_mm": m.period,
+            "accel_chip": m.chip_name,
+            "where": m.where(),
+            "accel": m.accel,
+            "fingerprint": pc.steppers[n].fingerprint(),
+            "fingerprints": {mb: pc.steppers[mb].fingerprint()
+                             for mb in m.members},
+            "report": r["report"], "tables": tabs, "notes": notes,
+            "interval_checks": checks,
+            "split": self.split_report(n)}
+        if kept:
+            for k in ("report", "speeds", "tables", "notes",
+                      "interval_checks"):
+                st["rejected_" + k] = st[k]
+            st.update(report=[], speeds=[], tables={}, notes={},
+                      interval_checks={"intervals": [], "dips": [],
+                                       "suggested": []})
+        return st
+
+    def sources_report(self, n, rows):
+        """The report's "sources" entry of a merged motor (None without
+        MERGE=1): per session that measured some of its rows, the
+        accelerometer, its placement, the driver setups and the group
+        frames (merge.setup_of).  The entry's own are this run's."""
+        mg = self.merges.get(n)
+        out = None
+        if mg is not None:
+            m = self.motors[n]
+            out = merge.sources(mg["st"], mg["from"], self.session, {
+                "accel_chip": m.chip_name, "where": m.where(),
+                "accel": m.accel,
+                "fingerprints": {mb: self.pc.steppers[mb].fingerprint()
+                                 for mb in m.members},
+                "member_frames": {mb: m.group_entry(mb)
+                                  for mb in m.members[1:]}}, rows, n)
+        # WARM=1 (with or without MERGE=1): the setup of every session a
+        # row's start came from ("probed"), for the next WARM=1
+        for s in sorted(set(x["probed"] for x in rows if x.get("probed"))):
+            setup = self.prior_setups.get(n, {}).get(s)
+            if setup is not None and s != self.session:
+                out = dict(out or {})
+                out.setdefault(s, setup)
+        return out
+
+    def merge_report(self, n, plans):
+        """The report's "merged" entry of a motor (None without MERGE=1):
+        the report merged into and the speeds measured in this run; the
+        rows say which ones were carried over ("carried")."""
+        mg = self.merges.get(n)
+        if mg is None:
+            return None
+        return {"from": mg["file"], "speeds": [v for v, _ in plans[n]],
+                "replaced": [o for o, _ in mg["plan"]["replaced"]]}
 
     def split_report(self, n):
         """The report's "split" entry of a group (None without SPLIT=1)."""
@@ -791,59 +1406,68 @@ class Calibration(Runner):
         DISABLE)."""
         pc = self.pc
         accepted = [n for n in results if n not in kept]
-        # where interpolation between the calibration speeds is a guess
-        checks = {n: models.interval_checks(r["report"],
-                                            self.motors[n].period)
-                  for n, r in results.items()}
-        pc.idle()
-        pc.forced = False
-        pc.check_profile()
-        if accepted:
-            pc.enabled = pc.store.has()
-        pc.idle()
-        saved, path = self.save_result()
+        # Everything up to the last wait can fail or take a stop: until
+        # then the previous tables and flags come back (rollback).  After
+        # it nothing yields any more: the report is written, then the
+        # profile that names it.
         try:
-            rep = self.write_json("calibration", {
-                "session": self.session, "harmonics": self.hs,
-                "runs": self.run_log,
-                "axes": "auto" if getattr(self, "axes_auto", False) else (
-                    "3d" if self.axes3d else "along"),
-                "warm": sorted(self.prior) if self.prior else None,
-                "model": self.model,
-                "center": list(self.center), "accel": self.accel,
-                "groups": {n: self.motors[n].members for n in self.leaders
-                           if len(self.motors[n].members) > 1},
-                "steppers": {n: {
-                    "members": self.motors[n].members,
-                    "member_frames": {
-                        mb: dict(self.motors[n].group_entry(mb), **(
-                            {"frame": "split", "rel": 1}
-                            if n in self.split_results else {}))
-                        for mb in self.motors[n].members[1:]},
-                    "speeds": [v for v, _ in plans[n]],
-                    "period_mm": self.motors[n].period,
-                    "accel_chip": self.motors[n].chip_name,
-                    "where": self.motors[n].where(),
-                    "accel": self.motors[n].accel,
-                    "fingerprint": pc.steppers[n].fingerprint(),
-                    "fingerprints": {mb: pc.steppers[mb].fingerprint()
-                                     for mb in self.motors[n].members},
-                    "report": r["report"], "tables": {
-                        "%d-%s" % (h, "pos" if d else "neg"): t
-                        for (h, d), t in r["tables"].items()},
-                    "notes": {"%d-%s" % (h, "pos" if d else "neg"): t
-                              for (h, d), t in r["notes"].items()},
-                    "interval_checks": checks[n],
-                    "split": self.split_report(n)}
-                    for n, r in results.items()}})
-        except self.printer.command_error as e:
-            rep = "NOT WRITTEN (%s)" % e
+            # where interpolation between the calibration speeds is a guess
+            try:
+                checks = {n: models.interval_checks(r["report"],
+                                                    self.motors[n].period)
+                          for n, r in results.items()}
+                for n in checks:
+                    # the speeds the note names; SPEEDS=suggested and the
+                    # panel's button take them from here (one rule, on the
+                    # host): no more than the table still has places for
+                    plan = self.plan_speeds(n, plans)
+                    checks[n]["suggested"] = sorted(models.interval_mids(
+                        checks[n], models.GAP_MAX, plan)[
+                            :max(0, MAX_SPEEDS - len(plan))])
+            except (ArithmeticError, ValueError, TypeError, KeyError) as e:
+                # a command error (the previous tables come back), never
+                # an internal one
+                raise self.gcmd.error(
+                    "the interval check of the calibration failed (%s: %s)"
+                    " - the previous calibration is kept" % (
+                        type(e).__name__, e))
+            # a motor that kept its previous calibration: this report is
+            # not the source of any tables (no tables_id, "kept")
+            ids = dict(pc.tables_ids())
+            for n in kept:
+                for mb in self.motors[n].members:
+                    ids[mb] = None
+            pc.idle()
+            pc.forced = False
+            pc.check_profile()
+            if accepted:
+                pc.enabled = pc.store.has()
+            pc.idle()
+            self.check_abort()
+            rep = self.publish(plans, results, kept, checks, ids)
+        except Exception:
+            self.rollback()
+            raise
+        self.rolled = True      # final: nothing to roll back any more
+        saved, path = self.save_result()
+        no_report = None
+        if getattr(self, "no_report", None):
+            no_report = self._warn(
+                "WARNING calibration report NOT WRITTEN (%s). The new "
+                "tables are in use%s, but without their report: WARM=1, "
+                "MERGE=1 and PHASE_CORRECTION_REFIT cannot work from this "
+                "calibration (fix the results directory and calibrate "
+                "again for those)" % (
+                    self.no_report, " and saved in the profile" if saved
+                    else "; the profile was not saved either (above)"))
         lines = ["phase correction calibration %s; profile %s, report %s "
                  "(+ .png)" % (("saved" if saved else "done") + (
                      ", correction enabled" if pc.enabled
                      else ", correction off"), path, rep)]
         for n, r in results.items():
-            ok_pts = [x for x in r["report"] if x["ok"]]
+            # MERGE=1: the summary is of the points measured in this run
+            rows = [x for x in r["report"] if not x.get("carried")]
+            ok_pts = [x for x in rows if x["ok"]]
             label = self.motors[n].label
             if n in kept:
                 lines.append("%s: no usable point - previous calibration "
@@ -851,7 +1475,7 @@ class Calibration(Runner):
                 pc.prompt_lines.append("%s: no usable point, previous "
                                        "calibration kept" % label)
             elif ok_pts:
-                k = metrics.calibration_summary(r["report"])
+                k = metrics.calibration_summary(rows)
                 pc.prompt_lines.append(
                     "%s: motor vibration %+.0f%% estimated during the run "
                     "(%d/%d points)" % (label, 100.0 * k["change"], k["ok"],
@@ -865,8 +1489,29 @@ class Calibration(Runner):
                                  k["off_um"], k["on_um"],
                                  k["worst"]["speed"],
                                  100.0 * k["worst"]["change"]))
+            if n in self.merges and n not in kept:
+                carried = sorted(set(x["speed"] for x in r["report"]
+                                     if x.get("carried")))
+                note = ("%s: merged into calibration %s: %d speed(s) "
+                        "measured now, %d carried over (%s mm/s). The "
+                        "carried-over points were measured at another time: "
+                        "run PHASE_CORRECTION_VERIFY to check that they "
+                        "still fit together" % (
+                            label, self.merges[n]["from"], len(plans[n])
+                            + len(self.gap_points.get(n, [])), len(carried),
+                            merge.fmt(carried) or "none"))
+                lines.append(note)
+                pc.prompt_lines.append(note)
+            if self.gap_points.get(n):
+                lines.append(
+                    "%s: %s mm/s measured as well, between calibration "
+                    "speeds where the correction changes fast" % (
+                        label, merge.fmt(self.gap_points[n])))
             note = models.interval_note(label, checks[n])
             if note:
+                if not self.split:
+                    note += (" (SPEEDS=<those> MERGE=1 measures only them "
+                             "and merges them into this calibration)")
                 lines.append(self._warn(note))
             if self.model != "table":
                 lines += ["  %s %s: %s" % (n, "H%d%s" % (
@@ -881,6 +1526,8 @@ class Calibration(Runner):
                      self.axes_note()):
             if note:
                 lines.append(note)
+        if no_report:
+            lines.append(no_report)
         lines.append("PHASE_CORRECTION_VERIFY measures the real effect "
                      "(on vs off).")
         self.info("\n".join(lines))

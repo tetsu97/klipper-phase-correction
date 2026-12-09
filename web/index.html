@@ -558,7 +558,7 @@ function onStatus(force) {
   }
   const key = JSON.stringify([p.enabled, !!p.progress, p.profile_ok, p.broken, p.saved, p.active,
     p.profile_problems, p.profile_notes, p.profile_error, p.forced, (S.status.print_stats || {}).state, (S.status.toolhead || {}).homed_axes,
-    p.last_run, p.previous, p.tables_id, p.checks,
+    p.last_run, p.previous, p.tables_id, p.sources, p.checks,
     Object.entries(p.link || {}).map(([n, l]) => [n, l.error_us, l.failed, l.holding, l.stats]),
     S.tab === "settings" ? [p.settings, p.speeds] : 0]);
   const liveKey = JSON.stringify([p.progress, (p.recent || []).length, p.live]);
@@ -605,7 +605,9 @@ function fits(data, n) {
   const cur = pc().tables_id, rid = data && data.tables_id;
   if (!cur || !rid || !(n in cur) || !(n in rid)) return null;
   const alt = pc().tables_id_profile || {};
-  return rid[n] === cur[n] || (rid[n] != null && rid[n] === alt[n]);
+  // no id = no tables: a report of a run that installed nothing does not
+  // "fit" a motor without tables
+  return rid[n] != null && (rid[n] === cur[n] || rid[n] === alt[n]);
 }
 // "...-YYYYMMDD-HHMMSS" in a report name, or "YYYY-MM-DD HH:MM:SS" -> ms
 function tstamp(x) {
@@ -1389,7 +1391,9 @@ function calCurve(rep) {   // per speed: RSS over harmonics, RMS over directions
   });
 }
 function calKpi(st) {
-  const rep = st.report, ok = rep.filter(r => r.ok);
+  // MERGE=1: the in-run estimate is of the points measured in that run
+  // (the console's summary); the carried-over ones are from earlier runs
+  const rep = st.merged ? st.report.filter(r => !r.carried) : st.report, ok = rep.filter(r => r.ok);
   if (!ok.length) return null;
   const k = summarize(calCurve(rep));
   if (!k) return null;
@@ -1479,14 +1483,43 @@ async function fillReport(type) {
 }
 // the report's axes check (format 3 reports from 0.10 on): a wrong axes_map
 // calibration: where the correction changes too fast between two speeds to
-// trust the interpolation (models.interval_checks)
-function intervalWarn(st) {
-  const iv = ((st && st.interval_checks) || {}).intervals;
+// trust the interpolation (models.interval_checks).  The suggested speeds
+// are the host's (interval_checks.suggested: one rule, the console note
+// names the same ones); a report from before that gets the old estimate
+// in the text and no button.  merge: {stepper, axes, harmonics, session}
+// when this report is the source of the stepper's tables and the plugin
+// has MERGE=1 - then a button measures the suggested speeds and merges
+// them into this calibration
+function intervalWarn(st, merge) {
+  const chk = (st && st.interval_checks) || {}, iv = chk.intervals;
   if (!Array.isArray(iv) || !iv.length) return "";
   const items = iv.slice().sort((a, b) => Number(a.from) - Number(b.from)).slice(0, 6).map(x =>
     `${esc(fmt(Number(x.from), 0))}–${esc(fmt(Number(x.to), 0))} mm/s (H${esc(String(Number(x.h)))}${Number(x.dir) > 0 ? "+" : "−"}: ${esc(fmt(Number(x.dphi_deg), 0))}°)`);
-  const mids = uniq(iv.map(x => Math.round((Number(x.from) + Number(x.to)) / 2))).sort((a, b) => a - b).slice(0, 3);
-  return `<div class="warnbox"><b>Between calibration speeds:</b> the correction changes fast between ${items.join(", ")}${iv.length > 6 ? ` and ${iv.length - 6} more` : ""}. There it is interpolated, not measured. For measured values add ${esc(mids.join(","))} to <code>SPEEDS=</code> and calibrate again.</div>`;
+  // Only the host's list, and only what still is a safe speed: inside a
+  // flagged interval, 5 % away from its ends and from every calibrated
+  // speed (MERGE=1 replaces a speed within 5 % of a new one), and no more
+  // than the table has places for (max_points).  A report without the
+  // list (before it existed) gets no advice: the middle of an interval
+  // could replace both of its ends.
+  const plan = Array.isArray(st.speeds) ? st.speeds.map(Number) : [];
+  const room = Math.max(0, (Number((pc().speeds || {}).max_points) || 15) - plan.length);
+  const safe = v => Number.isFinite(v) && v > 0 && iv.some(x => Number(x.from) < v && v < Number(x.to) && Math.min(v - Number(x.from), Number(x.to) - v) > 0.05 * v + 1e-9) && !plan.some(q => Math.abs(q - v) <= 0.05 * v + 1e-9);
+  const mids = Array.isArray(chk.suggested) ? uniq(chk.suggested.map(Number).filter(safe)).sort((a, b) => a - b).slice(0, 3).slice(0, room) : [];
+  const btn = merge && mids.length ? ` <button class="btn" data-merge="${esc(merge.stepper)}" data-speeds="${esc(mids.join(","))}" data-axes="${esc(merge.axes)}" data-hs="${esc(merge.harmonics.join(","))}" data-session="${esc(merge.session)}">Measure these speeds</button>` : "";
+  const add = mids.length ? `For measured values add ${esc(mids.join(","))} to <code>SPEEDS=</code> and calibrate again.${btn}` : !Array.isArray(chk.suggested) ? "" : !room ? "The table is full: no speed can be added." : "No speed in between is suggested (the calibration speeds there are too close together, or one in between was measured and rejected).";
+  return `<div class="warnbox"><b>Between calibration speeds:</b> the correction changes fast between ${items.join(", ")}${iv.length > 6 ? ` and ${iv.length - 6} more` : ""}. There it is interpolated, not measured. ${add}</div>`;
+}
+// the stepper's tables come from this report (status sources: the session
+// in the tables' provenance - a REFIT changes the tables' id, not their
+// source) and it can be merged into: installed, no table per motor
+function mergeTarget(data, n) {
+  const st = data.steppers[n], p = pc();
+  if (!(p.speeds || {}).merge || !data.session || (p.sources || {})[n] !== data.session || st.kept || st.split) return null;
+  if (!Array.isArray(data.harmonics) || !data.harmonics.every(h => Number.isInteger(h))) return null;
+  // the session goes into the command (SOURCE=): only what a G-code
+  // parameter carries
+  if (!/^[0-9A-Za-z_.-]+$/.test(data.session)) return null;
+  return { stepper: n, axes: ["along", "3d", "auto"].includes(data.axes) ? data.axes : "along", harmonics: data.harmonics, session: data.session };
 }
 function axesWarn(data, n) {
   const r = ((data && data.axes_check) || {})[n];
@@ -1532,24 +1565,32 @@ function metaLine(data) {
   return bits.join(" · ");
 }
 function viewCalibration(data, n) {
-  const st = data.steppers[n], rep = st.report, hs = data.harmonics, C = SERIES();
+  // a run that kept the previous calibration: what it measured is under
+  // rejected_* (report / tables stay empty for readers that would refit it)
+  const st0 = data.steppers[n], rej = st0.kept && Array.isArray(st0.rejected_report);
+  const st = rej ? Object.assign({}, st0, { report: st0.rejected_report, speeds: st0.rejected_speeds || [], tables: st0.rejected_tables || {}, notes: st0.rejected_notes || {}, interval_checks: st0.rejected_interval_checks || {} }) : st0;
+  const rep = st.report, hs = data.harmonics, C = SERIES();
   const period = st.period_mm;
   const speeds = uniq(rep.map(r => r.speed)).sort((a, b) => a - b);
+  // MERGE=1: an "in-run estimate" is of the rows measured in that run
+  const fresh = st.merged ? rep.filter(r => !r.carried) : rep;
+  const nFresh = uniq(fresh.map(r => r.speed)).length;
   const k = calKpi(st);
   let h = `<div class="tiles" style="margin-bottom:12px">`;
   if (k) {
-    h += tile("Expected reduction", pct(k.change), `average over ${k.lo}–${k.hi} mm/s: ${fmt(k.off_um)} → ${fmt(k.on_um)} µm · in-run estimate, Verify measures it`, k.change < 0);
+    h += tile("Expected reduction", pct(k.change), `average over ${k.lo}–${k.hi} mm/s: ${fmt(k.off_um)} → ${fmt(k.on_um)} µm · in-run estimate${st.merged ? " of the speeds measured in this run (the carried-over ones are not counted)" : ""}, Verify measures it`, k.change < 0);
     h += tile("Points corrected", `${k.ok}/${k.n}`, k.skipped ? `harmonic × direction × speed · ${k.skipped} skipped (weak or inconsistent response), counted as unchanged${k.skippedBig ? ` · ${k.skippedBig} of them ≥0.5 µm` : ""}` : "harmonic × direction × speed, all corrected");
   }
-  const worst = rep.reduce((a, r) => r.disp_um > (a ? a.disp_um : -1) ? r : a, null);
+  const worst = fresh.reduce((a, r) => r.disp_um > (a ? a.disp_um : -1) ? r : a, null);
   if (worst) h += tile("Strongest before", `H${worst.h} ${fmt(worst.disp_um, 1)} µm`, `${worst.speed} mm/s, ${worst.dir > 0 ? "+" : "−"} direction · ${worst.ok ? `after ${fmt(worst.resid_um, 2)} µm` : "skipped (not corrected)"}`);
-  if (k) h += tile("Weakest speed", `${k.worst.speed} mm/s`, `${fmt(k.worst.off_um)} → ${fmt(k.worst.on_um)} µm (${pct(k.worst.change)}) · ${speeds.length} speeds${st.accel_chip ? ", " + st.accel_chip : ""}`);
+  if (k) h += tile("Weakest speed", `${k.worst.speed} mm/s`, `${fmt(k.worst.off_um)} → ${fmt(k.worst.on_um)} µm (${pct(k.worst.change)}) · ${st.merged ? `${nFresh} of ${speeds.length} speeds measured in this run` : `${speeds.length} speeds`}${st.accel_chip ? ", " + st.accel_chip : ""}`);
   h += `</div>`;
-  h += axesWarn(data, n) + intervalWarn(st);
+  if (st0.kept) h += `<div class="warnbox"><b>Not installed:</b> this run measured no usable ${st.merged ? "new " : ""}point for ${esc(n)}, so the previous calibration${st.effective_source ? ` (${esc(st.effective_source)})` : ""} was kept. The numbers below are what this run measured, not the tables in use.</div>`;
+  h += axesWarn(data, n) + intervalWarn(st, mergeTarget(data, n));
   const ml = metaLine(data);
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
   // first the one curve everybody reads (same look as the verification)
-  h += `<div class="card"><h3>All motor harmonics, before vs after</h3><div class="sub">in-run estimate, skipped points counted as unchanged · shaded = vibration removed · <b>Verify</b> measures it</div>${onOffChart({ c: { cells: calCurve(rep) } }, "c", 220, ["before", "after"])}</div>`;
+  h += `<div class="card"><h3>All motor harmonics, before vs after</h3><div class="sub">in-run estimate, skipped points counted as unchanged${st.merged ? ` · only the ${nFresh} speed${nFresh === 1 ? "" : "s"} measured in this run (the carried-over ones are in the detail below)` : ""} · shaded = vibration removed · <b>Verify</b> measures it</div>${onOffChart({ c: { cells: calCurve(fresh) } }, "c", 220, ["before", "after"])}</div>`;
   let open = false;
   try { open = localStorage.getItem("ps-cal-detail") === "1"; } catch (e) {}
   h += `<details class="adv" data-remember="ps-cal-detail" ${open ? "open" : ""}><summary>Per-harmonic detail: heatmaps, harmonics, correction profile, table</summary>`;
@@ -1731,6 +1772,17 @@ function bindView() {
   if (sel) sel.onchange = () => { S.sel[S.tab] = sel.value; render(); };
   bindPng();
   document.querySelectorAll("[data-stepper]").forEach(c => c.onclick = () => { S.stepper[S.tab] = c.dataset.stepper; fillReport(S.tab); });
+  document.querySelectorAll("[data-merge]").forEach(b => b.onclick = async () => {
+    const n = b.dataset.merge, sp = b.dataset.speeds.split(",").map(Number).filter(v => Number.isFinite(v) && v > 0);
+    const hs = b.dataset.hs.split(",").map(Number).filter(h => Number.isInteger(h) && h > 0);
+    if (!sp.length || !hs.length) return;
+    // GAPS=0: exactly the speeds shown here, nothing added on the way
+    if (await confirmRun("Measure these speeds?", `Measures only <b>${esc(sp.join(", "))} mm/s</b> on ${esc(n)} (about ${Math.max(1, Math.round(sp.length * (((pc().speeds || {}).sec_per_speed || {}).calibration || 30) / 60))} min) and merges them into the current calibration; the other points are kept as they were measured. The printer moves as in a calibration: whole bed clear, all axes homed. Run <b>Verify</b> afterwards.<ul>${NO_CANCEL()}</ul>`, null, "Measure") && stillOk()) {
+      // the tables changed while the dialog was open (another calibration, a restore)
+      if ((pc().sources || {})[n] !== b.dataset.session) { S.cmdError = { cmd: "Not started", msg: `The tables of ${n} no longer come from calibration ${b.dataset.session}` }; setTab("overview"); return; }
+      S.log = []; setTab("overview"); gcode(`PHASE_CORRECTION_CALIBRATE STEPPER=${gq(n)} MERGE=1 GAPS=0 SOURCE=${b.dataset.session} SPEEDS=${sp.join(",")} HARMONICS=${hs.join(",")}${b.dataset.axes !== "along" ? ` AXES=${b.dataset.axes}` : ""}`);
+    }
+  });
   document.querySelectorAll("[data-spec]").forEach(c => c.onclick = () => { S.specSpeed[S.stepper.verify] = +c.dataset.spec; fillReport("verify"); });
   bindGoto();
 }
@@ -3085,12 +3137,19 @@ function psRound(x) { const r = Math.round(x); return Math.abs(x % 1) === 0.5 &&
 // profiles.validate_points() + continuous(): [speed, mag rad, phase rad]
 // points as the plugin loads them (phases made continuous, so the linear
 // interpolation turns the short way round). bad = what the plugin refuses.
+// speed points per table: the connected plugin's (status max_points + 1:
+// 16 before the tables grew, 32 since); offline (a profile file opened
+// without a printer) the current 32
+function hiwCap() {
+  try { const m = typeof pc === "function" ? Number((pc().speeds || {}).max_points) : 0; return m > 0 ? m + 1 : 32; } catch (e) { return 32; }
+}
 function hiwPoints(raw, bad) {
   const out = [];
   let prev = null, pp = null;
   if (!Array.isArray(raw)) { if (raw != null) bad.push("a table is not a list"); return out; }
-  if (raw.length > 16) bad.push(`${raw.length} speed points in a table (the plugin takes 16)`);
-  for (const p of raw.slice(0, 16)) {
+  const cap = hiwCap();
+  if (raw.length > cap) bad.push(`${raw.length} speed points in a table (the plugin takes ${cap})`);
+  for (const p of raw.slice(0, cap)) {
     if (!Array.isArray(p) || p.length !== 3 || !p.every(x => typeof x === "number" && Number.isFinite(x))
         || p[0] < 0 || p[1] < 0 || (prev !== null && p[0] <= prev) || Math.abs(p[2]) > 1000) { bad.push("a table point is not [speed, magnitude, phase] with ascending speeds"); continue; }
     let pha = p[2];

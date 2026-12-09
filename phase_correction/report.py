@@ -229,12 +229,24 @@ def plot_calibration(plt, data, title):
     kpis = []
     for row, n in enumerate(steppers):
         st = data["steppers"][n]
-        rep = st["report"]
+        # a run that kept the previous calibration: what it measured is
+        # under rejected_* and is drawn as such
+        kept = bool(st.get("kept"))
+        rep = (st.get("rejected_report") if kept else None) or st["report"]
         period = st["period_mm"]
         speeds = sorted({r["speed"] for r in rep})
-        k = metrics.calibration_summary(rep)
-        if k:
-            kpis.append(("%s expected reduction" % n, pct(k["change"]),
+        # the in-run estimate: only rows measured in this run (MERGE=1
+        # carries the others over from earlier ones)
+        k = metrics.calibration_summary(
+            [r for r in rep if not r.get("carried")])
+        if kept:
+            kpis.append(("%s NOT INSTALLED" % n, "kept",
+                         "no usable point: the previous\ncalibration "
+                         "stays in use"))
+        elif k:
+            kpis.append(("%s expected reduction%s" % (
+                n, " (this run's speeds)" if st.get("merged") else ""),
+                pct(k["change"]),
                          "avg %.2f -> %.2f um, %d/%d points\nweakest "
                          "%g mm/s %s" % (k["off_um"], k["on_um"], k["ok"],
                                          k["n"], k["worst"]["speed"],
@@ -307,7 +319,8 @@ def plot_calibration(plt, data, title):
         ax.legend(ncol=len(hs), loc="upper right")
         # correction tables
         ax = fig.add_subplot(gs[row, 3])
-        tables = st.get("tables", {})
+        tables = (st.get("rejected_tables") if kept else None) \
+            or st.get("tables", {})
         for i, h in enumerate(hs):
             c = SERIES[i % len(SERIES)]
             for d, ls in (("pos", "-"), ("neg", ":")):
@@ -321,7 +334,8 @@ def plot_calibration(plt, data, title):
         ax.set_xlabel("motor speed [mm/s]")
         ax.set_ylabel("correction amplitude [um]")
         ax.set_ylim(bottom=0)
-        ax.set_title("Correction (dotted = - direction)")
+        ax.set_title("Correction NOT INSTALLED (dotted = - direction)"
+                     if kept else "Correction (dotted = - direction)")
         ax.legend(ncol=len(hs), loc="upper right")
     bits = ["Calibration %s" % data.get("session", title)]
     chips = sorted({data["steppers"][n].get("accel_chip") for n in steppers}

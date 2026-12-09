@@ -69,7 +69,7 @@ Differences from Prusa:
   phase stepping.
 * **Speed tables.** Driving through the driver's own current loop
   (STEP/DIR) has speed-dependent lag, so mag and pha are tables over speed,
-  up to 16 points per direction and harmonic, linearly interpolated.
+  up to 32 points per direction and harmonic, linearly interpolated.
 * **More harmonics.** The default is 1, 2, 4 (8 optional). H1 and H2
   dominate on the tested Trident, each where it crosses the ~50 Hz frame
   resonance (H1 at 40 mm/s, H2 at 20 mm/s). H8 measured 0-1 % of the

@@ -198,6 +198,14 @@ def _refit(store, report, model, names):
         todo = [n for n in members if n in names]
         if not todo:
             continue
+        if st.get("kept"):
+            # nothing usable was measured (with MERGE=1: no new point):
+            # its rows are the failed attempt, not the tables in use
+            raise ProfileError(
+                "%s: this calibration was not installed (the previous one "
+                "was kept)%s" % (groups.label(members), (
+                    " - refit calibration-%s.json" % st["effective_source"])
+                    if st.get("effective_source") else ""))
         if st.get("split"):
             raise ProfileError("%s: a SPLIT=1 calibration (a table per "
                                "motor) cannot be refitted yet - calibrate "

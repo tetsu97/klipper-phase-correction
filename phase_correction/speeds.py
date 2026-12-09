@@ -13,7 +13,7 @@ CAL_FE = (25, 37.5, 50, 65, 80, 100, 125, 150, 187.5, 225, 275, 350)
 # region below the lowest calibration speed (H1 there is often below the
 # accelerometer's noise: the verification says so).
 VER_FE = tuple(round(12.5 * 28 ** (i / 9.0), 2) for i in range(10))
-MAX_SPEEDS = 15        # one table slot is kept for the taper point
+MAX_SPEEDS = 31        # profiles.NSPD - 1: a slot is kept for the taper point
 
 
 def default_speeds(period_mm, fe):

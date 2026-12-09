@@ -27,13 +27,19 @@ class ValidatePoints(unittest.TestCase):
     def test_ok(self):
         self.assertEqual(profiles.validate_points([[1, 0.01, 0.2]]),
                          [(1.0, 0.01, 0.2)])
+        # a table of the 16-point format and a full one
+        self.assertEqual(profiles.NSPD, 32)
+        for n in (16, 32):
+            pts = [[i, 0.001, 0] for i in range(n)]
+            self.assertEqual(profiles.validate_points(pts),
+                             [(float(i), 0.001, 0.0) for i in range(n)])
 
     def test_rejects(self):
         bad = [
             [[1, float("nan"), 0]], [[1, 0.01, float("inf")]],
             [[2, 0.01, 0], [1, 0.01, 0]], [[1, 0.01, 0], [1, 0.02, 0]],
             [[-1, 0.01, 0]], [[1, -0.01, 0]], [[1, 0.01]], [["1", 0.01, 0]],
-            [[1, True, 0]], "x", [[i, 0.001, 0] for i in range(17)],
+            [[1, True, 0]], "x", [[i, 0.001, 0] for i in range(33)],
         ]
         for pts in bad:
             with self.assertRaises(PE, msg=repr(pts)[:60]):

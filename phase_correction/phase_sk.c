@@ -19,7 +19,10 @@
 #include "trapq.h"   // struct move
 
 #define PS_MAXH 8            // harmonic slots  (Python: stepper.MAXH)
-#define PS_NSPD 16           // speed points per table (Python: profiles.NSPD)
+// 32 since 9. 12. 2026 (16 before): room for speeds added to a calibration
+// later
+// (MERGE=1, the gap points).  A table is 776 bytes, 16 of them per motor.
+#define PS_NSPD 32           // speed points per table (Python: profiles.NSPD)
 #define PS_2PI 6.283185307179586
 // Motor velocity window: a backward finite difference over this time on the
 // inner (shaped) trajectory, across move boundaries.  Short against the
@@ -116,9 +119,17 @@ ps_lookup(const struct ps_table *t, double av, double *mag, double *pha)
         *pha = t->pha[n - 1];
         return;
     }
-    int j = 1;
-    while (j < n - 1 && av > t->v[j])
-        j++;
+    // the first point at or above av (v[0] < av < v[n-1] here): a binary
+    // search, at most 5 steps for 32 points - this runs per harmonic and
+    // direction for every position the step solver asks for
+    int j = 1, hi = n - 1;
+    while (j < hi) {
+        int mid = (j + hi) / 2;
+        if (av > t->v[mid])
+            j = mid + 1;
+        else
+            hi = mid;
+    }
     double u = (av - t->v[j - 1]) / (t->v[j] - t->v[j - 1]);
     *mag = t->mag[j - 1] + u * (t->mag[j] - t->mag[j - 1]);
     *pha = t->pha[j - 1] + u * (t->pha[j] - t->pha[j - 1]);

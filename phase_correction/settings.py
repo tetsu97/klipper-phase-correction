@@ -12,7 +12,7 @@ import math
 import os
 
 FILE = "settings.json"
-MAX_POINTS = 15         # = speeds.MAX_SPEEDS (no import: keep this light)
+MAX_POINTS = 31         # = speeds.MAX_SPEEDS (no import: keep this light)
 MODELS = ("table", "static")
 VIBRATION_TOOLS = ("auto", "shaketune", "wobblescope")
 PLOT_THEMES = ("light", "dark")     # = plots.THEMES (no import)

@@ -57,7 +57,9 @@ password). Without nginx it only prints a note; `--no-panel` skips it.
 The C helper (`phase_sk-<hash>.so`) is compiled in the plugin directory on
 the first start, in about 2 s, so the user Klipper runs as needs write access
 there. A new one is built automatically when `phase_sk.c` or the
-firmware's headers change, for example after a firmware update.
+firmware's headers change, for example after a firmware update or a
+plugin update that changes the helper (the table size went from 16 to 32
+speed points that way; saved profiles load unchanged).
 
 Use `KLIPPER_PATH=/path/to/klipper ./install.sh` for a non-default location.
 

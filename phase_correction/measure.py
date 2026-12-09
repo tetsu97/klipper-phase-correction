@@ -139,8 +139,11 @@ def _json_fallback(x):
     return str(x)
 
 
-def parse_speeds(gcmd, key, cfg_value):
-    """Speeds from SPEEDS= or the config: finite, > 0, distinct."""
+def parse_speeds(gcmd, key, cfg_value, table=False):
+    """Speeds from SPEEDS= or the config: finite, > 0, distinct.  table:
+    they become table points (a calibration), which are stored to
+    0.01 mm/s - two that round to the same one are refused.  A
+    verification, TRIM or the MSLUT calibration only measure at them."""
     raw = gcmd.get(key, None)
     if raw is None:
         vals = cfg_value
@@ -156,6 +159,11 @@ def parse_speeds(gcmd, key, cfg_value):
     if any(not math.isfinite(v) or v <= 0.0 for v in vals):
         raise gcmd.error("%s: speeds must be positive numbers" % key)
     vals = sorted(set(vals))
+    if table and len(set(round(v, 2) for v in vals)) < len(vals):
+        # tables store speeds to 0.01 mm/s: both would be measured and the
+        # table then refused ("speeds must ascend")
+        raise gcmd.error("%s: speeds closer than 0.01 mm/s are the same "
+                         "speed" % key)
     if len(vals) > MAX_SPEEDS:
         raise gcmd.error("%s: at most %d speeds" % (key, MAX_SPEEDS))
     return vals
@@ -1453,6 +1461,10 @@ class Runner:
                           allow_nan=False)
             os.replace(tmp, path)
         except OSError as e:
+            try:
+                os.remove(tmp)      # no half-written file left behind
+            except OSError:
+                pass
             raise self.gcmd.error("cannot write report %s: %s" % (path, e))
         self.pc.last_report = os.path.basename(path)
         plot(path)

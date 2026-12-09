@@ -1221,6 +1221,8 @@ class PhaseCorrection:
             prov = {k: p[k] for k in ("fingerprint", "calibrated", "adopted",
                                       "model", "source", "group")} \
                 if profiles.has_tables(p["tables"]) else None
+            if prov and p.get("joint"):
+                prov["joint"] = True
             self.store.trim.pop(n, None)    # a loaded profile ends a TRIM
             self.store.replace(n, p["tables"], prov)
         self._remember_profile(data, [n for n in self.names
@@ -1705,11 +1707,14 @@ class PhaseCorrection:
                              "calibrate_ask or calibrate")
 
     cmd_CALIBRATE_help = ("Calibrate phase correction (moves the printer): "
-                          "[STEPPER=] [SPEEDS=mm/s,..] [HARMONICS=1,2,..]")
+                          "[STEPPER=] [SPEEDS=mm/s,..] [HARMONICS=1,2,..] "
+                          "[MERGE=1 [SOURCE=]]")
 
     def cmd_CALIBRATE(self, gcmd):
         if gcmd.get_int("JOINT", 0) and gcmd.get_int("SPLIT", 0):
             raise gcmd.error("SPLIT=1 is not available with JOINT=1 yet")
+        if gcmd.get_int("JOINT", 0) and gcmd.get_int("MERGE", 0):
+            raise gcmd.error("MERGE=1 is not available with JOINT=1 yet")
         if gcmd.get_int("JOINT", 0):     # experimental joint calibration
             self._measure(gcmd, "joint_calibrate", "JointCalibration")
             return
@@ -2270,6 +2275,10 @@ class PhaseCorrection:
                 "last_run": self.last_run,
                 "tables_id": self.tables_ids(),
                 "tables_id_profile": self.unchanged_profile_ids(),
+                # the calibration session each motor's tables come from
+                # (the report MERGE=1 merges into), or None
+                "sources": {n: (self.store.provenance.get(n) or {}).get(
+                    "source") for n in self.names},
                 "previous": self.previous_status(),
                 "checks": {"numpy": self.has_numpy,
                            "accelerometer": bool(self._accel_chips),
@@ -2304,6 +2313,7 @@ class PhaseCorrection:
             "verify": self.cal_cfg["verify_speeds"],
             "max_speed": self.cal_cfg["max_speed"],
             "max_points": speeds.MAX_SPEEDS,
+            "merge": True,      # CALIBRATE MERGE=1 (the panel's button)
             "kinematics": self.kinematics_name,
             "sec_per_speed": {
                 "calibration": speeds.CAL_SEC_PER_SPEED,

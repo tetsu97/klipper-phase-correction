@@ -308,6 +308,82 @@ class IntervalChecks(unittest.TestCase):
         self.assertEqual(models.interval_checks(
             self.rows(ph, G=10.0, noise=10.0), 0.8)["intervals"], [])
 
+    @staticmethod
+    def issue39(disp=8.67, G=2e5, h=2):
+        # issue #39 (HevORT, 0.9 deg motors, period 0.4 mm), X H2 +: at
+        # 50 mm/s, a frame resonance, 0.0253 rad at -164 deg for 8.67 um;
+        # at 60 mm/s 0.0137 rad at +155 deg for 0.41 um
+        import cmath
+        import math
+        return [{"speed": v, "dir": 1, "h": h, "ok": True,
+                 "c": [cmath.rect(m, math.radians(p)).real,
+                       cmath.rect(m, math.radians(p)).imag],
+                 "G": [G, 0.0], "noise": 10.0, "disp_um": u}
+                for v, m, p, u in ((50.0, 0.0253, -164.0, disp),
+                                   (60.0, 0.0137, 155.0, 0.41))]
+
+    def test_small_turn_with_much_at_stake(self):
+        # 41 deg and x1.85: below STEP_DEG / STEP_RATIO of H2, and the
+        # verification at 54 mm/s went 1.38 -> 3.54 um.  The interpolated
+        # value half way is expected to be 3 um off
+        import cmath
+        rows = self.issue39()
+        ca, cb = (complex(*x["c"]) for x in rows)
+        dphi, ratio, kind = models.interval_kind(2, ca, cb)
+        self.assertLess(dphi, models.STEP_DEG[2])
+        self.assertLess(ratio, models.STEP_RATIO[2])
+        self.assertIsNone(kind)
+        err = models.interval_err_um(ca, cb, 8.67, 0.41)
+        self.assertAlmostEqual(err, abs(cb - ca) / 2 * 8.67 / 0.0253)
+        self.assertAlmostEqual(err, 2.99, places=2)
+        self.assertEqual(models.interval_kind(2, ca, cb, err)[2], "step")
+        self.assertEqual(models.STEP_ERR_UM, 2.0)
+        # exactly at the threshold is not above it
+        self.assertIsNone(models.interval_kind(2, ca, cb, 2.0)[2])
+        # a turn over 120 deg stays "ambiguous" whatever the error
+        self.assertEqual(models.interval_kind(
+            2, ca, ca * cmath.rect(1.0, 2.5), 5.0)[2], "ambiguous")
+        chk = models.interval_checks(rows, 0.4)
+        (x,) = chk["intervals"]
+        self.assertEqual((x["h"], x["dir"], x["from"], x["to"], x["kind"]),
+                         (2, 1, 50.0, 60.0, "step"))
+        self.assertEqual((x["dphi_deg"], x["ratio"], x["stake_um"]),
+                         (41.0, 1.85, 8.67))
+        self.assertAlmostEqual(x["err_um"], 2.99, places=2)
+        note = models.interval_note("stepper_x", chk)
+        self.assertIn("50-60 mm/s (H2+: 41 deg, x1.9)", note)
+        self.assertIn("largest at stake 8.67 um", note)
+        self.assertTrue(note.endswith("add 55 to SPEEDS="))
+        self.assertEqual(models.interval_mids(chk), [55.0])
+        # any harmonic: H3 has no turn / ratio threshold of its own
+        self.assertEqual([x["kind"] for x in models.interval_checks(
+            self.issue39(h=3), 0.4)["intervals"]], ["step"])
+
+    def test_same_turn_with_less_at_stake_is_quiet(self):
+        # the same two corrections with 5 um at the resonance: 1.7 um
+        chk = models.interval_checks(self.issue39(disp=5.0), 0.4)
+        self.assertEqual(chk["intervals"], [])
+        # and the guards stand: a change within the points' noise
+        # (|dc| / (noise / |G|) < 3) is not flagged however much is at
+        # stake, nor an interval with less than STAKE_UM
+        self.assertEqual(models.interval_checks(
+            self.issue39(disp=50.0, G=1e3), 0.4)["intervals"], [])
+        rows = self.issue39(disp=0.19)
+        rows[1]["disp_um"] = 0.1
+        rows[1]["c"] = [x * 1e-3 for x in rows[1]["c"]]
+        self.assertGreater(models.interval_err_um(
+            complex(*rows[0]["c"]), complex(*rows[1]["c"]), 0.19, 0.1),
+            models.STEP_ERR_UM)
+        self.assertEqual(models.interval_checks(rows, 0.4)["intervals"], [])
+
+    def test_step_flags_carry_the_error(self):
+        import math
+        chk = models.interval_checks(self.rows(
+            [0.0, 0.05, 0.1, 0.15, 0.2, 0.2 + math.radians(96)]), 0.8)
+        # 96 deg at 0.01 rad, 1 um: |dc| / 2 * 100 um/rad
+        self.assertAlmostEqual(chk["intervals"][0]["err_um"],
+                               math.sin(math.radians(48)), places=3)
+
     def test_ambiguous_and_dip(self):
         import math
         rows = self.rows([0.0, 0.0, 0.0, 0.0, 0.0, math.radians(150)], h=8)

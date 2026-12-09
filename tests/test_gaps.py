@@ -50,6 +50,30 @@ class Speeds(unittest.TestCase):
         self.assertTrue(models.interval_note("x", self.CHK).endswith(
             "add 25,82,112 to SPEEDS="))
 
+    def test_largest_expected_error_first(self):
+        # 0.15.2: the intervals carry err_um (the expected error of the
+        # interpolated value) and are measured in that order - a small
+        # change with much at stake does not go before a large one
+        def e(a, b, stake, err):
+            return dict(iv(a, b, stake), err_um=err)
+        chk = {"intervals": [e(20, 30, 9.0, 0.4), e(40, 52, 1.0, 3.0),
+                             e(64, 80, 5.0, 2.5), e(100, 125, 0.5, 0.6)],
+               "dips": []}
+        self.assertEqual(models.interval_mids(chk), [46, 72, 112])
+        self.assertEqual(models.interval_mids(chk, 1), [46])
+        self.assertEqual(models.gap_speeds(chk, [], 2), [46, 72])
+        note = models.interval_note("x", chk)
+        self.assertIn("largest at stake 9.00 um", note)
+        self.assertTrue(note.endswith("add 46,72,112 to SPEEDS="))
+        # a report from before (no err_um), or a damaged value: by stake
+        old = {"intervals": [dict(x, err_um=bad) for x, bad in zip(
+            chk["intervals"], (None, "7", float("nan"), True))], "dips": []}
+        self.assertEqual(models.interval_mids(old), [25, 72, 46])
+        self.assertEqual(models.interval_mids(old),
+                         models.interval_mids({"intervals": [
+                             {k: v for k, v in x.items() if k != "err_um"}
+                             for x in chk["intervals"]]}))
+
     def test_inside_its_interval(self):
         # whole mm/s where that is inside and clear of both ends
         self.assertEqual(one(75, 90), [82.0])
@@ -160,8 +184,15 @@ class Speeds(unittest.TestCase):
             {"intervals": [iv(90, 110, 1.0)]}, [90, 94.9, 110], 5), [100.0])
 
 
-def gappy(d, **kw):
-    cal = tm.make(d, turn=TURN, resp=20.0, **kw)
+# The size of the plant's response.  6: H1 is 4.9 um at 20 mm/s, and the
+# 34 deg the correction turns from 20 to 40 mm/s are 1.4 um of expected
+# error half way - below models.STEP_ERR_UM, so only the 69 deg intervals
+# are flagged.  20 (16 um, 4.8 um): that interval is flagged as well.
+RESP = 6.0
+
+
+def gappy(d, resp=RESP, **kw):
+    cal = tm.make(d, turn=TURN, resp=resp, **kw)
     cal.gaps = True
     cal.plan = lambda m, v: (10.0, None)
     return cal
@@ -219,6 +250,35 @@ class Gaps(unittest.TestCase):
         self.assertEqual(cal.gap_points, {"stepper_x": []})
         self.assertEqual(len(rows), 4 * 2 * len(HS))
 
+    def test_small_turn_with_much_at_stake_is_measured_too(self):
+        # 0.15.2 (issue #39): 20-40 mm/s turns 34 deg only, with 16 um of
+        # H1 at 20 mm/s the value half way is expected to be 4.8 um off
+        with tempfile.TemporaryDirectory() as d:
+            cal = gappy(d, resp=20.0)
+            cal.gaps = False
+            _, rows, _ = cal.calibrate_motor(tm.M(), tm.plan_of(self.VS))
+            chk = models.interval_checks(rows, PERIOD)
+            got = {(x["h"], x["from"], x["to"]): x for x in chk["intervals"]
+                   if x["dir"] > 0}
+            x = got[(1, 20.0, 40.0)]
+            self.assertEqual(x["kind"], "step")
+            self.assertLess(x["dphi_deg"], models.STEP_DEG[1])
+            self.assertGreater(x["err_um"], models.STEP_ERR_UM)
+            # the largest expected error goes first
+            self.assertEqual(models.interval_mids(chk, 1), [30.0])
+            cal = gappy(d, resp=20.0)
+            cal.calibrate_motor(tm.M(), tm.plan_of(self.VS))
+            self.assertEqual(cal.gap_points,
+                             {"stepper_x": [30.0, 60.0, 100.0]})
+            # the same motor with less vibration: not that interval
+            cal = gappy(d)
+            cal.gaps = False
+            _, rows, _ = cal.calibrate_motor(tm.M(), tm.plan_of(self.VS))
+            self.assertEqual(sorted(set(
+                (x["from"], x["to"]) for x in models.interval_checks(
+                    rows, PERIOD)["intervals"])),
+                [(40.0, 80.0), (80.0, 120.0)])
+
     def test_speed_limit(self):
         # a suggested speed the plan refuses (toolhead limit, travel)
         with tempfile.TemporaryDirectory() as d:
@@ -234,7 +294,7 @@ class Gaps(unittest.TestCase):
         # no place left under MAX_SPEEDS: nothing added
         vs = [20.0 + 4.0 * i for i in range(speeds.MAX_SPEEDS - 1)] + [240.0]
         with tempfile.TemporaryDirectory() as d:
-            cal = gappy(d)
+            cal = gappy(d, resp=20.0)
             _, rows, _ = cal.calibrate_motor(tm.M(), tm.plan_of(vs))
         self.assertTrue(models.interval_checks(rows, PERIOD)["intervals"])
         self.assertEqual(cal.gap_points, {"stepper_x": []})

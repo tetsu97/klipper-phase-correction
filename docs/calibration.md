@@ -182,8 +182,8 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
   * `below noise` or `weak probe response` (normal for tiny harmonics);
   * `inconsistent probes` (the four identification runs do not fit a
     linear model);
-  * `correction too large` (above 0.06 rad for H1/H2, 0.045 for H4,
-    0.015 for H8);
+  * `correction too large` (above 0.06 rad for H1/H2/H4, 0.015 for H8;
+    H4 was 0.045 before 0.15.2);
   * `no improvement` (the measured result with the fitted correction was
     not better than without it);
   * `little improvement` (more than 3 µm and more than half of the
@@ -260,11 +260,22 @@ stepper_x [6/24] 40 mm/s -: H1 8.65->0.96, H2 0.37->0.09, H4 1.09->0.39, H8 0.01
   between two neighbouring calibration speeds the measured correction
   turns or changes size more than interpolation can be trusted with (a
   phase error over about 60° stops helping, over 120° can make it worse),
-  and there is enough vibration at stake. The step generation interpolates
+  and there is enough vibration at stake. Flagged are a turn of more than
+  45° (H1, H2) or 75° (H4), a size change of more than ×2 (H1) or ×2.5
+  (H2, H4), a turn of more than 120° for any harmonic, and from 0.15.2
+  also a smaller change where much is at stake: when the interpolated
+  value half way is expected to be more than 2 µm off (half the change of
+  the correction times the vibration per rad of correction at the two
+  speeds; `err_um` in the report). The last one is what a frame resonance
+  at a calibration speed looks like: a large vibration there, a much
+  smaller one at the next speed, and a correction that turns 40° in
+  between. Never flagged: an interval with less than 0.2 µm at stake, or a
+  change within the noise of the two points. The step generation
+  interpolates
   between the speeds, so the value in between is a guess. The calibration
   measures the middle of such intervals itself, right after the planned
-  speeds: at most 3 more speeds per motor (the intervals with the most
-  vibration at stake first; a speed the toolhead limit or the travel
+  speeds: at most 3 more speeds per motor (the intervals with the largest
+  expected error first; a speed the toolhead limit or the travel
   refuses takes none of the three), one round, only speeds that fit the 31
   of a table. A suggested speed is a whole mm/s inside its interval (to
   0.1 mm/s where the interval is that narrow) and at least 5 % away from

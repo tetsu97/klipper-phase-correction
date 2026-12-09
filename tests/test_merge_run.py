@@ -204,7 +204,8 @@ def make(d, session, pc=None, names=(X, Y), gain=1.0, turn=TURN, **params):
     rng = np.random.default_rng(3)
     err = {h: cmath.rect(0.004 + 0.006 * rng.random(), 6.28 * rng.random())
            for h in HS}
-    G = {h: 20.0 * cmath.rect(3000 + 2000 * rng.random(),
+    # 6.0: test_gaps.RESP (only the 69 deg intervals are flagged)
+    G = {h: 6.0 * cmath.rect(3000 + 2000 * rng.random(),
                               6.28 * rng.random()) for h in HS}
     cal.dead = set()        # speeds where the accelerometer sees nothing
     # speeds where the motor does not follow the fitted correction: the

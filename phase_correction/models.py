@@ -36,12 +36,39 @@ MODELS = ("table", "static")
 # 0.30 rad, an outlier while the others stood, became a 0.15 rad H1
 # correction over the whole range once two of them were measured again
 # and failed (review 9. 12. 2026).
-CAP = {1: .06, 2: .06, 3: .03, 4: .045, 5: .02, 6: .02, 8: .015}
+# H4 was .045 until 0.15.1: 0.9 deg motors and some AWD machines need
+# 0.046-0.06 rad at their largest H4 (issue #39 Y at 10 mm/s: 0.047 / 0.046
+# for 8.5 um, both directions, next to accepted 0.035-0.045).  Of the 42
+# H4 points 30 calibrations rejected above .045, 31 are within .06 and
+# 11 above it (0.0601-0.30 rad) stay rejected; an accepted point is still
+# measured with its correction (no / little improvement).
+CAP = {1: .06, 2: .06, 3: .03, 4: .06, 5: .02, 6: .02, 8: .015}
 CAP_OTHER = .02
+# the caps of the plugin versions before 0.15.2: what a report they wrote
+# can hold (an accepted row above them is damaged)
+CAP_BEFORE_0152 = dict(CAP)
+CAP_BEFORE_0152[4] = .045
 
 
 def cap(h):
     return CAP.get(h, CAP_OTHER)
+
+
+def _version(v):
+    try:
+        return tuple(int(x) for x in str(v).split("-")[0].split(".")[:3])
+    except (TypeError, ValueError):
+        return None
+
+
+def cap_of_writer(h, plugin):
+    """The cap a report's writer applied: plugin is the report's
+    meta.plugin ("0.15.1", ...); unknown or older than 0.15.2: the old
+    caps."""
+    v = _version(plugin)
+    if v is None or v < (0, 15, 2):
+        return CAP_BEFORE_0152.get(h, CAP_OTHER)
+    return cap(h)
 
 
 STATIC_HARMONICS = (1, 2)
@@ -326,21 +353,49 @@ def points_from_report(report, harmonics):
 # Phoenix MINI Y pair (64-80 mm/s, H1 +: 96 deg, found).
 STEP_DEG = {1: 45.0, 2: 45.0, 4: 75.0}     # other harmonics: ambiguous only
 STEP_RATIO = {1: 2.0, 2: 2.5, 4: 2.5}
+# A smaller change is a step too where much is at stake: the expected error
+# of the interpolated value in the middle of the interval, in um (half the
+# change of the correction times the vibration per rad of correction, the
+# larger of the two ends), above this.  Issue #39 (0.9 deg motors): X H2 at
+# 50 mm/s, a frame resonance, 0.0253 rad for 8.67 um, at 60 mm/s 0.0137 rad
+# 41 deg away - below STEP_DEG and STEP_RATIO, 3.0 / 3.2 um by this
+# measure, and the verification at 54 mm/s went 1.38 -> 3.54 um.  Any
+# harmonic.  Over 30 calibrations (2513 intervals, 149 flagged by turn
+# and ratio) 10 more are flagged, all with 6-15 um at stake; 1.5 um: 21,
+# 1 um: 44, 3 um: 5 (CHANGELOG 0.15.2).
+STEP_ERR_UM = 2.0
 AMBIGUOUS_DEG = 120.0
 STAKE_UM = 0.2          # vibration at stake (larger of the two points)
 SIGNIF = 3.0            # change against the points' uncertainty
 DIP = 0.4               # probe response below 0.4 x its neighbours' mean
 
 
-def interval_kind(h, ca, cb):
-    """Corrections at two neighbouring speeds -> (turn deg, size ratio,
-    "ambiguous" / "step" / None)."""
+def interval_err_um(ca, cb, ua, ub):
+    """The expected error (um) of the correction interpolated half way
+    between two neighbouring speeds: corrections ca, cb (non-zero),
+    uncorrected vibration ua, ub (um) there."""
+    return abs(cb - ca) / 2.0 * max(ua / abs(ca), ub / abs(cb))
+
+
+def interval_kind(h, ca, cb, err_um=0.0):
+    """Corrections at two neighbouring speeds (and interval_err_um() of
+    them) -> (turn deg, size ratio, "ambiguous" / "step" / None)."""
     dphi = abs(math.degrees(cmath.phase(cb / ca)))
     ratio = max(abs(ca), abs(cb)) / min(abs(ca), abs(cb))
     kind = "ambiguous" if dphi > AMBIGUOUS_DEG else (
         "step" if dphi > STEP_DEG.get(h, 361.0)
-        or ratio > STEP_RATIO.get(h, float("inf")) else None)
+        or ratio > STEP_RATIO.get(h, float("inf"))
+        or err_um > STEP_ERR_UM else None)
     return dphi, ratio, kind
+
+
+def _rank(x):
+    """Flagged intervals in the order they are measured and named: the
+    largest expected error first (a report from before 0.15.2 has none:
+    the vibration at stake)."""
+    e = x.get("err_um")
+    return -(e if isinstance(e, (int, float)) and not isinstance(e, bool)
+             and math.isfinite(e) else x["stake_um"])
 
 
 def interval_checks(report, period=None):
@@ -367,12 +422,15 @@ def interval_checks(report, period=None):
                              (b.get("noise") or 0.0) / max(gs[i + 1], 1e-30))
             if stake < STAKE_UM or (sig > 0 and abs(cb - ca) / sig < SIGNIF):
                 continue
-            dphi, ratio, kind = interval_kind(h, ca, cb)
+            err = interval_err_um(ca, cb, a.get("disp_um") or 0.0,
+                                  b.get("disp_um") or 0.0)
+            dphi, ratio, kind = interval_kind(h, ca, cb, err)
             if kind:
                 intervals.append({
                     "h": h, "dir": d, "from": a["speed"], "to": b["speed"],
                     "dphi_deg": round(dphi, 1), "ratio": round(ratio, 2),
-                    "stake_um": round(stake, 3), "kind": kind})
+                    "stake_um": round(stake, 3), "err_um": round(err, 3),
+                    "kind": kind})
         for i in range(1, len(pts) - 1):
             ref = math.sqrt(gs[i - 1] * gs[i + 1])
             if ref > 0 and gs[i] < DIP * ref:
@@ -385,7 +443,7 @@ def interval_checks(report, period=None):
 
 # The speeds suggested for a flagged interval, and measured right away by
 # the calibration (GAPS=1, the default): at most this many per motor, the
-# intervals with the most at stake first.
+# intervals with the largest expected error (err_um) first.
 GAP_MAX = 3
 # A suggested speed must stay this far (relative to itself) from both ends
 # of its interval and from every planned speed.  MERGE=1 replaces a
@@ -414,12 +472,13 @@ def _mid(a, b, tol):
 
 def interval_mids(checks, limit=GAP_MAX, speeds=(), tol=GAP_TOL):
     """The speeds interval_checks() suggests: one inside each flagged
-    interval (_mid), the intervals with the most at stake first; limit: at
+    interval (_mid), the intervals with the largest expected error first
+    (_rank); limit: at
     most so many (None: all); speeds: the plan - no suggestion within tol
     of one of its speeds.  A stored list (checks["suggested"], written by
     the calibration with its plan) is not used here: see suggested()."""
     mids = []
-    for x in sorted(checks["intervals"], key=lambda x: -x["stake_um"]):
+    for x in sorted(checks["intervals"], key=_rank):
         v = _mid(float(x["from"]), float(x["to"]), tol)
         if v is None or v in mids or any(
                 abs(s - v) <= tol * v + 1e-9 for s in speeds):
@@ -475,14 +534,14 @@ def interval_note(label, checks):
     iv = checks["intervals"]
     if not iv:
         return None
-    # more than the line holds: those with the most at stake
-    iv = sorted(iv, key=lambda x: -x["stake_um"])
-    worst = iv[0]
+    # more than the line holds: those with the largest expected error
+    iv = sorted(iv, key=_rank)
+    worst = max(iv, key=lambda x: x["stake_um"])
     mids = suggested(checks)
     txt = ", ".join("%g-%g mm/s (H%d%s: %.0f deg%s)" % (
         x["from"], x["to"], x["h"], "+" if x["dir"] > 0 else "-",
         x["dphi_deg"], ", x%.1f" % x["ratio"] if x["ratio"] > 1.5 else "")
-        for x in sorted(iv[:4], key=lambda x: (x["from"], x["h"])))
+        for x in sorted(iv[:4], key=lambda x: (x["from"], x["h"], x["dir"])))
     more = len(iv) - 4
     hz = sorted(set(d["hz"] for d in checks["dips"] if d["hz"]))
     return ("%s: the correction changes fast between %s%s; between these "
@@ -578,13 +637,15 @@ def joint_interval_checks(solution, rows, moves):
                     if stake < STAKE_UM or (
                             sig > 0 and abs(cb - ca) / sig < SIGNIF):
                         continue
-                    dphi, ratio, kind = interval_kind(h, ca, cb)
+                    err = interval_err_um(ca, cb, ua, ub)
+                    dphi, ratio, kind = interval_kind(h, ca, cb, err)
                     if kind:
                         intervals.append({
                             "h": h, "dir": 1 if d else -1, "from": va,
                             "to": vb, "dphi_deg": round(dphi, 1),
                             "ratio": round(ratio, 2),
-                            "stake_um": round(stake, 3), "kind": kind})
+                            "stake_um": round(stake, 3),
+                            "err_um": round(err, 3), "kind": kind})
         out["+".join(unit)] = {"steppers": unit, "intervals": intervals,
                                "dips": []}
     return out

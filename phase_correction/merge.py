@@ -126,12 +126,13 @@ def _num(v):
         and math.isfinite(v)
 
 
-def check_rows(rows, speeds, harmonics):
+def check_rows(rows, speeds, harmonics, plugin="0.15.2"):
     """Everything the merge reads from the previous report's rows later
     (models.points_from_report / failed_from_report / interval_checks, the
     WARM=1 start, the summary), checked before anything moves: a row that
     fails after the measurement would end the command with an internal
-    error, which Klipper answers with a shutdown.  Raises MergeError."""
+    error, which Klipper answers with a shutdown.  plugin: the version that
+    wrote the report (its caps; models.cap_of_writer).  Raises MergeError."""
     if not isinstance(rows, list) or not rows:
         raise MergeError("it has no measured point")
     seen = set()
@@ -170,13 +171,14 @@ def check_rows(rows, speeds, harmonics):
             if x.get(k) is not None and not isinstance(x[k], str):
                 raise MergeError("%s: \"%s\" is not a session"
                                  % (where, k))
-        if x["ok"] and abs(complex(*x["c"])) > models.cap(h) * (1 + 1e-9):
+        lim = models.cap_of_writer(h, plugin)
+        if x["ok"] and abs(complex(*x["c"])) > lim * (1 + 1e-9):
             # no calibration accepts it ("correction too large"): the row
             # is damaged, and a model may average it into the tables
             raise MergeError(
                 "%s: an accepted correction of %.3f rad, above the %.3f "
                 "rad a calibration accepts for H%d" % (
-                    where, abs(complex(*x["c"])), models.cap(h), h))
+                    where, abs(complex(*x["c"])), lim, h))
 
 
 def _shape(st, key, kind, what):
@@ -387,7 +389,9 @@ def _entry_of(report, name, source, model):
                              % (name, k))
         _setup(v, name)
     _setup(st, name)
-    check_rows(st.get("report"), speeds, hs)
+    check_rows(st.get("report"), speeds, hs,
+               (report.get("meta") or {}).get("plugin")
+               if isinstance(report.get("meta"), dict) else None)
     session = report.get("session")
     for x in st["report"]:
         # a session a row names as the one that probed it (WARM=1) is an

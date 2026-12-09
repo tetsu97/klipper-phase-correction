@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+* **The interval check also flags a smaller change of the correction
+  where much is at stake.** Between two calibration speeds the correction
+  is interpolated; until now an interval was flagged ("the correction
+  changes fast between ...") by the turn and the size ratio alone (H2:
+  more than 45° or ×2.5). Issue #39 (HevORT, 0.9° motors): X H2 at 50 mm/s,
+  a frame resonance, was accepted with 0.0253 rad (8.67 → 0.24 µm), at
+  60 mm/s the correction is 0.0137 rad, 41° away (×1.84): not flagged, no
+  speed in between measured, and the verification at 54 mm/s went 1.38 →
+  3.54 µm. Now an interval is a step too when the interpolated value half
+  way is expected to be more than 2 µm off: half the change of the
+  correction times the vibration per rad of correction (the larger of the
+  two speeds), `err_um` in the report's `interval_checks`. For #39 that
+  is 3.0 / 3.2 µm (both directions). Over 30 calibrations (2513
+  intervals, 149 flagged before) it flags 10 more, in 5 calibrations, all
+  with 6–15 µm at stake (H2 6, H1 2, H4 2; a threshold of 1.5 µm would
+  flag 21 more, 1 µm 44, 3 µm 5). Any harmonic; not below 0.2 µm at stake
+  or for a change within the noise of the two points, as before. A flagged
+  interval gets its speed in between measured in the same run (`GAPS=1`,
+  at most 3 per motor) or suggested like the others. Which three: the
+  intervals with the largest expected error now go first, before it was
+  the largest vibration at stake (a small change next to a large
+  vibration would take the place of a large change; of 56 motors in those
+  calibrations, 6 get another set of three). Joint calibrations
+  (`JOINT=1`) are checked the same way.
+* **H4 corrections up to 0.06 rad are accepted (0.045 before)**, as for H1
+  and H2. A larger one is rejected as `correction too large` before it is
+  ever run. 0.9° motors and some AWD machines need more than 0.045 rad at
+  their largest H4: in #39 Y at 10 mm/s the fit was 0.0473 / 0.0456 rad
+  for 8.5 µm (both directions), next to accepted points of 0.035–0.045
+  (60 mm/s: 0.0450, 0.16 → 0.01 µm), so the point was dropped and the
+  verification at 10 mm/s left 6.44 of 6.58 µm. In 30 calibrations 42 H4
+  points were rejected above 0.045 rad; 31 of them are within 0.06: 16
+  with 2.6–8.6 µm at stake (among them 5 speeds where both directions were
+  rejected with the same size, 0.046–0.060 rad, and 4 points next to an
+  accepted neighbour in phase within 12° and 0.031–0.042 rad), 7 with
+  0.3–1.6 µm and 8 below 0.2 µm. Five of the 31 do not fit their
+  neighbours (2–4 times their size or about 90° away; two at 4.6 and
+  8.3 µm, the others below 0.6 µm). The 11 above stay rejected (0.0601–0.30 rad). A point the
+  cap lets through is measured with its correction like every other, and
+  dropped when that does not help (`no improvement`, `little
+  improvement`); the limits on a whole table (the sum of all harmonics)
+  are unchanged. A report with an accepted H4 row of 0.045–0.06 rad cannot
+  be merged (`MERGE=1`) by an older version, and `MERGE=1` still holds
+  a report written before 0.15.2 to 0.045 rad for H4 (such a row there
+  would be damaged).
+
 ## 0.15.1 (2026-12-09)
 
 * **A calibration point that leaves most of a large vibration is not

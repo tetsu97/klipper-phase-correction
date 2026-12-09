@@ -273,6 +273,7 @@ class PriorEntry(unittest.TestCase):
         # and became 0.15 rad over 20-120 mm/s once two of them were
         # measured again and failed
         self.assertEqual(models.cap(1), 0.06)
+        self.assertEqual(models.cap(4), 0.06)       # 0.045 until 0.15.1
         self.assertEqual(models.cap(8), 0.015)
         self.assertEqual(models.cap(16), models.CAP_OTHER)
         vs = [20, 40, 80, 120]
@@ -295,6 +296,34 @@ class PriorEntry(unittest.TestCase):
         entry(rep, model="static")
         bad.update(c=[0.30, 0.0], ok=False, why="correction too large")
         entry(rep, model="static")
+        # H4, issue #39 Y at 10 mm/s: 0.0473 rad is a row a calibration
+        # accepts from 0.15.2 on, 0.087 rad (an outlier of the corpus) not
+        # - in a report written by 0.15.2 or later; an older (or unknown)
+        # writer never accepted more than 0.045, so such a row in its
+        # report is damaged
+        rep = report(vs)
+        rep["meta"]["plugin"] = "0.15.2"
+        h4 = [x for x in rep["steppers"]["stepper_x"]["report"]
+              if (x["speed"], x["dir"], x["h"]) == (20, 1, 4)][0]
+        h4["c"] = [-0.04729, -0.00227]
+        entry(rep)
+        h4["c"] = [-0.087, 0.0]
+        self.refused("an accepted correction of 0.087 rad, above the 0.060 "
+                     "rad a calibration accepts for H4", rep=rep)
+        h4["c"] = [-0.04729, -0.00227]
+        for old in ("0.15.1", "0.14.3", None):
+            if old is None:
+                del rep["meta"]["plugin"]
+            else:
+                rep["meta"]["plugin"] = old
+            self.refused("an accepted correction of 0.047 rad, above the "
+                         "0.045 rad a calibration accepts for H4", rep=rep)
+        rep["meta"]["plugin"] = "0.16.0-beta.1"
+        entry(rep)
+        self.assertEqual(models.cap_of_writer(4, "0.15.1"), 0.045)
+        self.assertEqual(models.cap_of_writer(4, "0.15.2"), 0.06)
+        self.assertEqual(models.cap_of_writer(4, "junk"), 0.045)
+        self.assertEqual(models.cap_of_writer(1, None), 0.06)
         # H8 has its own
         rep = report(vs)
         rep["steppers"]["stepper_x"]["report"][3]["c"] = [0.0, 0.02]

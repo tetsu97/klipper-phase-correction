@@ -30,7 +30,7 @@ from .webhook import safe_webhook
 from .profiles import MAX_TOTAL_MAG, NSPD, TRIM_MAX, TRIM_MIN, ProfileError
 from .stepper import MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper
 
-VERSION = "0.15.1"
+VERSION = "0.15.2"
 
 
 # a profile that does not match the drivers at startup is checked again

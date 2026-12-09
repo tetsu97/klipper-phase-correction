@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.2 (2026-12-09)
 
 * **The interval check also flags a smaller change of the correction
   where much is at stake.** Between two calibration speeds the correction

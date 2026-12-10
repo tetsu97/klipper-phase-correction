@@ -23,6 +23,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import math
+import os
 
 from . import groups, models, profiles
 from .speeds import MAX_SPEEDS
@@ -37,6 +38,70 @@ MERGE_TOL = 0.05
 
 class MergeError(Exception):
     """MERGE=1 refused (before anything moves); the text is for the user."""
+
+
+def report_name(session):
+    """The calibration report of a session (the file MERGE=1 reads)."""
+    return "calibration-%s.json" % session
+
+
+def frame_kind(prov):
+    """A provenance -> "joint", "split" or None (anything else: one
+    motor, or a group with one shared table)."""
+    prov = prov or {}
+    frame = (prov.get("group") or {}).get("frame")
+    # the frame survives a restart (the provenance's own "joint" mark is
+    # saved only since 9. 12. 2026)
+    if prov.get("joint") or frame == "joint":
+        return "joint"
+    return "split" if frame == "split" else None
+
+
+def refusal(prov, has_tables, changed, sources):
+    """Why MERGE=1 cannot merge into a motor's (group's) tables, as far
+    as that shows without reading their report, or None.  The one rule of
+    the command (Calibration.load_merge, which then reads the report) and
+    of the status object (group_status, the panel's dialog).
+    prov: the leader's provenance; has_tables: it has any; changed: a
+    member's driver setup differs from the profile; sources: the
+    calibration session of each member's tables."""
+    prov = prov or {}
+    # the checks of WARM=1 (load_prior) first
+    if changed:
+        return "the driver setup changed"
+    kind = frame_kind(prov)
+    if kind == "joint":
+        return "the tables come from a joint calibration"
+    if kind == "split":
+        return "the tables come from a SPLIT=1 calibration"
+    src = prov.get("source")
+    if not src or not has_tables:
+        return "no calibration report recorded"
+    if any(s != src for s in sources):
+        return "the motors of the group come from different calibrations"
+    return None
+
+
+def group_status(pc, group):
+    """The status object's entry of a motor (group, leader first):
+    {"tables": what it has now - "none", "single" (one motor), "shared"
+    (a group, one table for all), "split" (a table per motor) or "joint";
+    "merge": None or why MERGE=1 would be refused}.  Polled: the report
+    is not read, only looked for - the command checks its contents."""
+    n = group[0]
+    prov = pc.store.provenance.get(n) or {}
+    has = pc.store.has(n)
+    why = refusal(prov, has,
+                  any(mb in pc.profile_problems for mb in group),
+                  [(pc.store.provenance.get(mb) or {}).get("source")
+                   for mb in group])
+    if why is None:
+        name = report_name(prov["source"])
+        if not os.path.isfile(os.path.join(pc.results_dir, name)):
+            why = "report %s not readable" % name
+    return {"tables": "none" if not has else frame_kind(prov) or (
+                "shared" if len(group) > 1 else "single"),
+            "merge": why}
 
 
 def same_speed(old, new, tol=MERGE_TOL):

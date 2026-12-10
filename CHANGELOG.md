@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+* **Web panel: `SPLIT=1` and `MERGE=1` in the Calibrate dialog.** Both
+  were console-only, and users with AWD printers asked on Discord for
+  them in the panel. Above *Speeds* the dialog now has:
+  * *What to do*: **New calibration** (as before), or **Add speeds to
+    the current calibration**: measure only the speeds you pick and
+    merge them into the current tables (`MERGE=1`), the other speeds
+    keep their values. Per motor it shows the calibrated speeds and a
+    list to add, prefilled with the verification speeds below the
+    lowest calibrated one and the speeds the report suggests between
+    calibration speeds. Slow speeds are what it is for first: below the
+    lowest calibrated speed the correction is held from there, and on a
+    community AWD calibration from 20 mm/s the held H1 made 10 mm/s
+    worse (6 → 12 µm); on the Phoenix MINI a calibration with 10 and
+    14.5 mm/s took two AWD pairs from −57 / −60 % to −90 / −84 %. The dialog says which calibrated
+    speed a new one replaces (within 5 %), how many table points result
+    and how long it takes. Each motor is merged into its own
+    calibration (`SOURCE=`), so motors calibrated in different runs
+    work too.
+  * *Motor pairs* (printers with a group of two motors): **a table per
+    motor** (`SPLIT=1`) with a short note on when it is worth it (the
+    angle between the two motors changes: a motor sync run again, lost
+    steps, AWD without `SYNC_MOTORS RESTORE_SYNC=1`). Ticked when the
+    pairs have a table per motor already.
+  * What cannot run is shown with its reason instead of failing as a
+    command: a motor that cannot be merged into (a table per motor, no
+    calibration yet, a changed driver setup or harmonics list) or a
+    pair that cannot be split (coarse microsteps, a group that does not
+    turn alone). The reasons come from the plugin: the new status entry
+    `calibrate` (per motor: `tables`, `merge`, `split`) uses the same
+    checks as the commands.
+
 * **Harmonics per motor: `harmonics_<stepper>`.** A harmonic can help on
   one motor and not on another. Issue #35 (NSO2, Cartesian, one X motor
   and a Y pair calibrated with `SPLIT=1`): H4 took X from −89 % to −94 %

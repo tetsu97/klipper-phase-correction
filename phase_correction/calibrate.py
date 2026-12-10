@@ -800,27 +800,16 @@ class Calibration(Runner):
             src = prov.get("source")
             new = [v for v, _ in plans[n]]
             try:
-                # the checks of WARM=1 (load_prior) first
-                if any(mb in pc.profile_problems for mb in m.members):
-                    raise merge.MergeError("the driver setup changed")
-                if prov.get("joint"):
-                    raise merge.MergeError(
-                        "the tables come from a joint calibration")
-                if (prov.get("group") or {}).get("frame") == "split":
-                    raise merge.MergeError(
-                        "the tables come from a SPLIT=1 calibration")
-                if (prov.get("group") or {}).get("frame") == "joint":
-                    # survives a restart (the provenance's own "joint"
-                    # mark is saved only since 9. 12. 2026)
-                    raise merge.MergeError(
-                        "the tables come from a joint calibration")
-                if not src or not pc.store.has(n):
-                    raise merge.MergeError("no calibration report recorded")
-                if any((pc.store.provenance.get(mb) or {}).get("source")
-                       != src for mb in m.members):
-                    raise merge.MergeError("the motors of the group come "
-                                           "from different calibrations")
-                name = "calibration-%s.json" % src
+                # what shows without the report: the rule the status
+                # object (the panel's dialog) uses too
+                why = merge.refusal(
+                    prov, pc.store.has(n),
+                    any(mb in pc.profile_problems for mb in m.members),
+                    [(pc.store.provenance.get(mb) or {}).get("source")
+                     for mb in m.members])
+                if why:
+                    raise merge.MergeError(why)
+                name = merge.report_name(src)
                 try:
                     with open(os.path.join(pc.results_dir, name)) as f:
                         rep = json.load(f)

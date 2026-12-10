@@ -21,9 +21,11 @@ import logging
 import math
 import os
 import time
+import types
 
 import numpy as np
 
+from . import groups
 from . import models
 from . import split
 from .calibrate import (CAP, PROBE_MAG, RETRY_MIN_UM, SNR_DIST,
@@ -91,6 +93,19 @@ def check(cal, m, frames):
         return ("%s: SPLIT=1 needs the group to turn on its own (here "
                 "only JOINT=1 measures it)" % m.label)
     return coarse(cal, m)
+
+
+def possible(pc, group, frames, isolated=True):
+    """Why SPLIT=1 would be refused for this motor group (leader first)
+    as the printer is configured, or None: check() itself, for the status
+    object (the panel's dialog) - with all the group's harmonics, which
+    is what SPLIT=1 calibrates.  isolated: the group turns on its own."""
+    m = types.SimpleNamespace(
+        name=group[0], members=list(group), label=groups.label(group),
+        isolated=isolated, period=pc.steppers[group[0]].period())
+    cal = types.SimpleNamespace(
+        pc=pc, hs_of=lambda x: list(pc.harmonics_of(x.name)))
+    return check(cal, m, frames)
 
 
 def coarse(cal, m):

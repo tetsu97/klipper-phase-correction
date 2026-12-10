@@ -100,6 +100,38 @@ your printer cannot or should not go that fast, or to save time:
   panel's *Settings* tab (or in `printer.cfg`). The Mainsail dashboard panel
   offers the presets and the toolhead limit.
 
+  Above *Speeds* the Calibrate dialog offers two more choices, where
+  they apply:
+  * **What to do** (with a calibration installed): *New calibration*
+    measures all speeds and replaces the tables. *Add speeds to the
+    current calibration* measures only the speeds you pick and merges
+    them into the current tables (`MERGE=1`, [below](#merge1-re-measure-or-add-some-speeds)); the other
+    speeds keep their values. Per motor (group) it shows the calibrated
+    speeds and a list of speeds to add, which starts with the
+    verification speeds below the lowest calibrated one (10 and 14.5
+    mm/s under a calibration that starts at 20 mm/s) and the speeds the
+    calibration report suggests between calibration speeds, as far as
+    the table has room. You can remove them and type others; the dialog
+    says which calibrated speed a new one replaces (within 5 %), how
+    many table points result and how long it takes. A motor that cannot
+    be merged into is listed with the reason (no calibration yet, a
+    table per motor, a joint calibration, a changed driver setup or
+    harmonics list, a missing report) and left out; when that holds for
+    every motor the choice is disabled. Each motor gets its own command
+    with `SOURCE=` of its calibration (one command when all motors get
+    the same speeds and come from one calibration), with `GAPS=0`:
+    exactly the speeds shown.
+  * **Motor pairs** (a new calibration on a printer with a group of two
+    motors): *a table per motor* is `SPLIT=1`
+    ([below](#experimental-split1-a-table-per-motor-of-a-group)) for the
+    pairs it names. Ticked when the pairs have a table per motor now. A
+    pair `SPLIT=1` would refuse (coarse microsteps, a group that does
+    not turn on its own) is shown with the reason and keeps its shared
+    table, as does a group of more than two motors; the dialog then
+    sends one command per motor, since `SPLIT=1` holds for a whole
+    command. The time estimate counts a split pair with about twice the
+    time (65 s per speed on the Phoenix MINI).
+
 What the choice means:
 
 * Above the highest calibrated speed the correction fades out (from 1.05×
@@ -414,7 +446,8 @@ selected motors come from another calibration by the time the command
 runs (a `PHASE_CORRECTION_RESTORE` or a calibration in between), it is
 refused before anything moves: speeds picked for one set of calibration
 speeds can replace points of another. The panel's *Measure these speeds*
-sends it.
+and the Calibrate dialog's *Add speeds to the current calibration* send
+it.
 
 `WARM=1` (alone or with `MERGE=1`) starts a point only from rows that
 were probed with the accelerometer in use and with a driver setup and

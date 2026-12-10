@@ -697,7 +697,7 @@ function drawAll() {
   }
 }
 // chips are clickable spans: make them reachable and usable by keyboard
-new MutationObserver(() => document.querySelectorAll(".chip[data-stepper], .chip[data-spec], .chip[data-preset], .chip[data-v], .chip[data-hiw], .chip[data-hmh]").forEach(c => {
+new MutationObserver(() => document.querySelectorAll(".chip[data-stepper], .chip[data-spec], .chip[data-preset], .chip[data-v], .chip[data-hiw], .chip[data-hmh], .chip[data-mode], .chip[data-rm]").forEach(c => {
   if (c.tabIndex !== 0) { c.tabIndex = 0; c.setAttribute("role", "button"); }
   c.setAttribute("aria-pressed", c.classList.contains("active") ? "true" : "false");
 })).observe(document.body, { childList: true, subtree: true });
@@ -1518,10 +1518,10 @@ function intervalWarn(st, merge) {
   // than the table has places for (max_points).  A report without the
   // list (before it existed) gets no advice: the middle of an interval
   // could replace both of its ends.
-  const plan = Array.isArray(st.speeds) ? st.speeds.map(Number) : [];
-  const room = Math.max(0, (Number((pc().speeds || {}).max_points) || 15) - plan.length);
-  const safe = v => Number.isFinite(v) && v > 0 && iv.some(x => Number(x.from) < v && v < Number(x.to) && Math.min(v - Number(x.from), Number(x.to) - v) > 0.05 * v + 1e-9) && !plan.some(q => Math.abs(q - v) <= 0.05 * v + 1e-9);
-  const mids = Array.isArray(chk.suggested) ? uniq(chk.suggested.map(Number).filter(safe)).sort((a, b) => a - b).slice(0, 3).slice(0, room) : [];
+  // (gapSpeeds: the Calibrate dialog's "Add speeds" suggests the same)
+  const maxPoints = Number((pc().speeds || {}).max_points) || 15;
+  const room = Math.max(0, maxPoints - (Array.isArray(st.speeds) ? st.speeds.length : 0));
+  const mids = gapSpeeds(st, maxPoints);
   const btn = merge && mids.length ? ` <button class="btn" data-merge="${esc(merge.stepper)}" data-speeds="${esc(mids.join(","))}" data-axes="${esc(merge.axes)}" data-hs="${esc(merge.harmonics.join(","))}" data-session="${esc(merge.session)}">Measure these speeds</button>` : "";
   const add = mids.length ? `For measured values add ${esc(mids.join(","))} to <code>SPEEDS=</code> and calibrate again.${btn}` : !Array.isArray(chk.suggested) ? "" : !room ? "The table is full: no speed can be added." : "No speed in between is suggested (the calibration speeds there are too close together, or one in between was measured and rejected).";
   return `<div class="warnbox"><b>Between calibration speeds:</b> the correction changes fast between ${items.join(", ")}${iv.length > 6 ? ` and ${iv.length - 6} more` : ""}. There it is interpolated, not measured. ${add}</div>`;
@@ -1529,10 +1529,16 @@ function intervalWarn(st, merge) {
 // the stepper's tables come from this report (status sources: the session
 // in the tables' provenance - a REFIT changes the tables' id, not their
 // source) and it can be merged into: installed, no table per motor
-function mergeTarget(data, n) {
+function mergeTarget(data, n) { const r = mergeInfo(data, n); return r.why ? null : r; }
+// the same with the reason: { why } when it cannot be merged into (the
+// Calibrate dialog's "Add speeds" shows it)
+function mergeInfo(data, n) {
   const st = data.steppers[n], p = pc();
-  if (!(p.speeds || {}).merge || !data.session || (p.sources || {})[n] !== data.session || st.kept || st.split) return null;
-  if (!Array.isArray(data.harmonics) || !data.harmonics.every(h => Number.isInteger(h))) return null;
+  if (!(p.speeds || {}).merge) return { why: "this plugin version has no MERGE=1" };
+  if (!data.session || (p.sources || {})[n] !== data.session) return { why: "its tables do not come from this report" };
+  if (st.kept) return { why: "that run kept the calibration from before" };
+  if (st.split) return { why: "the tables come from a SPLIT=1 calibration" };
+  if (!Array.isArray(data.harmonics) || !data.harmonics.every(h => Number.isInteger(h))) return { why: "the report's harmonics cannot be read" };
   // the harmonics this motor was calibrated with (after 0.15.2: per motor; a
   // report from before: the report's list).  Another list than the motor
   // has now (harmonics_<stepper> changed since, shorter or longer): no
@@ -1542,10 +1548,10 @@ function mergeTarget(data, n) {
   // HARMONICS= more than was calibrated, which is fine); a report without
   // it can only show a harmonic the motor lost.
   const hs = calHs(data, n), then = st.motor_harmonics, key = a => a.map(Number).sort((x, y) => x - y).join(",");
-  if (p.motor_harmonics && (Array.isArray(then) ? key(then) !== key(hsOf(p, n)) : !hs.every(h => hsOf(p, n).includes(h)))) return null;
+  if (p.motor_harmonics && (Array.isArray(then) ? key(then) !== key(hsOf(p, n)) : !hs.every(h => hsOf(p, n).includes(h)))) return { why: `its harmonics changed since the calibration (now ${hsText(hsOf(p, n))})` };
   // the session goes into the command (SOURCE=): only what a G-code
   // parameter carries
-  if (!/^[0-9A-Za-z_.-]+$/.test(data.session)) return null;
+  if (!/^[0-9A-Za-z_.-]+$/.test(data.session)) return { why: "the report's session name cannot go into a command" };
   return { stepper: n, axes: ["along", "3d", "auto"].includes(data.axes) ? data.axes : "along", harmonics: hs, session: data.session };
 }
 // a calibration report's harmonics of one motor
@@ -2819,6 +2825,208 @@ function bindSettings() {
       send({ reset: true });
   };
 }
+// ---------------------------------------------------------------- calibrate dialog
+// >>> calibrate dialog logic
+// What the Calibrate dialog offers and sends, without the DOM
+// (tests/test_web_calibrate.py runs this block in node; mergePlan against
+// merge.py plan()).  MERGE=1 replaces a calibrated speed within 5 % of a
+// new one (merge.py MERGE_TOL, relative to the new speed).
+const MERGE_TOL = 0.05;
+const sameSpeed = (old, v) => Math.abs(old - v) <= MERGE_TOL * v + 1e-9;
+// calibrated speeds + speeds to measure -> what MERGE=1 makes of them:
+// { speeds, kept, replaced: [[old, new]], added, error } (error: the
+// command would refuse it; limit: the points a table holds)
+function mergePlan(prior, add, limit) {
+  const srt = a => [...new Set(a.map(Number))].sort((x, y) => x - y);
+  prior = srt(prior); add = srt(add);
+  const kept = [], replaced = [];
+  for (const v of prior) {
+    const near = add.filter(w => sameSpeed(v, w));
+    if (near.length) replaced.push([v, near.reduce((a, w) => Math.abs(w - v) < Math.abs(a - v) ? w : a)]);
+    else kept.push(v);
+  }
+  const taken = new Set(replaced.map(x => x[1]));
+  const speeds = kept.concat(add).sort((x, y) => x - y);
+  let error = null;
+  // a table stores speeds to 0.01 mm/s
+  for (let i = 1; i < speeds.length && !error; i++)
+    if (speeds[i - 1].toFixed(2) === speeds[i].toFixed(2)) error = `${speeds[i - 1]} and ${speeds[i]} mm/s are the same speed in a table`;
+  if (!error && speeds.length > limit) error = `${speeds.length} speeds, ${speeds.length - limit} more than the ${limit} a table holds: remove some, or move them onto calibrated speeds (within 5 % they replace them)`;
+  return { speeds, kept, replaced, added: add.filter(w => !taken.has(w)), error };
+}
+// the speeds a calibration report's interval check suggests (the host's
+// list), as far as they still are safe: inside a flagged interval, 5 %
+// away from its ends and from every calibrated speed, at most three and
+// no more than the table has places for
+function gapSpeeds(st, maxPoints) {
+  const chk = (st && st.interval_checks) || {}, iv = chk.intervals;
+  if (!Array.isArray(iv) || !Array.isArray(chk.suggested)) return [];
+  const plan = Array.isArray(st.speeds) ? st.speeds.map(Number) : [];
+  const room = Math.max(0, maxPoints - plan.length);
+  const safe = v => Number.isFinite(v) && v > 0 && iv.some(x => Number(x.from) < v && v < Number(x.to) && Math.min(v - Number(x.from), Number(x.to) - v) > MERGE_TOL * v + 1e-9) && !plan.some(q => sameSpeed(q, v));
+  return [...new Set(chk.suggested.map(Number).filter(safe))].sort((a, b) => a - b).slice(0, 3).slice(0, room);
+}
+// the verification speeds below the lowest calibrated one (and not within
+// 5 % of it): there the correction is the lowest point's, held - what a
+// verification shows as a residual or an overshoot at slow speeds
+function slowSpeeds(plan, verify) {
+  plan = plan.map(Number).filter(v => Number.isFinite(v) && v > 0);
+  if (!plan.length) return [];
+  const lo = Math.min(...plan);
+  return [...new Set((verify || []).map(Number).filter(v => Number.isFinite(v) && v > 0 && v < lo && !plan.some(q => sameSpeed(q, v))))].sort((a, b) => a - b);
+}
+// "Add speeds": what the dialog starts with for one motor - the slow
+// speeds first (when the table has no room for all), then the gaps
+function addSuggest(st, verify, maxPoints) {
+  const plan = Array.isArray(st && st.speeds) ? st.speeds.map(Number) : [];
+  const room = Math.max(0, maxPoints - plan.length);
+  return [...new Set(slowSpeeds(plan, verify).reverse().concat(gapSpeeds(st, maxPoints)))].slice(0, room).sort((a, b) => a - b);
+}
+// The status object's `calibrate` (per motor / group leader: tables,
+// merge, split - the commands' own rules) -> what the dialog offers; null
+// with a plugin that has none (the dialog then is as before).  pairs:
+// groups of two; splittable: those SPLIT=1 takes; others: larger groups
+function calChoices(p) {
+  const cs = p.calibrate;
+  if (!cs || typeof cs !== "object") return null;
+  const motors = leaders(p).map(n => {
+    const c = cs[n] || {}, size = ((p.groups || {})[n] || [n]).length;
+    return { n, label: glabel(p, n), size, tables: c.tables || "none", merge: c.merge || null, split: size === 2 ? c.split || null : null };
+  });
+  const pairs = motors.filter(m => m.size === 2), splittable = pairs.filter(m => !m.split);
+  return { motors, pairs, splittable, others: motors.filter(m => m.size > 2),
+    installed: motors.some(m => m.tables !== "none"),
+    // the pairs have a table per motor now: keep that choice
+    splitNow: splittable.some(m => m.tables === "split") };
+}
+// New calibration -> the commands.  SPLIT=1 holds for the whole command
+// and refuses a group it cannot split, and STEPPER= takes one motor
+// (group): next to a group that keeps its shared table, one command per
+// motor.  spArgs: SPEEDS= / MAX_SPEED=; acArgs(motor): ACCEL_CHIP_...=
+function calCommands(ch, split, spArgs, acArgs) {
+  const sp = split && ch ? ch.splittable.map(m => m.n) : [];
+  if (!sp.length) return ["PHASE_CORRECTION_CALIBRATE" + spArgs + acArgs()];
+  if (ch.motors.every(m => m.size === 1 || sp.includes(m.n))) return ["PHASE_CORRECTION_CALIBRATE SPLIT=1" + spArgs + acArgs()];
+  return ch.motors.map(m => `PHASE_CORRECTION_CALIBRATE STEPPER=${gq(m.n)}${sp.includes(m.n) ? " SPLIT=1" : ""}` + spArgs + acArgs(m.n));
+}
+// Add speeds -> the commands: MERGE=1 for each motor (group) with its
+// speeds, the harmonics and axes of its calibration and that
+// calibration's session (SOURCE=: every motor of a command must come
+// from it; GAPS=0: exactly these speeds).  items: [{ n, session, speeds,
+// harmonics, axes, model }]; one command when all `all` motors of the
+// printer get the same (one report), else one per motor
+function addCommands(items, all, acArgs) {
+  const arg = x => ` MERGE=1 GAPS=0 SOURCE=${x.session} SPEEDS=${x.speeds.join(",")} HARMONICS=${x.harmonics.join(",")}${x.axes !== "along" ? ` AXES=${x.axes}` : ""}`;
+  const key = x => arg(x) + "|" + (x.model || "");
+  if (items.length > 1 && items.length === all && items.every(x => key(x) === key(items[0]))) return ["PHASE_CORRECTION_CALIBRATE" + arg(items[0]) + acArgs()];
+  return items.map(x => `PHASE_CORRECTION_CALIBRATE STEPPER=${gq(x.n)}` + arg(x) + acArgs(x.n));
+}
+// <<< calibrate dialog logic
+// The dialog's part above Speeds: "What to do" (a new calibration, or add
+// speeds to the current one with MERGE=1) and "Motor pairs" (SPLIT=1).
+// f: the dialog's spForm, af: its accelForm.  Reads the report of each
+// motor's tables (its speeds, suggestions, harmonics) before the dialog
+// opens.
+async function calForm(f, af) {
+  const p = pc(), s = p.speeds || {}, ch = calChoices(p);
+  const motors = ch ? ch.motors : [];
+  const maxPoints = Number(s.max_points) || 15, sps = s.sec_per_speed || {}, sec = sps.calibration || 30;
+  const lim = Math.min(Number(s.max_speed) || 250, (S.status.toolhead || {}).max_velocity || Infinity);
+  const guess = s.kinematics === "corexy" ? Math.SQRT1_2 : 1;
+  // per motor: { why } it cannot be added to, or its merge target with
+  // the calibrated speeds (plan) and the speeds to add
+  const tg = {};
+  if (ch && ch.installed) await Promise.all(motors.map(async m => {
+    const t = tg[m.n] = { why: m.tables === "none" ? "no calibration yet" : !s.merge ? "this plugin version has no MERGE=1" : m.tables === "split" ? "its tables are per motor (SPLIT=1), which speeds cannot be added to yet" : m.merge };
+    if (t.why) return;
+    const session = (p.sources || {})[m.n];
+    let data = null;
+    try { data = await loadReport(`calibration-${session}.json`); } catch (e) {}
+    const st = data && readable(data) && data.steppers && data.steppers[m.n];
+    if (!st || !Array.isArray(st.speeds) || !st.speeds.length) { t.why = `its calibration report (calibration-${session}.json) cannot be read`; return; }
+    const mi = mergeInfo(data, m.n);
+    if (mi.why) { t.why = mi.why; return; }
+    const d = (s.defaults || {})[m.n] || {};
+    Object.assign(t, mi, { why: null, plan: uniq(st.speeds.map(Number)).sort((a, b) => a - b), un: d.un || guess, model: (p.models || {})[m.n] });
+    t.suggest = addSuggest(st, Array.isArray(s.verify) ? s.verify : d.verify, maxPoints);
+    t.add = t.suggest.slice();
+  }));
+  const addable = motors.filter(m => tg[m.n] && !tg[m.n].why);
+  let mode = "new", split = !!ch && ch.splitNow;
+  const row = m => {
+    const t = tg[m.n], pl = mergePlan(t.plan, t.add, maxPoints), over = t.add.filter(v => v * t.un > lim + 1e-9);
+    return { t, pl, err: pl.error || (over.length ? `${over.join(", ")} mm/s is above the toolhead limit (${fmt(lim, 0)} mm/s toolhead speed)` : "") };
+  };
+  const valid = () => mode === "add" ? addable.some(m => tg[m.n].add.length) && addable.every(m => !row(m).err) : f.valid();
+  const splitOn = () => mode === "new" && split && !!ch && ch.splittable.length > 0;
+  f.secOf = n => splitOn() && ch.splittable.some(m => m.n === n) ? sps.split || 1.8 * sec : null;
+  const cmds = () => mode === "add"
+    ? addCommands(addable.filter(m => tg[m.n].add.length).map(m => Object.assign({ n: m.n, speeds: tg[m.n].add }, tg[m.n])), motors.length, af.args)
+    : calCommands(ch, splitOn(), f.args(), af.args);
+  // the tables changed while the dialog was open (another calibration, a
+  // restore): the speeds were chosen for other tables
+  const stale = () => mode !== "add" ? "" : addable.filter(m => tg[m.n].add.length && (pc().sources || {})[m.n] !== tg[m.n].session).map(m => `The tables of ${m.label} no longer come from calibration ${tg[m.n].session}`).join("; ");
+  const pairsHtml = !ch || !ch.pairs.length ? "" : `<div id="cal-pairs" style="margin:10px 0">
+    <label class="toggle"><input type="checkbox" id="cal-split" ${split && ch.splittable.length ? "checked" : ""} ${ch.splittable.length ? "" : "disabled"}> <span><b>Motor pairs:</b> a table per motor (<code>SPLIT=1</code>)${ch.splittable.length ? ` for ${esc(ch.splittable.map(m => m.label).join(", "))}` : ""}</span></label>
+    <div class="muted small" style="margin-top:4px">A shared table fits the angle between the two motors it was calibrated at. A table per motor keeps working when that angle changes (H1 fully, H2 and H4 partly): a motor sync run again, lost steps, AWD without <code>SYNC_MOTORS RESTORE_SYNC=1</code>, an endstop per motor. If the angle stays the same, one shared table is fine and quicker.</div>
+    ${ch.pairs.filter(m => m.split).map(m => `<div class="small" style="margin-top:4px"><b>${esc(m.label)}</b>: not possible, it keeps one shared table. <span class="muted">${esc(m.split.startsWith(m.label + ": ") ? m.split.slice(m.label.length + 2) : m.split)}</span></div>`).join("")}
+    ${ch.others.length ? `<div class="muted small" style="margin-top:4px">${esc(ch.others.map(m => m.label).join(", "))}: more than two motors, calibrated as one group with a shared table (SPLIT=1 is for pairs).</div>` : ""}
+    <div class="small" id="cal-split-note" style="margin-top:4px"></div></div>`;
+  const html = !ch ? "" : `${ch.installed ? `<div class="sp-row" style="margin-bottom:2px"><span class="muted">What to do</span><span class="chip" data-mode="new">New calibration</span><span class="chip" data-mode="add">Add speeds to the current calibration</span></div>
+    <div class="muted small" id="cal-mode-note"></div><div id="cal-add" hidden></div>` : ""}${pairsHtml}`;
+  const drawAdd = el => {
+    let n = 0;
+    el.querySelector("#cal-add").innerHTML = motors.map(m => {
+      if (tg[m.n].why) return `<div class="small" style="margin:8px 0"><b>${esc(m.label)}</b>: not included. <span class="muted">${esc(tg[m.n].why)}</span></div>`;
+      const { t, pl, err } = row(m), gone = pl.replaced.map(x => x[0]), notes = [];
+      n += t.add.length;
+      const again = pl.replaced.filter(([o, v]) => o === v), moved = pl.replaced.filter(([o, v]) => o !== v);
+      if (again.length) notes.push(`${again.map(x => x[0]).join(", ")} is measured again`);
+      if (moved.length) notes.push(moved.map(([o, v]) => `${v} replaces ${o} (within 5 %)`).join(", "));
+      notes.push(t.add.length ? `${pl.speeds.length} of ${maxPoints} table points afterwards` : `nothing to add: not measured (${t.plan.length} of ${maxPoints} table points used)`);
+      return `<div style="margin:8px 0;padding-top:6px;border-top:1px solid var(--border)"><div class="sp-row" style="margin:0 0 4px"><b>${esc(m.label)}</b><span class="muted">calibrated at (motor mm/s)</span></div>
+        <div class="chips">${t.plan.map(v => `<span class="chip${gone.includes(v) ? " off" : ""}" style="cursor:default${gone.includes(v) ? "" : ";opacity:.65"}"${gone.includes(v) ? ` title="replaced"` : ""}>${esc(v)}</span>`).join("")}</div>
+        <div class="sp-row" style="margin:6px 0 2px"><span class="muted">Speeds to add</span>${t.add.map(v => `<span class="chip active" data-rm="${esc(v)}" data-m="${esc(m.n)}" title="motor ${esc(v)} mm/s ≈ toolhead ${esc(fmt(v * t.un, 0))} mm/s · click to remove">${esc(v)} ×</span>`).join("")}
+          <input type="number" data-addv="${esc(m.n)}" min="1" max="1000" step="0.5" placeholder="mm/s" aria-label="speed to add for ${esc(m.label)}">${t.add.join() !== t.suggest.join() && t.suggest.length ? ` <a href="#" data-sug="${esc(m.n)}">suggested</a>` : ""}</div>
+        <div class="small ${err ? "" : "muted"}"${err ? ` style="color:var(--crit)"` : ""}>${esc(err || notes.join(" · "))}</div></div>`;
+    }).join("") + `<div class="muted" style="margin:6px 0 10px">${n} speed${n === 1 ? "" : "s"} ≈ ${Math.max(n ? 1 : 0, Math.round(n * sec / 60))} min · exactly these speeds are measured; all other points stay as they were measured${cmds().length > 1 ? ` · ${cmds().length} runs in a row, one per motor` : ""}</div>`;
+    el.querySelectorAll("[data-rm]").forEach(c => c.onclick = () => { const t = tg[c.dataset.m]; t.add = t.add.filter(v => v !== +c.dataset.rm); draw(el); });
+    el.querySelectorAll("[data-sug]").forEach(a => a.onclick = e => { e.preventDefault(); const t = tg[a.dataset.sug]; t.add = t.suggest.slice(); draw(el); });
+    el.querySelectorAll("[data-addv]").forEach(i => i.onchange = () => {
+      const x = parseFloat(i.value), t = tg[i.dataset.addv];
+      if (!isFinite(x) || x < 1 || x > 1000) { i.classList.add("bad"); return; }
+      t.add = uniq(t.add.concat([Math.round(10 * x) / 10])).sort((a, b) => a - b);
+      draw(el);
+      const again = [...el.querySelectorAll("[data-addv]")].find(e => e.dataset.addv === i.dataset.addv);
+      if (again) again.focus();
+    });
+  };
+  const draw = el => {
+    if (!ch) return;
+    el.querySelectorAll("[data-mode]").forEach(c => { c.classList.toggle("active", c.dataset.mode === mode); c.classList.toggle("off", c.dataset.mode === "add" && !addable.length); });
+    const note = el.querySelector("#cal-mode-note");
+    if (note) note.innerHTML = mode === "add"
+      ? "Measures only the speeds you pick and merges them into the current tables (<code>MERGE=1</code>); the other speeds keep their values. For example slow speeds below the lowest calibrated one, or a gap the calibration report flags."
+      : "Measures all speeds and replaces the current tables." + (addable.length ? "" : ` <i>Add speeds</i> is not possible here: ${motors.map(m => `<b>${esc(m.label)}</b>: ${esc(tg[m.n].why)}`).join("; ")}. A new calibration is the way to change the tables.`);
+    const add = el.querySelector("#cal-add"), pairs = el.querySelector("#cal-pairs"), sp = el.querySelector("#sp-head");
+    if (add) add.hidden = mode !== "add";
+    if (pairs) pairs.hidden = mode !== "new";
+    if (sp && sp.closest("details")) sp.closest("details").hidden = mode === "add";   // the speed list is the motors' own here
+    if (mode === "add") drawAdd(el);
+    const sn = el.querySelector("#cal-split-note");
+    if (sn) sn.innerHTML = !splitOn() ? "" : `About ${esc(fmt((sps.split || 1.8 * sec) / sec, 1))}× the time for each pair (included in the estimate under <i>Speeds</i>). Speeds cannot be added to per-motor tables later (<i>Add speeds</i>); a change then is a new calibration.${cmds().length > 1 ? ` Runs as ${cmds().length} calibrations in a row, one per motor, each with its own report; <i>Restore</i> then goes back by the last of them only.` : ""}`;
+    f.draw(el);
+    document.getElementById("dlg-yes").disabled = !valid();
+  };
+  const bind = el => {
+    if (!ch) return;
+    el.querySelectorAll("[data-mode]").forEach(c => c.onclick = () => { if (c.dataset.mode === "add" && !addable.length) return; mode = c.dataset.mode; draw(el); });
+    const cb = el.querySelector("#cal-split");
+    if (cb) cb.onchange = () => { split = cb.checked; draw(el); };
+    draw(el);
+  };
+  return { html, bind, valid, cmds, stale };
+}
 // ---------------------------------------------------------------- measuring speeds
 // The dialogs of Calibrate/Verify offer the speed points: a preset (quick /
 // standard / fine), the motor speed range, the toolhead speed limit
@@ -2836,7 +3044,7 @@ function spInfo(type) {
   const un = names.length ? names.map(n => d[n].un || guess) : [guess];
   const sec = (s.sec_per_speed || {})[type] || (type === "verify" ? 25 : 30);
   return { def, hwDef, configured: !!s[type], max: s.max_speed || 250, maxPoints: s.max_points || 15,
-    vmax: (S.status.toolhead || {}).max_velocity || null, un, sec };
+    vmax: (S.status.toolhead || {}).max_velocity || null, un, sec, names };
 }
 // every dialog starts from the printer's defaults (Settings / printer.cfg);
 // changes in the dialog apply to that run only and are not remembered
@@ -2880,6 +3088,10 @@ function accelForm() {
 }
 function spForm(type) {
   const info = spInfo(type), st = spLoad(type, info);
+  // api.secOf(motor): seconds per speed of one motor when it differs
+  // (a pair with SPLIT=1); api.draw(el) after it changed
+  const api = { secOf: null };
+  const secOf = i => (api.secOf && api.secOf(info.names[i])) || info.sec;
   // at least one point within the toolhead limit for every motor
   const valid = () => { const use = spList(st, info).filter(v => !st.off.includes(v)), lim = spLimit(st, info);
     return st.max > 10 && use.length > 0 && info.un.every(u => use.some(v => v * u <= lim + 1e-9)); };
@@ -2889,7 +3101,7 @@ function spForm(type) {
     // per motor: the points within the limit (the plugin skips the others)
     const runs = info.un.map(u => use.filter(v => v * u <= lim + 1e-9).length);
     const skipped = info.un.map((u, i) => use.length - runs[i]);
-    const min = Math.round(runs.reduce((a, b) => a + b, 0) * info.sec / 60);
+    const min = Math.round(runs.reduce((a, b, i) => a + b * secOf(i), 0) / 60);
     const notes = [];
     if (!(st.max > 10)) notes.push("the toolhead limit must be above 10 mm/s");
     if (!use.length) notes.push("no speed selected");
@@ -2934,7 +3146,7 @@ function spForm(type) {
     if (st.max !== info.max) a += ` MAX_SPEED=${st.max}`;
     return a;
   };
-  return { html, bind, args, valid };
+  return Object.assign(api, { html, bind, args, valid, draw });
 }
 document.getElementById("b-toggle").onclick = () => gcode(pc().enabled ? "PHASE_CORRECTION_DISABLE" : "PHASE_CORRECTION_ENABLE");
 document.getElementById("b-cal").onclick = async () => {
@@ -2947,12 +3159,17 @@ document.getElementById("b-cal").onclick = async () => {
     "<li>Z moves to the calibration height first</li>" +
     "<li>The new profile is saved and enabled when it finishes" + (pc().previous !== undefined ? "; the current one is kept as the previous profile (Restore on the Overview)" : "") + "</li>" +
     (hsOwn(pc()) ? `<li>Harmonics per motor (printer.cfg): <b>${esc(hsOwnText(pc()))}</b>. A harmonic outside a motor's list is not measured on it, and a table it had there is dropped</li>` : "") + NO_CANCEL() + "</ul>";
-  const r0 = runState();
+  // what to do (new / add speeds) and the motor pairs: from the status
+  // and the reports of the current tables
+  const cf = await calForm(f, af);
   const ver = `<label class="toggle" style="margin:8px 0 4px"><input type="checkbox" id="cal-ver" checked> Verify afterwards (+ about ${estMin("verify")} min, with the verification defaults)</label>`;
   let after = false;
-  if (await confirmRun("Start calibration?", text + ver + f.html + af.html, el => { f.bind(el); af.bind(el); el.querySelector("#cal-ver").onchange = e => { after = e.target.checked; }; after = el.querySelector("#cal-ver").checked; }, "Start calibration") && f.valid() && stillOk()) {
-    // one script: Klipper runs the verification only when the calibration succeeded
-    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_CALIBRATE" + f.args() + af.args() + (after ? "\nPHASE_CORRECTION_VERIFY" + af.args() : ""));
+  if (await confirmRun("Start calibration?", text + cf.html + ver + f.html + af.html, el => { f.bind(el); af.bind(el); cf.bind(el); el.querySelector("#cal-ver").onchange = e => { after = e.target.checked; }; after = el.querySelector("#cal-ver").checked; }, "Start calibration") && cf.valid() && stillOk()) {
+    const gone = cf.stale();
+    if (gone) { S.cmdError = { cmd: "Not started", msg: gone }; setTab("overview"); return; }
+    // one script: Klipper runs the next command (another motor's
+    // calibration, the verification) only when the one before succeeded
+    S.log = []; setTab("overview"); gcode(cf.cmds().join("\n") + (after ? "\nPHASE_CORRECTION_VERIFY" + af.args() : ""));
   }
 };
 document.getElementById("b-live").onclick = async () => {

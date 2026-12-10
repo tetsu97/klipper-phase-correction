@@ -209,6 +209,8 @@ class PhaseCorrection:
         if self.settings_problem:
             logging.warning("phase_correction: %s", self.settings_problem)
         self._speed_status = None     # see speed_status()
+        self._alone = {}              # group leader -> turns alone (ready)
+        self._split_status = None     # see calibrate_status()
         self._accel_chips = []        # filled at connect
         self._motor_axes = {}         # stepper -> "x" / "y" / "xy" (ready)
         self.apply_settings()
@@ -723,7 +725,7 @@ class PhaseCorrection:
 
     def _ready(self):
         try:
-            from .measure import motor_vector
+            from .measure import NotAlone, motor_vector
             st = self.toolhead.get_status(self.reactor.monotonic())
             lo, hi = st["axis_minimum"], st["axis_maximum"]
             center = [(lo[i] + hi[i]) / 2.0 for i in range(3)]
@@ -734,8 +736,22 @@ class PhaseCorrection:
                         motor_vector(kin, n, center))
                 except ValueError:
                     pass
+            # groups that cannot turn on their own (four-motor hybrid
+            # CoreXY): SPLIT=1 refuses them.  Not on an IDEX, where the
+            # command looks for carriage modes that let them
+            if self.printer.lookup_object("dual_carriage", None) is None:
+                for g in self.groups:
+                    if len(g) < 2:
+                        continue
+                    try:
+                        motor_vector(kin, g[0], center, g)
+                    except NotAlone:
+                        self._alone[g[0]] = False
+                    except ValueError:
+                        pass
         except ImportError:
             pass                      # no numpy: accel_status() guesses
+        self._split_status = None
         caps = {}
         for n, st in self.steppers.items():
             caps[n] = {k: (v is True) for k, v in capabilities(st).items()}
@@ -2664,6 +2680,10 @@ class PhaseCorrection:
                 # (the report MERGE=1 merges into), or None
                 "sources": {n: (self.store.provenance.get(n) or {}).get(
                     "source") for n in self.names},
+                # per motor (group leader): what its tables are and
+                # whether MERGE=1 / SPLIT=1 are possible (the panel's
+                # Calibrate dialog)
+                "calibrate": self.calibrate_status(),
                 "previous": self.previous_status(),
                 "checks": {"numpy": self.has_numpy,
                            "accelerometer": bool(self._accel_chips),
@@ -2674,6 +2694,43 @@ class PhaseCorrection:
                 "plots": plots.status(),
                 "speeds": self.speed_status(),
                 "settings": self.settings_status()}
+
+    def calibrate_status(self):
+        """{leader: {"tables": "none" / "single" / "shared" / "split" /
+        "joint", "merge": None or why MERGE=1 would be refused, and for a
+        group "split": None or why SPLIT=1 would be}} - the commands' own
+        rules (merge.refusal, split_calibrate.check), so a panel can
+        offer what will run instead of letting the command fail.  Cheap
+        (polled): the merge part looks for the report without reading it
+        (the command checks its contents: harmonics, measuring setup);
+        the split part depends on the configuration only and is worked
+        out once after connect."""
+        from . import merge
+        if self._split_status is None and self.steppers:
+            out = {}
+            try:
+                from . import split_calibrate
+                frames = self.group_frames()
+                for g in self.groups:
+                    if len(g) > 1:
+                        out[g[0]] = split_calibrate.possible(
+                            self, g, frames, self._alone.get(g[0], True))
+            except ImportError:
+                # no numpy: nothing can be measured (checks.numpy)
+                out = {g[0]: "numpy is missing" for g in self.groups
+                       if len(g) > 1}
+            except Exception:
+                # the status must not fail (Klipper shuts down): unknown,
+                # the command decides
+                logging.exception("phase_correction: split status")
+                out = {}
+            self._split_status = out
+        res = {}
+        for g in self.groups:
+            res[g[0]] = merge.group_status(self, g)
+            if len(g) > 1:
+                res[g[0]]["split"] = (self._split_status or {}).get(g[0])
+        return res
 
     def speed_status(self):
         """Measuring speeds for the panels: what the config sets (motor
@@ -2702,6 +2759,8 @@ class PhaseCorrection:
             "kinematics": self.kinematics_name,
             "sec_per_speed": {
                 "calibration": speeds.CAL_SEC_PER_SPEED,
+                # a pair with SPLIT=1 (an estimate)
+                "split": speeds.SPLIT_SEC_PER_SPEED,
                 # default VERIFY: 2 directions x 2 arms x 3 repeats
                 "verify": round(12 * speeds.VER_SEC_PER_RUN, 1)},
             "defaults": defaults}

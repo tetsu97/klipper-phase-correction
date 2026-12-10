@@ -100,6 +100,15 @@ below).
 
   ![speed choice](img/panel-speeds.png)
 
+* **Add speeds, motor pairs**: above *Speeds*, the Calibrate dialog
+  offers *Add speeds to the current calibration* (`MERGE=1`: measure
+  only the chosen speeds, e.g. slow ones below the lowest calibrated
+  speed, and merge them into the current tables) once a calibration is
+  installed, and on a printer with motor pairs *a table per motor*
+  (`SPLIT=1`). What is not possible on this printer is shown with the
+  reason instead of failing as a command (status `calibrate`). See
+  [choosing the speeds](calibration.md#choosing-the-speeds).
+
 * **Fine sweep**: the Verify dialog's *Fine sweep* switch runs
   `PHASE_CORRECTION_VERIFY SWEEP=`: many speeds, one repeat, to find a
   residual between the calibration speeds. Empty fields are the default

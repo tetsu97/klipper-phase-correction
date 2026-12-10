@@ -27,7 +27,7 @@
   axis limits.
   The plugin knows only the axis limits, not clips, docks, parked IDEX
   carriages or other objects; check the path yourself.
-* Motor speeds 20–280 mm/s (198 mm/s toolhead speed on CoreXY), motor
+* Motor speeds 10–280 mm/s (198 mm/s toolhead speed on CoreXY), motor
   acceleration 4000 mm/s², both limited so the toolhead stays within the
   printer's `max_velocity` / `max_accel` (on CoreXY a motor turning alone
   moves the toolhead at 0.71× its speed, so the motor may accelerate up to
@@ -58,7 +58,7 @@ All parameters are optional:
 | Parameter | Default | |
 |---|---|---|
 | `STEPPER` | all configured motors | one motor, with the rest of its group (e.g. its AWD partner) |
-| `SPEEDS` | electrical 25–350 Hz, 12 points (20–280 mm/s at a 0.8 mm period) | **motor** speeds, at most 31, positive; sorted and de-duplicated |
+| `SPEEDS` | electrical 12.5–350 Hz, 14 points (10–280 mm/s at a 0.8 mm period; 20–280 mm/s up to 0.15.2) | **motor** speeds, at most 31, positive; sorted and de-duplicated |
 | `HARMONICS` | configured `harmonics`, per motor its own list (`harmonics_<stepper>`, [configuration](configuration.md#harmonics-per-motor)) | a subset of `harmonics`; each motor measures the ones in its own list, and the command is refused when that leaves a selected motor nothing. The other harmonics of the motor's list keep their tables; refused on a motor whose saved calibration does not match the driver setup |
 | `CENTER_X`, `CENTER_Y` | `calibration_center` | give both |
 | `Z_HEIGHT` | `calibration_z_height` | |
@@ -78,8 +78,12 @@ settings before it starts.
 
 ### Choosing the speeds
 
-The defaults cover 20–280 mm/s **motor** speed in 12 points. Change them if
-your printer cannot or should not go that fast, or to save time:
+The defaults cover 10–280 mm/s **motor** speed in 14 points. Change them if
+your printer cannot or should not go that fast, or to save time. Up to
+0.15.2 they started at 20 mm/s: below the lowest calibrated speed the
+tables hold that speed's value, which can miss at 10–15 mm/s. For a
+calibration like that, *Add speeds* in the panel (or `SPEEDS=10,14.5
+MERGE=1`) adds the slow points without a new calibration.
 
 * **Limit the speed**: `MAX_SPEED=<toolhead mm/s>` for one run, or
   `calibration_max_speed:` in `[phase_correction]` (or the panel's

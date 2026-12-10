@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+* **The default calibration starts at 10 mm/s (20 mm/s before).** Two
+  more points (12.5 and 18.125 Hz electrical: 10 and 14.5 mm/s at a
+  0.8 mm period), 14 in all, about a minute longer. Below the lowest
+  calibrated speed the tables hold that speed's value, and that is where
+  the verifications showed the largest rest: on a community AWD
+  calibration from 20 mm/s the held H1 made 10 mm/s worse (6 → 12 µm);
+  on the Phoenix MINI, measuring 10 and 14.5 mm/s took H4 at 10 mm/s
+  from 12–27 µm to 0.1–1.1 µm and two AWD pairs from −57 / −60 % to
+  −90 / −84 %. A point the probes cannot measure there (H1 is often
+  below the accelerometer's noise at 10 mm/s) stays held as before.
+  Calibrations made with the old defaults keep working; *Add speeds* in
+  the panel (or `SPEEDS=10,14.5 MERGE=1`) adds the slow points to them.
+  `calibration_speeds:` / `SPEEDS=` are unchanged.
+
 * **Web panel: `SPLIT=1` and `MERGE=1` in the Calibrate dialog.** Both
   were console-only, and users with AWD printers asked on Discord for
   them in the panel. Above *Speeds* the dialog now has:

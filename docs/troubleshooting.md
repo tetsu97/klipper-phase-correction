@@ -339,9 +339,13 @@ Expected above ~100 mm/s, where frame resonances dominate. The "motor
 harmonics" row is the one phase correction controls.
 
 **Little or no improvement below 20 mm/s**
-The default calibration starts at 20 mm/s; below it the correction is
-extrapolated and fades out. Try the driver's microstep table
-(`PHASE_CORRECTION_CALIBRATE_LUT`) if your driver has one.
+Calibrations of 0.15.2 and older started at 20 mm/s by default; below the lowest
+calibrated speed the correction holds that speed's value, which can miss
+or overshoot. Add the slow speeds (*Add speeds* in the panel's Calibrate
+dialog, or `PHASE_CORRECTION_CALIBRATE SPEEDS=10,14.5 MERGE=1`); the
+defaults start at 10 mm/s now. Points the probes cannot measure there
+(weak probe response, below noise) stay held. Try the driver's microstep
+table (`PHASE_CORRECTION_CALIBRATE_LUT`) if your driver has one.
 
 **HTTP 504 or a timeout when calling commands via curl**
 Moonraker's proxy or a reverse proxy times out before the measurement

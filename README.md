@@ -85,7 +85,7 @@ All 15 reports, how to read the numbers, repeatability and low speeds:
    microstep, repeating every electrical cycle (4 full steps).
 2. **It shakes the toolhead** at whole multiples of that cycle's frequency, which rises
    with speed; near a frame resonance that is one cause of fine vertical banding (VFA).
-3. **Measure it.** One motor at a time, at 20–280 mm/s, with the printer's own accelerometer.
+3. **Measure it.** One motor at a time, at 10–280 mm/s, with the printer's own accelerometer.
 4. **Cancel it with step timing.** The plugin shifts when each STEP pulse lands, by the
    inverse of the measured error. Nothing is flashed.
 

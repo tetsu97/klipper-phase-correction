@@ -119,8 +119,10 @@ class CalibrateDialog(unittest.TestCase):
 
     def test_suggested_speeds(self):
         # a calibration from 20 mm/s up (the default plan of a 0.8 mm
-        # period): the verification's two speeds below it
-        cal = speeds.default_speeds(0.8, speeds.CAL_FE)
+        # period up to 0.15.2): the verification's two speeds below it
+        cal = [20.0, 30.0, 40.0, 52.0, 64.0, 80.0, 100.0, 120.0, 150.0,
+               180.0, 220.0, 280.0]
+        self.assertEqual(speeds.default_speeds(0.8, speeds.CAL_FE)[2:], cal)
         ver = speeds.default_speeds(0.8, speeds.VER_FE)
         st = {"speeds": cal, "interval_checks": {
             "intervals": [{"from": 80, "to": 100, "h": 2, "dir": 1,

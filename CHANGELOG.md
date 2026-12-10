@@ -10,7 +10,10 @@
   calibration from 20 mm/s the held H1 made 10 mm/s worse (6 → 12 µm);
   on the Phoenix MINI, measuring 10 and 14.5 mm/s took H4 at 10 mm/s
   from 12–27 µm to 0.1–1.1 µm and two AWD pairs from −57 / −60 % to
-  −90 / −84 %. A point the probes cannot measure there (H1 is often
+  −90 / −84 %. On black2 (2WD, 10. 12. 2026) the new defaults against
+  20–280 mm/s on the same day: X −85 → −89 %, Y −92 → −92 %; at 10 and
+  14.5 mm/s 0.6–0.8 µm less, at no speed more than 0.24 µm worse. A
+  point the probes cannot measure there (H1 is often
   below the accelerometer's noise at 10 mm/s) stays held as before.
   Calibrations made with the old defaults keep working; *Add speeds* in
   the panel (or `SPEEDS=10,14.5 MERGE=1`) adds the slow points to them.
@@ -187,8 +190,12 @@
   (−1 for such a pair; it was always written as 1). Checked in a
   simulation that adds up each motor's ripple in its own angle sample
   by sample: the tables found at one angle leave under 2 % at others,
-  and the previous model on the same pair is rejected. Not yet measured
-  on a printer.
+  and the previous model on the same pair is rejected. Measured on the
+  Phoenix MINI's Y pair (opposite senses, 9.–10. 12. 2026): the
+  calibration ran with every counter check passing, motor vibration
+  −84 / −86 % (10–133.5 mm/s), and −82…−85 % after each of three
+  `M84` + `G28` cycles. The angle between the motors stayed the same in
+  those cycles; a run after a real angle change is still to come.
 * **`SPLIT=1`: a solo move the drivers do not confirm is not undone
   by guesswork.** When the second motor's driver did not follow the
   move out (its microstep counter showed the whole shift), the clean-up

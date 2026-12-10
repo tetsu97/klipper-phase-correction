@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.16.0-beta.1 (2026-12-10)
 
 * **The default calibration starts at 10 mm/s (20 mm/s before).** Two

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0-beta.1 (2026-12-10)
 
 * **The default calibration starts at 10 mm/s (20 mm/s before).** Two
   more points (12.5 and 18.125 Hz electrical: 10 and 14.5 mm/s at a

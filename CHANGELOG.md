@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0-beta.4 (2026-12-11)
 
 * **A print started right after a restart is corrected.** The correction
   was switched on only once the printer stood still with no command

@@ -29,9 +29,9 @@ print has ended.
 **"phase_correction: this print runs without the correction so far (...)"**
 The correction is switched on a moment after Klipper starts, while the
 printer stands still. When a homing or a print follows the restart at once,
-it is switched on at the end of the homing, or at the next standstill
-(heating, a probe) where every calibrated motor's setup matches the
-profile. The message appears after a minute of a print without it and names
+it is switched on at the end of the homing, or as soon after it as every
+calibrated motor's setup matches the profile (in the middle of a move it
+fades in). The message appears after a minute of a print without it and names
 what does not match; once it is on, the console says so. A setup that
 really differs needs one of the steps above: until the print ends the
 correction then stays off for all motors, because in the middle of a macro

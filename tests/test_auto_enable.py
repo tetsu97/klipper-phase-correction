@@ -89,25 +89,40 @@ class Auto(unittest.TestCase):
 
     def test_homing_current(self):
         # issue #38: at a homing current in a homing_override.  No verdict,
-        # nothing said, and on at the standstill after it
+        # nothing said, and on once the current is back
         self.diff = {X: ["run_current 1.3 -> 0.5"]}
         self.home(X, Y)
         self.assertFalse(self.pc.enabled)
         self.assertEqual((self.pc.profile_problems, self.pc.driver_diffs),
                          ({}, {}))
-        self.diff, self.moving = {}, True
+        self.diff, self.pc.homing_moves = {}, 1
         self.tick()
-        self.assertFalse(self.pc.enabled)   # not in the middle of moves
-        self.moving = False
+        self.assertFalse(self.pc.enabled)   # not during a probe move
+        self.pc.homing_moves = 0
         self.tick()
         self.assertTrue(self.pc.enabled)
         self.assertEqual(self.said, [])
+
+    def test_drivers_set_after_the_homing(self):
+        # Phoenix MINI: a [delayed_gcode] sets the drivers between G28 and
+        # the first move, then the print never stands still
+        self.diff = {X: ["toff 3->2"], Y: ["toff 3->2"]}
+        self.home(X, Y)
+        self.moving = True
+        self.diff = {Y: ["toff 3->2"]}      # half way through the macro
+        self.tick()
+        self.assertFalse(self.pc.enabled)
+        self.diff = {}
+        self.tick()
+        self.assertTrue(self.pc.enabled)
+        self.assertEqual((self.said, self.reads), ([], []))
 
     def test_says_why_once_and_when_it_is_on(self):
         self.diff = {X: ["run_current 1.3 -> 1.0"]}
         self.home(X, Y)
         for _ in range(400):
-            self.tick()
+            again = self.tick()
+        self.assertGreater(again - self.now, 2.0)   # looks less often
         self.assertFalse(self.pc.enabled)
         self.assertEqual(len(self.said), 1)
         self.assertIn("run_current 1.3 -> 1.0", self.said[0])

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* **A print right after a restart, second part:** when a startup macro set
+  the drivers only after the homing (a `[delayed_gcode]` waits while `G28`
+  runs) and the print then never paused, the correction still stayed off
+  until the end of the print. It no longer waits for a standstill: it fades
+  in as soon as the setup matches. The console message names the current
+  difference.
+
 ## 0.16.0-beta.4 (2026-12-11)
 
 * **A print started right after a restart is corrected.** The correction

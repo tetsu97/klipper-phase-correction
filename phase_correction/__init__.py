@@ -861,7 +861,9 @@ class PhaseCorrection:
                 # right after the restart: no quiet moment until its end
                 if not self._auto_enable_busy(eventtime):
                     self._auto_say_waiting(eventtime)
-                return eventtime + 0.5
+                # a lasting difference: no need to look twice a second
+                return eventtime + (WATCH_S if self._auto_print_t == "said"
+                                    else 0.5)
             if self.profile_error:
                 msg = ("phase_correction: profile not loaded (%s) - correction "
                        "off" % self.profile_error)
@@ -916,8 +918,11 @@ class PhaseCorrection:
 
     def _auto_enable_busy(self, eventtime, homed=False):
         """The auto-enable of a printer that got work right after the
-        restart (G28, a print): at the end of a homing or at a standstill
-        between moves.  A command runs, so a driver may be at a setting of
+        restart (G28, a print): at the end of a homing or any time after
+        it, also while moving (the shift then fades in, stepper.reconcile:
+        waiting for a standstill cost a Phoenix MINI its whole print, 11 Dec
+        2026 - a startup macro set the drivers only after the homing, and no
+        pause followed).  A command runs, so a driver may be at a setting of
         the moment (a homing current, issue #38): only a setup that matches
         for every motor counts, anything else is looked at again later.  No
         MSCNT read here (it yields, the command would move on): the homing
@@ -930,13 +935,8 @@ class PhaseCorrection:
                 or self.background is not None:
             return False
         try:
-            if not homed:
-                if self.homing_muted():
-                    return False
-                print_time, est_print_time, lookahead_empty = \
-                    self.toolhead.check_busy(eventtime)
-                if not lookahead_empty or est_print_time < print_time:
-                    return False
+            if not homed and self.homing_muted():
+                return False
             if not any(st.last_read is not None and st.reference() is not None
                        for n, st in self.steppers.items()
                        if self.store.has(n)):
@@ -956,7 +956,7 @@ class PhaseCorrection:
             return False
         logging.info("phase_correction: enabled from %s (%s)",
                      self.profile_path,
-                     "after homing" if homed else "between moves")
+                     "after homing" if homed else "while busy")
         if self.profile_notes:
             msg = "phase_correction: %s" % self.note_text()
             logging.info(msg)
@@ -982,9 +982,8 @@ class PhaseCorrection:
         if self.profile_error:
             why = "profile not loaded: %s" % self.profile_error
         msg = ("phase_correction: this print runs without the correction so "
-               "far (%s). It is switched on at the first standstill where "
-               "nothing speaks against it"
-               % (why or "no standstill after homing since the restart"))
+               "far (%s). It is switched on once nothing speaks against it"
+               % (why or "no homing since the restart"))
         logging.warning(msg)
         self._respond(msg)
 

@@ -136,6 +136,7 @@ class InterpCheck(unittest.TestCase):
         cal = make(None, [["stepper_x"]], {})
         cal.hs, cal.model = [2], "table"
         cal.one_run = one_run
+        cal.hold_rules = lambda n: ()
         speeds = [10.0, 20.0, 30.0]
         current = {(10.0, self.K, 2): -err(10.0),
                    (20.0, self.K, 2): -point_scale * err(20.0),

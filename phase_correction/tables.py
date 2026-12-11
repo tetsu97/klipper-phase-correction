@@ -91,6 +91,14 @@ class TableStore:
         self._check_scaled(name, self.tables[name], gain,
                            "%s x%.3f" % (name, gain))
 
+    def fits_trim(self, name, gain):
+        """Do this motor's tables stay within the limits at this gain?"""
+        try:
+            self.check_trim(name, gain)
+        except self.error:
+            return False
+        return True
+
     def set_trim(self, name, gain, push=True):
         """Scale the whole correction of a stepper.  push=True copies the
         tables to C now (caller: flushed standstill); push=False leaves it
@@ -178,6 +186,10 @@ class TableStore:
 
     def clear(self, name):
         self.replace(name, {}, None)
+        # hand-set tables (SET / TABLE) and no tables have the same key
+        # (no calibration): their gain would scale the next one's probes
+        if name in self.trim and self.trim[name][1] == (None, None):
+            del self.trim[name]
 
     def adopt(self, name, fingerprint, when, offset=None):
         """Accept the current driver setup for the existing tables; offset:

@@ -1176,6 +1176,7 @@ class Calibration(Runner):
                     "%s: the saved calibration does not match the driver "
                     "setup; recalibrate all harmonics (omit HARMONICS=)"
                     % ", ".join(bad))
+            self.check_kept_angle(part)
         plans = {n: self.speeds_for(
             self.motors[n], self.suggested[n] if self.suggested
             else self.given_speeds, CAL_FE) for n in self.leaders}
@@ -1320,6 +1321,30 @@ class Calibration(Runner):
             pc.enabled, pc.forced = self.flags
             pc.check_profile()
         self.cleanup([pc.idle, restore, pc.idle], False)
+
+    def check_kept_angle(self, names):
+        """HARMONICS=: the harmonics not calibrated now keep their tables
+        and get the angle offset of this run as theirs.  Tables of the
+        frames "leader" and "joint" fit only the offset they were made at,
+        also where the change is small enough to keep the correction on (a
+        note, groups.offset_verdict)."""
+        pc = self.pc
+        for n in names:
+            g = (pc.store.provenance[n] or {}).get("group") or {}
+            if g.get("frame") not in ("leader", "joint") \
+                    or n == g.get("leader"):
+                continue
+            then = g.get("offset")
+            now = pc.group_offset(g["leader"], n, g.get("rel", 1))
+            if now is None or not isinstance(then, (int, float)):
+                continue
+            ch = groups.offset_change(now, then)
+            if ch > groups.OFFSET_TOL:
+                raise self.gcmd.error(
+                    "%s: the angle offset to %s changed by %.3f rad since "
+                    "the calibration; the tables HARMONICS= would keep do "
+                    "not fit it - recalibrate all harmonics (omit "
+                    "HARMONICS=)" % (n, g["leader"], ch))
 
     def check_split(self):
         """SPLIT=1: refuse what the split calibration does not support."""

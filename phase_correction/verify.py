@@ -19,6 +19,7 @@ import random
 
 import numpy as np
 
+from . import groups
 from . import profiles
 from . import mslut
 from . import metrics
@@ -203,6 +204,24 @@ class Verification(Runner):
                         name, ", ".join(alone)))
         return None
 
+    def file_angle(self, parsed, name):
+        """Why a profile's tables of a group member do not fit the angle
+        between the motors now, None if they do (or it is unknown).  Only
+        the frames "leader" and "joint" depend on it."""
+        g = parsed[name].get("group") or {}
+        lead = g.get("leader")
+        if g.get("frame") not in ("leader", "joint") or name == lead:
+            return None
+        then = g.get("offset")
+        now = self.pc.group_offset(lead, name, g.get("rel", 1))
+        if now is None or not isinstance(then, (int, float)):
+            return None
+        ch = groups.offset_change(now, then)
+        if ch <= groups.OFFSET_TOL:
+            return None
+        return ("the angle offset to %s is %.3f rad away from the one of "
+                "that calibration, its tables do not fit" % (lead, ch))
+
     def arm_tables(self, arm, name):
         """Tables {d: {h: [...]}} of an arm for one stepper, None = off."""
         pc = self.pc
@@ -266,6 +285,10 @@ class Verification(Runner):
                     "ARMS %s: %s was calibrated on another driver setup "
                     "(%s); FORCE=1 to verify it anyway"
                     % (arm, name, ", ".join(diff)))
+            why = self.file_angle(parsed, name)
+            if why and not self.gcmd.get_int("FORCE", 0):
+                raise self.gcmd.error("ARMS %s: %s: %s; FORCE=1 to verify "
+                                      "it anyway" % (arm, name, why))
             return t
         raise self.gcmd.error("ARMS: unknown arm %r (off, on, h1+h2, zero, "
                               "file:NAME, lut:h4=E)" % arm)
@@ -318,8 +341,15 @@ class Verification(Runner):
                 pc.set_enabled(False)
             return
         pc.idle()
+        if not hasattr(self, "base_prov"):
+            self.base_prov = {n: pc.store.provenance[n] for n in self.names}
         for n in self.names:
-            pc.store.replace(n, arm_tabs[(arm, n)])
+            prov = self.base_prov[n]
+            if arm.startswith("file:"):
+                # as calibrated: the TRIM gain belongs to the tables in
+                # use (tables.trim_key), not to another calibration's
+                prov = dict(prov or {}, calibrated=arm, source=arm)
+            pc.store.replace(n, arm_tabs[(arm, n)], prov)
         if not pc.enabled:
             pc.set_enabled(True)
 

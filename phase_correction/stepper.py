@@ -65,6 +65,11 @@ IOIN_VERSION_DRIVERS = ("tmc2130", "tmc2208", "tmc2209", "tmc2240",
                         "tmc5160")
 
 
+# a TRIM gain changed while printing: largest change of the shift per step
+# generation, in microsteps
+RAMP_STEPS = 0.25
+
+
 def _wrap(c):
     """MSCNT counts wrapped to -512..512."""
     return (c + 512.0) % 1024.0 - 512.0
@@ -143,6 +148,7 @@ class CorrectedStepper:
         self.pushed = None
         self.pushed_k = None
         self.tables_dirty = False   # set_trim(defer=True): push at reconcile
+        self.pushed_gain = None     # TRIM gain of the tables in C
         self.pushed_mute = None
 
     # electrical angle reference -------------------------------------------
@@ -254,7 +260,8 @@ class CorrectedStepper:
             return ("the driver's microstep counter (MSCNT) does not move "
                     "with the steps, and its IOIN register reads 0x%08x "
                     "(version 0x%02x): reads do not come back from the "
-                    "driver (SDO / MISO line, the module's logic power), so "
+                    "driver (check the SPI / UART wiring and pins and the "
+                    "module's logic power), so "
                     "Klipper cannot see its faults (overtemperature, short) "
                     "either" % (raw, ver))
         return ("the driver's microstep counter (MSCNT) does not move with "
@@ -388,8 +395,22 @@ class CorrectedStepper:
                                dir_tag)
 
     # tables ----------------------------------------------------------------
-    def push_tables(self):
-        """Copy the tables to the helper (magnitudes rad -> mm)."""
+    def ramp_gain(self, tables, gain, k):
+        """The next gain on the way from the one in C to 'gain'."""
+        old = self.pushed_gain
+        if old is None:
+            return gain
+        peak = sum(max((p[1] for d in (0, 1) for p in tables[d][h]),
+                       default=0.0) for h in self.pc.harmonics)
+        if peak <= 0.0:
+            return gain
+        most = RAMP_STEPS * self.stepper.get_step_dist() * k / peak
+        return min(max(gain, old - most), old + most)
+
+    def push_tables(self, ramp=False):
+        """Copy the tables to the helper (magnitudes rad -> mm).  ramp:
+        the motor may be moving - a changed TRIM gain in small steps, one
+        per call; tables_dirty stays set until it is reached."""
         ffi, plib = self.ffi, self.plib
         k = self.k_abs()
         hs = self.pc.harmonics
@@ -397,7 +418,8 @@ class CorrectedStepper:
                                          ffi.new("int[]", hs)) == 0
         tables = self.pc.store.tables[self.name]
         # PHASE_CORRECTION_TRIM: the whole correction scaled
-        g = getattr(self.pc, "trim_gain", lambda n: 1.0)(self.name)
+        want = getattr(self.pc, "trim_gain", lambda n: 1.0)(self.name)
+        g = self.ramp_gain(tables, want, k) if ramp else want
         for d in (0, 1):
             for slot, h in enumerate(hs):
                 t = tables[d][h]
@@ -410,7 +432,8 @@ class CorrectedStepper:
             raise self.pc.printer.command_error(
                 "phase_correction: table exceeds the C helper's limits")
         self.pushed_k = k
-        self.tables_dirty = False
+        self.pushed_gain = g
+        self.tables_dirty = g != want
 
     # reconcile (runs before every step generation, must not pause) ---------
     def wanted(self, cur):
@@ -437,7 +460,7 @@ class CorrectedStepper:
         then mirror the inner kinematics' fields and push changed tables /
         parameters.  Returns True if the step generation scan windows
         changed (the caller rescans them)."""
-        rescan = False
+        rescan = fresh = False
         cur = self.flib.syncemitter_get_stepper_kinematics(self.se)
         if self.attached:
             if cur != self.wrapper:
@@ -479,6 +502,7 @@ class CorrectedStepper:
                 return rescan
             self.flib.syncemitter_set_stepper_kinematics(self.se, self.wrapper)
             self.attached = True
+            fresh = True        # no shift before: nothing to ramp
             self.pushed = None
             self.pushed_mute = None
             self.set_max_error(self.pc.link_error(self))
@@ -487,7 +511,7 @@ class CorrectedStepper:
             rescan = True
         k = self.k_abs()
         if k != self.pushed_k or self.tables_dirty:
-            self.push_tables()
+            self.push_tables(ramp=k == self.pushed_k and not fresh)
         ref_mcu, angle0 = self.reference()
         # C: angle = angle0 + k_signed * (position - origin); the table
         # magnitudes were converted with |k| (push_tables), the sign of k

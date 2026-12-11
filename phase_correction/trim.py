@@ -216,6 +216,12 @@ class Trim(Verification):
                             "gain": g0[lead], "members": members,
                             "residual_um": [round(before, 3),
                                             round(after, 3)]}
+            # a larger gain than the tables' limits allow would be refused
+            # (and end the command, in PRINT_START the print)
+            store = self.pc.store
+            while clamped > g0[lead] and not all(
+                    store.fits_trim(n, clamped) for n in members):
+                clamped = round(max(clamped - 0.005, g0[lead]), 4)
             if abs(clamped / g0[lead] - 1.0) < NO_CHANGE:
                 lines.append("%s: fits as it is (fit x%.3f, x%.3f stays)"
                              % (m.label, g, g0[lead]))

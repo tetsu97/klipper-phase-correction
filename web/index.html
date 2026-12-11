@@ -544,7 +544,7 @@ async function loadReport(name) {
 }
 // report values that end up in HTML (speed, harmonic, ...) are numbers; a
 // hand-edited or foreign report must not bring markup into the panel
-const NUM_KEYS = new Set(["speed", "h", "dir", "rep", "v", "repeats", "period_mm", "disp_um", "resid_um", "off_um", "on_um", "change"]);
+const NUM_KEYS = new Set(["speed", "h", "dir", "rep", "v", "repeats", "period_mm", "disp_um", "resid_um", "off_um", "on_um", "change", "kBs", "budget_kBs", "warn_from"]);
 function numbers(x, key) {
   if (Array.isArray(x)) return x.map(v => numbers(v, key === "speeds" ? "speed" : key === "harmonics" ? "h" : key));
   if (x && typeof x === "object") { for (const k of Object.keys(x)) x[k] = numbers(x[k], k); return x; }
@@ -570,7 +570,7 @@ function onStatus(force) {
   }
   const key = JSON.stringify([p.enabled, !!p.progress, p.profile_ok, p.broken, p.saved, p.active,
     p.profile_problems, p.profile_notes, p.profile_error, p.forced, (S.status.print_stats || {}).state, (S.status.toolhead || {}).homed_axes,
-    p.last_run, p.previous, p.tables_id, p.sources, p.checks,
+    p.last_run, p.previous, p.tables_id, p.sources, p.checks, p.stuck, p.reversed, p.trim,
     Object.entries(p.link || {}).map(([n, l]) => [n, l.error_us, l.failed, l.holding, l.stats]),
     S.tab === "settings" ? [p.settings, p.speeds] : 0]);
   const liveKey = JSON.stringify([p.progress, (p.recent || []).length, p.live]);
@@ -603,6 +603,13 @@ function liveHtml() {
 }
 
 // ---------------------------------------------------------------- helpers
+// motors that get no correction because their driver's microstep counter
+// does not follow the steps: {motor: why}
+function driverFaults(p) {
+  const out = {};
+  for (const n of p.reversed || []) out[n] = "the driver's microstep counter runs against the steps (the [tmc] section reads another driver, or the driver direction is inverted)";
+  return Object.assign(out, p.stuck || {});
+}
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (x, d = 2) => x == null || !isFinite(x) ? "–" : Number(x).toFixed(d);
 const pct = x => x == null || !isFinite(x) ? "–" : (x >= 0 ? "+" : "−") + Math.abs(100 * x).toFixed(0) + " %";
@@ -948,6 +955,7 @@ function statusPill() {
   else if (p.enabled) {
     const act = Object.values(p.active || {}), on = act.filter(Boolean).length;
     if (p.forced) { txt = `on · forced`; cls = "warn"; }
+    else if (Object.keys(driverFaults(p)).length) { txt = `on · driver fault`; cls = "crit"; }
     else if (on && on === act.length) { txt = act.length > 1 ? `on · ${on}/${act.length} motors` : "on"; cls = "good"; }
     else if (Object.keys(p.profile_problems || {}).length || on) { txt = `on · ${on} of ${act.length} motors`; cls = "warn"; }
     else txt = "on · motors off";
@@ -958,7 +966,7 @@ function statusPill() {
   el.className = "pill " + cls;
   document.getElementById("ver").textContent = p.version || "";
   el.lastElementChild.textContent = txt;
-  el.title = txt === "on · motors off" ? "Correction is on; it attaches to a motor once the motor is enabled (e.g. at homing)" : "";
+  el.title = txt === "on · driver fault" ? "Not corrected: " + Object.entries(driverFaults(p)).map(([n, w]) => `${n}: ${w}`).join("; ") : txt === "on · motors off" ? "Correction is on; it attaches to a motor once the motor is enabled (e.g. at homing)" : "";
 }
 // a measurement cannot start without numpy or an accelerometer (the plugin
 // refuses it); same answer for the toolbar, the next-step card, the
@@ -1129,6 +1137,10 @@ function viewOverview() {
   if (notes.length) h += `<div class="warnbox"><b>Correction on, worth a look:</b><br>${notes.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}</div>`;
   h += linkGuardHtml(p);
   if (probs.length) h += `<div class="warnbox"><b>Profile does not match the current driver setup</b> – ${p.forced ? "correction forced on (FORCE=1)" : "correction stays off"}.<br>${probs.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}<br>Run a new calibration, or restore the settings.</div>`;
+  const faults = Object.entries(driverFaults(p));
+  if (faults.length) h += `<div class="errbox"><b>No correction on ${esc(faults.map(([n]) => n).join(", "))}:</b><br>${faults.map(([n, w]) => `${esc(n)}: ${esc(w)}`).join("<br>")}<br><a href="${DOC}troubleshooting.md" target="_blank" rel="noopener">how to fix</a></div>`;
+  const trims = Object.entries(p.trim || {});
+  if (trims.length) h += `<div class="warnbox"><b>Trimmed (PHASE_CORRECTION_TRIM):</b> ${trims.map(([n, g]) => `${esc(n)} ×${esc(String(g))}`).join(", ")}. The correction runs scaled until a restart, a loaded profile or a new calibration; results measured at another gain do not describe it.</div>`;
   const r = runState(), calNext = !p.saved || probs.length;
   if (!p.saved && r.ok && !r.busy && !guideDone()) h += `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px"><div><b>First time here?</b> A short guide (5 steps, about 2 minutes) shows what the correction does, what the calibration will do to your printer and how to read the result. It does not move the printer.</div><div class="row" style="gap:6px"><button class="btn" data-guide="no">Not now</button><button class="btn primary" data-guide="0">Start the guide</button></div></div></div>`;
   h += `<div id="ov-next">${nextStep()}</div>`;
@@ -1585,7 +1597,7 @@ function verNotes(data, n) {
   }
   for (const [mcu, l] of Object.entries((data && data.link) || {})) {
     if (l.warn_from == null) continue;
-    h += `<div class="warnbox"><b>Link to MCU '${esc(mcu)}' (${esc(l.kind)}):</b> from about ${esc(String(l.warn_from))} mm/s the corrected step data needs more than 60 % of what the link carries (about ${esc(String(l.budget_kBs))} KB/s). While printing, the link guard coarsens the compression there instead of a <code>Timer too close</code> shutdown, which keeps less of the correction at those speeds (<a href="${REPO}/blob/main/docs/hardware.md#link-budget" target="_blank" rel="noopener">link budget</a>).<div class="small muted">${l.speeds.map((v, i) => `${v} mm/s ${l.kBs[i]} KB/s`).join(" · ")}</div></div>`;
+    h += `<div class="warnbox"><b>Link to MCU '${esc(mcu)}' (${esc(l.kind)}):</b> from about ${esc(String(l.warn_from))} mm/s the corrected step data needs more than 60 % of what the link carries (about ${esc(String(l.budget_kBs))} KB/s). While printing, the link guard coarsens the compression there instead of a <code>Timer too close</code> shutdown, which keeps less of the correction at those speeds (<a href="${REPO}/blob/main/docs/hardware.md#link-budget" target="_blank" rel="noopener">link budget</a>).<div class="small muted">${l.speeds.map((v, i) => `${esc(String(v))} mm/s ${esc(String(l.kBs[i]))} KB/s`).join(" · ")}</div></div>`;
   }
   return h;
 }

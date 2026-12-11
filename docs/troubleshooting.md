@@ -176,10 +176,11 @@ homing. The message names the likely cause from the driver's `IOIN`
 register:
 
 * **"reads do not come back from the driver"** (`IOIN` 0 or all ones):
-  the driver's data output (SDO, MISO on the SPI bus) does not reach the
-  board, or the module's logic side has no power. Writes may still look
-  fine. Klipper reads the same way to catch overtemperature and shorts,
-  so fix this before printing at high current.
+  no valid answer from the driver. Usual suspects: the driver's data
+  output (SDO, MISO on the SPI bus) or `cs_pin` wiring, the SPI pins in
+  the config, or the module's logic side without power. Klipper reads the
+  same way to catch overtemperature and shorts, so fix this before
+  printing at high current.
 * **"although the driver answers"**: `cs_pin` / `uart_pin` reach a working
   driver, but not the one wired to this motor's `step_pin` / `dir_pin`
   (an empty or other slot, an external module wired to other pins).

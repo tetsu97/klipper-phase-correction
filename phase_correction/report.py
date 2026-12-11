@@ -265,7 +265,10 @@ def plot_calibration(plt, data, title):
                     if r["h"] == h and r["dir"] == sgn:
                         k = speeds.index(r["speed"])
                         M0[2 * i + j, k] = r["disp_um"]
-                        M1[2 * i + j, k] = r["resid_um"]
+                        # a skipped point is not corrected: unchanged
+                        # (as the summary and the panel)
+                        M1[2 * i + j, k] = r["resid_um"] if r["ok"] \
+                            else r["disp_um"]
                         SK[2 * i + j, k] = not r["ok"]
         vmax = np.nanmax(M0) if np.isfinite(M0).any() else 1.0
         for col, (M, ttl) in enumerate(((M0, "Before (no correction)"),
@@ -304,8 +307,9 @@ def plot_calibration(plt, data, title):
                 vv.append(v)
                 bv.append(math.sqrt(np.mean([r["disp_um"] ** 2
                                              for r in sel])))
-                av.append(math.sqrt(np.mean([r["resid_um"] ** 2
-                                             for r in sel])))
+                av.append(math.sqrt(np.mean([
+                    (r["resid_um"] if r["ok"] else r["disp_um"]) ** 2
+                    for r in sel])))
             if not vv:
                 continue
             ax.plot(vv, bv, "--", color=c, lw=1.3, alpha=0.75)

@@ -1317,6 +1317,7 @@ class JointUnit(unittest.TestCase):
         cal.model, cal.session = "table", "j2"
         cal.lines = []
         cal.info = cal.lines.append
+        cal.motors = {n: types.SimpleNamespace(period=0.8) for n in (X, Y)}
         pc.group_frames = lambda: {}
         saved = pc.store.snapshot()
         for n in (X, Y):

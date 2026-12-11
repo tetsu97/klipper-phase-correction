@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+* **Web panel, security:** a verification report from someone else could
+  run a script in the panel (the link table was written into the page
+  unescaped). Update before opening reports you did not make yourself.
+* **Web panel:** a motor without correction because its driver's counter
+  stands still or runs backwards now shows as *on · driver fault*, with
+  the reason in the Overview (before: *motors off*, reason only in the
+  guide). A `PHASE_CORRECTION_TRIM` gain in effect is shown as well.
+* **`CALIBRATE HARMONICS=` on a motor pair** whose angle changed since the
+  calibration is refused: the harmonics it would keep do not fit the new
+  angle, and the run took it over as theirs. Only pairs whose tables
+  depend on the angle (opposite `dir_pin` sense without `SPLIT=1`,
+  `JOINT=1`).
+* **`JOINT=1`** holds the correction below the lowest calibrated speed by
+  the same rule as the other calibrations: a plan of only fast speeds no
+  longer applies its value down to a standstill.
+* **`VERIFY ARMS=file:...`** runs the file's tables as calibrated, without
+  the `TRIM` gain of the tables in use, and refuses tables made at another
+  angle between the motors of a pair (`FORCE=1` to verify them anyway).
+* **`PHASE_CORRECTION_TRIM GAIN=` / `RESET=1` while printing** could shut
+  Klipper down ("Invalid sequence" / "Internal error in stepcompress")
+  when a large gain change met a large correction at fine microsteps (in a
+  simulation: 0.7 to 1.3, from 64 microsteps on). The gain now changes in
+  small steps. Changes of up to 0.1 were not affected.
+* **Link guard:** an MCU with capital letters in its name (`[mcu EBB]`) was
+  taken for an unknown link: no rate budget on CAN / UART, and MCUs on one
+  CAN bus were not counted together.
+* **`PHASE_CORRECTION_TRIM`:** a fitted gain that would take the tables
+  over their limits is reduced instead of ending the command with an
+  error. The gain of hand-set tables ends with them.
+* **Calibration graph (PNG):** points without an accepted correction are
+  drawn unchanged under *After calibration*, as in the panel, not with the
+  result of the rejected correction.
+
 ## 0.16.0-beta.2 (2026-12-11)
 
 * **A driver counter that does not move is caught.** If two standstill

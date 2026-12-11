@@ -1032,8 +1032,9 @@ class PhaseCorrection:
         try:
             st = self.printer.lookup_object("configfile").get_status(
                 self.reactor.monotonic())
-            return st["settings"].get("mcu" if mcu_name == "mcu"
-                                      else "mcu " + mcu_name, {}) or {}
+            # the settings have their section names in lower case
+            return st["settings"].get("mcu" if mcu_name == "mcu" else
+                                      "mcu " + mcu_name.lower(), {}) or {}
         except Exception:
             logging.exception("phase_correction: [mcu] settings of '%s'",
                               mcu_name)
@@ -1088,9 +1089,9 @@ class PhaseCorrection:
 
     def set_trim(self, name, gain, defer=False):
         """Caller: flushed standstill; defer=True: any time, also while
-        printing - the stepper copies its tables to C before its next step
-        generation (the shift changes there by |1 - ratio| of its size: up
-        to about a microstep at 64 microsteps for a large table)."""
+        printing - the stepper moves to the new gain over the next step
+        generations (stepper.RAMP_STEPS): at once, a large change put
+        several steps on one clock tick ("Invalid sequence", shutdown)."""
         self.store.set_trim(name, gain, push=not defer)
         st = self.steppers.get(name)
         if defer and st is not None:

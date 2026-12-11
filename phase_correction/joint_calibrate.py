@@ -393,9 +393,18 @@ class JointCalibration(Calibration):
                 out[k] = 0j
                 continue
             tabs, _ = models.build(self.model, {(h, k[1]): pts}, speeds,
-                                   max(speeds))
+                                   max(speeds), *self.hold_rules(k[0]))
             out[k] = models.lookup(tabs[(h, k[1])], v)
         return out
+
+    def hold_rules(self, name):
+        """models.build() hold, failed, vhold of a stepper: which
+        harmonics hold their lowest value below the first accepted speed,
+        and up to which plan start, as in the other calibrations.  Failed
+        speeds keep the rule of the joint calibration (None)."""
+        return (models.low_hold(self.pc.steppers[name].fingerprint()), None,
+                models.hold_max(
+                    self.motors[self.pc.group_of(name)[0]].period))
 
     def interp_check(self, tests, speeds, current, rows):
         """Points with a weak gain against the table without them, measured
@@ -496,6 +505,7 @@ class JointCalibration(Calibration):
                     "%s: the saved calibration does not match the driver "
                     "setup; recalibrate all harmonics (omit HARMONICS=)"
                     % ", ".join(bad))
+            self.check_kept_angle(self.names)
         tests = self.plan_tests()
         lead = self.motors[self.leaders[0]]
         plan = self.speeds_for(lead, self.given_speeds, CAL_FE)
@@ -599,7 +609,8 @@ class JointCalibration(Calibration):
                 self.info("%s: nothing accepted - previous calibration kept"
                           % n)
                 continue
-            tabs, _ = models.build(self.model, measured, speeds, vtop)
+            tabs, _ = models.build(self.model, measured, speeds, vtop,
+                                   *self.hold_rules(n))
             self.accepted.append(n)
             prov = {"fingerprint": pc.steppers[n].fingerprint(),
                     "calibrated": when, "model": self.model,

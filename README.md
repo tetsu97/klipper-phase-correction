@@ -35,8 +35,9 @@ phase stepping. This plugin applies the same kind of correction on Klipper print
 Trinamic drivers and an accelerometer, through step timing instead of coil currents.
 
 > [!NOTE]
-> **Public test release.** Results so far are accelerometer measurements plus one A/B
-> print. [Test reports](#help-test-it) are very welcome, including "it did not help".
+> **Public test release.** Results so far are accelerometer measurements, one A/B print
+> and one sound measurement. [Test reports](#help-test-it) are very welcome, including
+> "it did not help".
 
 ## Results
 
@@ -64,6 +65,21 @@ frame's resonances and everything else the accelerometer sees.
 
 The developer's Voron Trident: the biggest gains are at 20–70 mm/s, outer-wall speeds
 (motor A at 40 mm/s from 9.6 to 1.0 µm, motor B at 20 mm/s from 11.5 to 1.0 µm).
+
+### You can hear it
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/sound-dark.png">
+    <img src="docs/img/sound-light.png" width="880"
+         alt="Voron Trident, loudness over toolhead speed with the correction off and on: up to 6.5 dB(A) quieter in X, up to 9.9 dB(A) in Y">
+  </picture>
+</p>
+
+The same Voron Trident in front of a measurement microphone. At 64 mm/s its Y moves are
+9.9 dB(A) quieter, roughly half as loud. What goes away is the low buzz; the whine above
+1 kHz stays. At 20 mm/s the printer is close to the room noise and there is little to
+gain. [How it was measured](docs/results.md#sound-voron-trident-11-dec-2026).
 
 **Community test reports**, a selection:
 

@@ -2,8 +2,9 @@
 
 Everything measured so far, with the details behind the summary in the
 [README](../README.md#results). The numbers are accelerometer measurements
-of idle moves; one [print comparison](#print-comparison-voron-24-350-8-dec-2026)
-so far. More print tests are welcome ([tools](tools.md)).
+of idle moves, one [print comparison](#print-comparison-voron-24-350-8-dec-2026)
+and one [sound measurement](#sound-voron-trident-11-dec-2026) so far.
+More print tests are welcome ([tools](tools.md)).
 
 ## Print comparison, Voron 2.4 350, 8 Dec 2026
 
@@ -181,6 +182,39 @@ motor speed, both directions.
   improved by 35–47 %, motor A did not change (−6 to +12 %). The driver's
   microstep table (`PHASE_CORRECTION_CALIBRATE_LUT`) helps both motors at
   low speed.
+
+## Sound, Voron Trident, 11 Dec 2026
+
+The same Trident, plugin v0.16.0, recorded by a calibrated measurement
+microphone with [`audio_ab.py`](tools.md): 120 mm strokes of the toolhead at
+3000 mm/s², 4 pairs with the correction off and on in random order per speed.
+Change of the A-weighted level with the correction on, in dB, with the 95 %
+interval:
+
+| Toolhead speed (mm/s) | X moves | Y moves |
+|---|---|---|
+| 20 | −0.3 ± 0.3 | −0.2 ± 0.3 (not significant) |
+| 40 | −2.0 ± 0.3 | −0.8 ± 0.4 |
+| 64 | −5.4 ± 0.7 | −9.9 ± 0.1 |
+| 100 | −6.5 ± 0.7 | −5.1 ± 0.5 |
+| 150 | −3.0 ± 0.1 | −3.4 ± 0.1 |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/sound-dark.png">
+  <img src="img/sound-light.png" alt="loudness over the room noise per toolhead speed, correction off and on">
+</picture>
+
+How to read it:
+
+* The levels are relative to the room noise, not absolute sound pressure:
+  the microphone was not set up for that. The differences are what counts.
+* A change of 10 dB is commonly heard as about half as loud.
+* At 20 mm/s the printer is only about 2 dB above the room noise, so a
+  change there can hardly show.
+* What goes away is the low buzz. In a separate recording of Y moves at
+  64 mm/s the sound below 1 kHz fell by 14 dB; above 1 kHz it stayed
+  within 1 dB.
+* Idle moves of one printer in one room, heaters off; no print.
 
 ## Voron 2.4 350, community test
 

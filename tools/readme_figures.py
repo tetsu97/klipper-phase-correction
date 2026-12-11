@@ -3,6 +3,8 @@
 
   readme_figures.py results verify-*.json --label "line 1 | line 2" [--out docs/img]
       off/on motor-vibration graph from a verification report (schema 2 or 3)
+  readme_figures.py sound result.json --label "..." [--out docs/img]
+      off/on loudness graph from an audio_ab.py result
   readme_figures.py how-it-works [--out docs/img]
       four-panel schematic infographic
 
@@ -68,6 +70,53 @@ def results(d, out, label, titles=None):
         fig.text(0.05, 0.03, label.replace(" | ", "\n"), color=P["ink2"], fontsize=12, linespacing=1.5)
         fig.savefig("%s-%s.png" % (out, mode), facecolor=P["bg"], dpi=100)
         plt.close(fig)
+
+
+def sound(d, out, label):
+    """Loudness over the room noise per speed, from an audio_ab.py result."""
+    noise = d["noise_la"]
+
+    def m(x):
+        return ("%+.1f" % x).replace("-", "−")
+
+    for mode, P in PAL.items():
+        fig = plt.figure(figsize=(17.6, 6.9), dpi=100, facecolor=P["bg"])
+        for i, a in enumerate("XY"):
+            rs = sorted((r for r in d["rows"] if r["axis"] == a), key=lambda r: r["speed"])
+            v = [r["speed"] for r in rs]; off = [r["la_off"] - noise for r in rs]; on = [r["la_on"] - noise for r in rs]
+            x0 = 0.05 + i * 0.49
+            ax = fig.add_axes([x0, 0.20, 0.43, 0.50], facecolor=P["bg"])
+            ax.fill_between(v, on, off, color=P["on"], alpha=P["fill"], lw=0)
+            for y, c in ((off, P["off"]), (on, P["on"])):
+                ax.plot(v, y, "-o", color=c, lw=2.6, ms=7, mec=P["bg"], mew=1.5, zorder=3)
+            ax.axhline(0, color=P["ink2"], lw=1.2, ls=(0, (5, 4)), zorder=1)
+            ax.text(v[-1] * 1.17, -0.35, "room noise", color=P["ink2"], fontsize=12, ha="right", va="top")
+            best = min(rs, key=lambda r: r["d_la"])
+            for x, o, r in zip(v, off, rs):
+                sure = abs(r["d_la"]) > r["d_la_ci"]
+                ax.annotate(m(r["d_la"]) + ("" if sure else "*"), (x, o), xytext=(0, 13), textcoords="offset points", ha="center",
+                            color=P["ink"] if sure else P["ink2"], fontsize=13, fontweight="bold" if r is best else "normal",
+                            bbox=dict(boxstyle="round,pad=0.15", fc=P["bg"], ec="none"), zorder=4)
+            k = v.index(150.0)
+            ax.annotate("off", (v[k], off[k]), xytext=(13, 0), textcoords="offset points", color=P["off"], fontsize=14, fontweight="bold", va="center")
+            ax.annotate("on", (v[k], on[k]), xytext=(13, 0), textcoords="offset points", color=P["on"], fontsize=14, fontweight="bold", va="center")
+            ax.set_xscale("log"); ax.xaxis.set_major_locator(FixedLocator(v)); ax.xaxis.set_minor_locator(NullLocator())
+            ax.set_xticklabels(["%g" % x for x in v]); ax.set_xlim(v[0] / 1.12, v[-1] * 1.18); ax.set_ylim(-2, 18)
+            ax.set_yticks([0, 5, 10, 15])
+            for s in ("top", "right"): ax.spines[s].set_visible(False)
+            for s in ("left", "bottom"): ax.spines[s].set_color(P["axis"])
+            ax.tick_params(colors=P["ink2"], labelsize=13, length=0, pad=6)
+            ax.grid(axis="y", color=P["grid"], lw=1); ax.set_axisbelow(True)
+            ax.set_xlabel("toolhead speed [mm/s]", color=P["ink2"], fontsize=13)
+            ax.set_ylabel("loudness [dB(A) over the room]", color=P["ink2"], fontsize=13)
+            fig.text(x0, 0.90, "%s moves" % a, color=P["ink"], fontsize=17, fontweight="bold")
+            t = fig.text(x0, 0.775, "%s dB(A)" % m(best["d_la"]), color=P["good"], fontsize=40, fontweight="bold")
+            fig.canvas.draw(); w = t.get_window_extent().x1 / fig.bbox.width
+            fig.text(w + 0.015, 0.80, "at %g mm/s, the largest change\n95 %% CI ±%.1f dB" % (best["speed"], best["d_la_ci"]), color=P["ink2"], fontsize=13, va="center", linespacing=1.5)
+        fig.text(0.05, 0.03, label + "\n"
+                 "calibrated measurement microphone · 4 randomised ON/OFF pairs per speed · idle moves, not a print · numbers: change in dB(A), * not significant",
+                 color=P["ink2"], fontsize=12, linespacing=1.5)
+        fig.savefig("%s-%s.png" % (out, mode), facecolor=P["bg"], dpi=100); plt.close(fig)
 
 
 def how_it_works(out):
@@ -151,6 +200,10 @@ def main():
     a.add_argument("--label", default="", help="footer text, ' | ' starts a new line")
     a.add_argument("--titles", nargs="+", help="panel titles, one per motor (default: stepper names)")
     a.add_argument("--out", default="docs/img")
+    c = sub.add_parser("sound", help="off/on loudness graph from an audio_ab.py result.json")
+    c.add_argument("report")
+    c.add_argument("--label", default="", help="first footer line: printer, plugin version, date")
+    c.add_argument("--out", default="docs/img")
     b = sub.add_parser("how-it-works", help="schematic infographic")
     b.add_argument("--out", default="docs/img")
     args = ap.parse_args()
@@ -158,6 +211,9 @@ def main():
     if args.cmd == "results":
         with open(args.report) as f:
             results(json.load(f), os.path.join(args.out, "results"), args.label, args.titles)
+    elif args.cmd == "sound":
+        with open(args.report) as f:
+            sound(json.load(f), os.path.join(args.out, "sound"), args.label)
     else:
         how_it_works(os.path.join(args.out, "how-it-works"))
 

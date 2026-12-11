@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0 (2026-12-11)
 
 Everything from the betas below. **No recalibration needed.** Compared with
 0.15.3:

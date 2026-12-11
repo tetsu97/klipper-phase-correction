@@ -143,7 +143,9 @@ class TableStore:
                         new[d][h], "%s H%d" % (name, h))
             profiles.check_limits(new, self.harmonics, name)
         except ProfileError as e:
-            raise self.error(str(e))
+            err = self.error(str(e))
+            err.table_limits = True     # nothing changed: a calibration
+            raise err                   # keeps this motor's old tables
         # with a TRIM gain these tables would run scaled: within the
         # limits as well
         prov = self.provenance[name] if provenance is KEEP else provenance

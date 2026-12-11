@@ -349,6 +349,48 @@ phase_sk_detach(struct stepper_kinematics *sk)
     ps->inner = NULL;
 }
 
+// Size of the shift (mm) at the time step generation has reached: what the
+// motor would jump by if the wrapper came off (or just went on) now.  0 at a
+// standstill.  Evaluated as itersolve_generate_steps() will do next.
+double __visible
+phase_sk_pending(struct stepper_kinematics *sk)
+{
+    struct phase_sk *ps = container_of(sk, struct phase_sk, sk);
+    struct stepper_kinematics *in = ps->inner;
+    if (!in || !in->tq || ps->mute)
+        return 0.;
+    struct list_head *moves = &in->tq->moves;
+    struct move *head = list_first_entry(moves, struct move, node);
+    struct move *tail = list_last_entry(moves, struct move, node);
+    struct move *last = list_prev_entry(tail, node);
+    if (head == tail || last == head)
+        return 0.;                   // no moves queued
+    // The firmware brings the tail sentinel up to date only when it
+    // generates steps (trapq_check_sentinels): do it for this look, then
+    // put it back
+    double tail_time = tail->print_time;
+    struct coord tail_pos = tail->start_pos;
+    if (!tail_time) {
+        double dist = (last->start_v + last->half_accel * last->move_t)
+            * last->move_t;
+        tail->print_time = last->print_time + last->move_t;
+        tail->start_pos.x = last->start_pos.x + last->axes_r.x * dist;
+        tail->start_pos.y = last->start_pos.y + last->axes_r.y * dist;
+        tail->start_pos.z = last->start_pos.z + last->axes_r.z * dist;
+    }
+    double t = sk->last_flush_time, shift = 0.;
+    struct move *m = head;
+    while (m != tail && t >= m->print_time + m->move_t)
+        m = list_next_entry(m, node);
+    if (m != head) {
+        double mt = fmax(0., t - m->print_time);
+        shift = ps_calc_position(sk, m, mt) - in->calc_position_cb(in, m, mt);
+    }
+    tail->print_time = tail_time;
+    tail->start_pos = tail_pos;
+    return fabs(shift);
+}
+
 // Suppress the shift (homing and probing moves).  Call only while the
 // step generation stands at a standstill (shift is 0 there anyway).
 void __visible

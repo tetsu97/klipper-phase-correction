@@ -1253,6 +1253,7 @@ class Calibration(Runner):
         self.saved = pc.store.snapshot()
         self.flags = (pc.enabled, pc.forced)
         self.rolled = False
+        self.refused = {}
         saved = self.saved
         results = {}
         self.progress_start("calibration",
@@ -1282,7 +1283,20 @@ class Calibration(Runner):
                     kept.append(name)
                     pc.store.restore({n: saved[n] for n in m.members})
                     continue
-                self.install(m, tables, saved)
+                try:
+                    self.install(m, tables, saved)
+                except Exception as e:
+                    if not getattr(e, "table_limits", False):
+                        raise
+                    # outside the limits (e.g. speeds too close together):
+                    # this motor keeps its old tables, the others and the
+                    # report of this one are not lost with it
+                    self.refused[name] = str(e)
+                    kept.append(name)
+                    pc.store.restore({n: saved[n] for n in m.members})
+                    self.info(self._warn(
+                        "%s: the new tables were refused (%s) - the previous "
+                        "calibration is kept" % (m.label, e)))
             self.check_abort()      # a stop in the last point: keep the old
             ok = True
         finally:
@@ -1633,10 +1647,13 @@ class Calibration(Runner):
             ok_pts = [x for x in rows if x["ok"]]
             label = self.motors[n].label
             if n in kept:
-                lines.append("%s: no usable point - previous calibration "
-                             "kept" % label)
-                pc.prompt_lines.append("%s: no usable point, previous "
-                                       "calibration kept" % label)
+                why = "no usable point"
+                if n in getattr(self, "refused", {}):
+                    why = "new tables refused (%s)" % self.refused[n]
+                lines.append("%s: %s - previous calibration kept" % (
+                    label, why))
+                pc.prompt_lines.append("%s: %s, previous calibration kept"
+                                       % (label, why.split(" (")[0]))
             elif ok_pts:
                 k = metrics.calibration_summary(rows)
                 pc.prompt_lines.append(

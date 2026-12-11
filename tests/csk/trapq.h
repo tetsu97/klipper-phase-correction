@@ -6,10 +6,15 @@ struct list_head { struct list_node root; };
     container_of((pos)->member.prev, typeof(*(pos)), member)
 #define list_next_entry(pos, member) \
     container_of((pos)->member.next, typeof(*(pos)), member)
+#define list_first_entry(head, type, member) \
+    container_of((head)->root.next, type, member)
+#define list_last_entry(head, type, member) \
+    container_of((head)->root.prev, type, member)
 struct trapq { struct list_head moves; };
+struct coord { double x, y, z; };
 struct move {
     double print_time, move_t;
     double start_v, half_accel;
-    double start_pos;
+    struct coord start_pos, axes_r;
     struct list_node node;
 };

@@ -524,7 +524,9 @@ class JointCalibration(Calibration):
                           "%s%s" % (s, "" if sense > 0 else " reversed")
                           for s, sense in t["turning"])) for t in tests),
                       est / 60.0))
-        saved = pc.store.snapshot()
+        saved = self.saved = pc.store.snapshot()
+        self.flags = (pc.enabled, pc.forced)
+        self.rolled = False
         self.progress_start("calibration", len(speeds) * self.iterations
                             * 2 * len(tests))
         current, report = {}, []
@@ -552,17 +554,15 @@ class JointCalibration(Calibration):
         finally:
             pc.calibrating = None
             pc.calibrating_members = set()
-
-            def restore():
-                if ok:
-                    return
-                try:
-                    pc.store.restore(saved)
-                except Exception:
-                    pc.fatal("could not restore the tables after the "
-                             "calibration - restart Klipper")
-                    raise
-            self.cleanup([pc.idle, restore, pc.idle, self.end], ok)
+            if not ok:
+                self.cleanup([self.rollback, self.end], False)
+        # as in measure_motors(): until the way back is done, a failure
+        # brings the old tables back
+        try:
+            self.cleanup([pc.idle, self.end, pc.idle], True)
+        except Exception:
+            self.rollback()
+            raise
         self.finish_joint(current, speeds, tests, report)
 
     def check_measurable(self, tests, speeds):
@@ -619,19 +619,36 @@ class JointCalibration(Calibration):
             if group:
                 prov["group"] = group
             # outside the motor's own list: no table (not the old one)
-            pc.store.replace(n, {d: {h: (
-                tabs.get((h, d), []) if h in self.hs else old[d][h])
-                for h in self.own_hs(n)} for d in (0, 1)}, prov)
+            try:
+                pc.store.replace(n, {d: {h: (
+                    tabs.get((h, d), []) if h in self.hs else old[d][h])
+                    for h in self.own_hs(n)} for d in (0, 1)}, prov)
+            except Exception as e:
+                if not getattr(e, "table_limits", False):
+                    raise
+                # outside the limits: the unit keeps its old tables as a
+                # whole, the report is still written
+                pc.store.restore(saved)
+                self.accepted = []
+                self.info(self._warn(
+                    "%s: the new tables were refused (%s) - the previous "
+                    "calibration is kept for all motors" % (n, e)))
+                return
 
     def finish_joint(self, current, speeds, tests, report):
         pc = self.pc
-        pc.idle()
-        pc.forced = False
-        pc.check_profile()
-        accepted = getattr(self, "accepted", [])
-        if accepted:
-            pc.enabled = pc.store.has()
-        pc.idle()
+        try:
+            pc.idle()
+            pc.forced = False
+            pc.check_profile()
+            accepted = getattr(self, "accepted", [])
+            if accepted:
+                pc.enabled = pc.store.has()
+            pc.idle()
+        except Exception:
+            self.rollback()
+            raise
+        self.rolled = True      # final: nothing to roll back any more
         _, path = self.save_result()
         solution = [{"speed": v, "stepper": s, "dir": d, "h": h,
                      "c": [c.real, c.imag]}

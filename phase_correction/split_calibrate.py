@@ -28,9 +28,9 @@ import numpy as np
 from . import groups
 from . import models
 from . import split
-from .calibrate import (CAP, PROBE_MAG, RETRY_MIN_UM, SNR_DIST,
-                        WEAK_CRUISE_S, WEAK_HARMONICS, WEAK_PROBE_MAG,
-                        probe_sign)
+from .calibrate import (CAP, POOR_FRAC, POOR_MIN_UM, PROBE_MAG,
+                        RETRY_MIN_UM, SNR_DIST, WEAK_CRUISE_S, WEAK_HARMONICS,
+                        WEAK_PROBE_MAG, probe_sign)
 from .measure import FIT_RMS_MAX, SNR_PROBE, displacement_um
 
 # the angle actually reached may differ from the requested one by this
@@ -649,6 +649,18 @@ class Point:
                             a > b + tol for a, b in zip(after, before)):
                         # not better than no correction at both angles
                         p.update(ok=False, why="no improvement",
+                                 use=(False, False))
+                    elif all(p["use"]) and math.hypot(*after) \
+                            > math.sqrt(2.0) * max(
+                                POOR_MIN_UM, POOR_FRAC * math.hypot(*before)
+                                / math.sqrt(2.0)):
+                        # as in a normal calibration: the fit missed.
+                        # Phoenix MINI, pair b, H2 at 20 mm/s: 28 -> 17 um
+                        # and 29 -> 15 um with one motor 60-90 deg off the
+                        # two runs that reached 1.2 um; of 620 accepted
+                        # points in 18 calibrations only 3 are above.  Not
+                        # with one motor alone: the rest may be the other's
+                        p.update(ok=False, why="little improvement",
                                  use=(False, False))
                 out[s][h] = p
         return out

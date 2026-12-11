@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+* **A correction that ends in the middle of a move fades out.** If a motor
+  lost its angle reference while moving (for example its driver was reset),
+  the correction came off at once; at fine microsteps that could shut
+  Klipper down ("Invalid sequence", in a simulation from 64 microsteps on
+  with a large correction, from 128 on with a small one). It now goes down
+  in steps of a quarter microstep, and comes back the same way. At a
+  standstill it still switches at once. The C helper is rebuilt at the
+  next start by itself.
+* **One motor's refused tables no longer cost the whole calibration.**
+  Tables outside the limits (usually two speeds very close together) ended
+  the run with an error: the other motors' new tables and the report were
+  lost. Now only that motor (with `JOINT=1` the whole unit) keeps its
+  previous calibration, and the report is written.
+* **`SPLIT=1` rejects points with `little improvement`** like the other
+  calibrations: more than 3 µm and more than half of the vibration left
+  with both motors corrected. In 18 `SPLIT=1` calibrations this applies to
+  3 of 620 accepted points; two of them (28 → 17 µm, 29 → 15 µm) had one
+  motor's correction 60-90° off the runs that reached 1.2 µm.
+* **`JOINT=1`:** a failure on the way back (carriages, last moves) brings
+  the previous tables back. Before, the new ones stayed in use, unsaved.
 * **Report relay** (the service behind *Send* in the panel; nothing to
   update on the printer): a sender is slowed down long before the daily
   limits are used up, a report stays deletable when its public issue was deleted by hand,

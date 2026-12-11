@@ -65,7 +65,8 @@ IOIN_VERSION_DRIVERS = ("tmc2130", "tmc2208", "tmc2209", "tmc2240",
                         "tmc5160")
 
 
-# a TRIM gain changed while printing: largest change of the shift per step
+# a shift that changes while the motor moves (a TRIM gain while printing, a
+# correction that ends or starts mid-move): largest change per step
 # generation, in microsteps
 RAMP_STEPS = 0.25
 
@@ -150,6 +151,7 @@ class CorrectedStepper:
         self.tables_dirty = False   # set_trim(defer=True): push at reconcile
         self.pushed_gain = None     # TRIM gain of the tables in C
         self.pushed_mute = None
+        self.fading = False     # no longer wanted, but still moving
 
     # electrical angle reference -------------------------------------------
     def dir_sign(self):
@@ -418,7 +420,8 @@ class CorrectedStepper:
                                          ffi.new("int[]", hs)) == 0
         tables = self.pc.store.tables[self.name]
         # PHASE_CORRECTION_TRIM: the whole correction scaled
-        want = getattr(self.pc, "trim_gain", lambda n: 1.0)(self.name)
+        want = 0.0 if self.fading else \
+            getattr(self.pc, "trim_gain", lambda n: 1.0)(self.name)
         g = self.ramp_gain(tables, want, k) if ramp else want
         for d in (0, 1):
             for slot, h in enumerate(hs):
@@ -450,11 +453,33 @@ class CorrectedStepper:
         tq = self.flib.itersolve_get_trapq(cur)
         return tq == self.pc.toolhead.get_trapq()
 
+    def jump(self):
+        """Would taking the correction off (or putting it on) here move the
+        motor by more than a small part of a microstep at once?  Several
+        steps on one clock tick shut klippy down ("Invalid sequence")."""
+        return self.plib.phase_sk_pending(self.wrapper) \
+            > RAMP_STEPS * self.stepper.get_step_dist()
+
+    def fade_out(self):
+        """No longer wanted.  True: the motor is moving with a shift, which
+        goes down a little with every step generation (same angle reference
+        as before); False: detach now."""
+        if self.flib.itersolve_get_trapq(self.inner_ref) \
+                != self.pc.toolhead.get_trapq() or not self.jump():
+            return False
+        if not self.fading:
+            self.fading = True
+            logging.info("phase_correction: %s lost its correction while "
+                         "moving, fading out", self.name)
+        self.push_tables(ramp=True)
+        return True
+
     def reconcile(self):
         """Bring the syncemitter in line with the wanted state, before every
         step generation (flush callback):
           attached, but evicted by klippy (set_stepper_kinematics)  -> drop
           attached, but no longer wanted                -> hand back, detach
+          (in the middle of a move: first fade the shift out, fade_out())
           detached and wanted (enabled, reference known, on the toolhead's
           trapq)                                         -> attach
         then mirror the inner kinematics' fields and push changed tables /
@@ -474,12 +499,17 @@ class CorrectedStepper:
                 # only in the inner kinematics, and detach copies the
                 # wrapper's position back (a stale one makes the solver
                 # emit the whole difference at once: "Invalid sequence")
-                self.plib.phase_sk_presync(self.wrapper)
+                changed = self.plib.phase_sk_presync(self.wrapper)
+                if self.fade_out():
+                    return bool(changed)
                 self.plib.phase_sk_detach(self.wrapper)
                 self.flib.syncemitter_set_stepper_kinematics(self.se,
                                                         self.inner_ref)
                 self._detached()
                 return True
+            elif self.fading:
+                # wanted again: back to the full correction the same way
+                self.fading, self.tables_dirty = False, True
         if not self.attached:
             if cur == self.ffi.NULL or not self.wanted(cur):
                 return rescan
@@ -525,6 +555,10 @@ class CorrectedStepper:
         if mute != self.pushed_mute:
             self.plib.phase_sk_set_mute(self.wrapper, mute)
             self.pushed_mute = mute
+        if fresh and self.jump():
+            # put on in the middle of a move: start from no shift
+            self.pushed_gain = 0.0
+            self.push_tables(ramp=True)
         return rescan
 
     def peek_ok(self, inner):
@@ -560,6 +594,9 @@ class CorrectedStepper:
         self.attached = False
         self.inner_ref = None
         self.pushed = None
+        if self.fading:
+            # the tables in C are scaled down: the next attach needs them whole
+            self.fading, self.tables_dirty = False, True
         self.set_max_error(STOCK_MAX_ERROR)
 
     # fingerprint of everything the calibration depends on ------------------

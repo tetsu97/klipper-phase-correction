@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0-beta.2 (2026-12-11)
 
 * **A driver counter that does not move is caught.** If two standstill
   reads of a driver's microstep counter (MSCNT) give the same value

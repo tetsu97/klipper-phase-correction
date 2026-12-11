@@ -188,5 +188,26 @@ class Scale(unittest.TestCase):
         self.assertEqual(st.trim_gain("x"), 1.0)
 
 
+@unittest.skipIf(numpy is None, "numpy needed")
+class LargestFitting(unittest.TestCase):
+    def test_ends_with_any_previous_gain(self):
+        # 1.23417 (GAIN= by hand) rounded up to 1.2342, refused, for ever
+        trim = load("trim")
+        for prev in (1.23417, 1.2342, 1.0, 1.234149):
+            asked = []
+
+            def fits(g, asked=asked, limit=prev + 1e-6):
+                asked.append(g)
+                if len(asked) > 100:
+                    raise AssertionError("no end")
+                return g <= limit
+            self.assertEqual(trim.largest_fitting(1.24, prev, fits), prev)
+        self.assertEqual(trim.largest_fitting(1.2, 1.0, lambda g: True), 1.2)
+        self.assertEqual(
+            trim.largest_fitting(1.2, 1.0, lambda g: g < 1.187), 1.185)
+        # a smaller gain always fits: not asked
+        self.assertEqual(trim.largest_fitting(0.8, 1.0, lambda g: 1 / 0), 0.8)
+
+
 if __name__ == "__main__":
     unittest.main()

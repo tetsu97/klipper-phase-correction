@@ -50,6 +50,30 @@ def write_profile(pc, steppers):
 class Retention(tr.Base):
     """What a save keeps of the tables a motor's list leaves out."""
 
+    def test_part_of_a_joint_calibration_is_refused(self):
+        # LOAD FILE= of a one-motor profile over a JOINT=1 calibration
+        pc = mh.Pc(self.d, [X, Y])
+        both = {n: entry(HS, source="j1", joint=True) for n in (X, Y)}
+        write_profile(pc, both)
+        pc._load_profile()
+        part = os.path.join(self.d, "part.json")
+
+        def load_part(steppers):
+            write_profile(types.SimpleNamespace(profile_path=part), steppers)
+            pc._load_profile(path=part, keep_missing=True)
+        for e in (entry(HS, source="s2"),
+                  entry(HS, source="j2", joint=True)):
+            with self.assertRaises(Exception) as err:
+                load_part({X: e})
+            self.assertIn("calibrated together", str(err.exception))
+            self.assertEqual(pc.store.provenance[X]["source"], "j1")
+        load_part({X: both[X]})                         # its own part
+        load_part({n: entry(HS, source="s2") for n in (X, Y)})
+        self.assertEqual(pc.store.provenance[Y]["source"], "s2")
+        load_part({X: entry(HS, source="s3")})          # no unit any more
+        self.assertEqual([pc.store.provenance[n]["source"] for n in (X, Y)],
+                         ["s3", "s2"])
+
     def test_only_left_out_tables_keep_their_calibration(self):
         # Y's only table is H4; with harmonics_stepper_y: 1, 2 nothing of
         # it is in use.  A save must not strip the table of its

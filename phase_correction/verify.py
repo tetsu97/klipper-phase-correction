@@ -212,6 +212,9 @@ class Verification(Runner):
         lead = g.get("leader")
         if g.get("frame") not in ("leader", "joint") or name == lead:
             return None
+        if lead not in self.pc.steppers:
+            return ("it was calibrated together with %s, which is not in "
+                    "steppers" % lead)
         then = g.get("offset")
         now = self.pc.group_offset(lead, name, g.get("rel", 1))
         if now is None or not isinstance(then, (int, float)):

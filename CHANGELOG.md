@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.16.0-beta.6 (2026-12-11)
+
+Fixes from two independent reviews of everything that is new since 0.15.3.
+**Recommended for everyone on 0.16.0-beta.4 or beta.5.**
+
+* **Switching on while moving could shut Klipper down** ("Invalid
+  sequence"; 0.16.0-beta.4 and beta.5, found in a simulation, not reported
+  from a printer). It needed an input shaper, in most cases pressure
+  advance off, 64 microsteps or finer, and a switch-on within a few
+  microseconds of the wrong moment: the plugin then looked for past moves
+  the firmware had already dropped, took the correction for zero and put it
+  on at once instead of fading it in. The same look could read outside the
+  move queue at the first move after a pause of more than a second. The
+  plugin now checks first how far back the queue reaches. The C helper is
+  rebuilt at the next start by itself.
+* **An angle reference that changes while the motor moves** (a driver that
+  was reset and read again) no longer makes the correction jump: the old
+  one fades out, the new one fades in.
+* **`PHASE_CORRECTION_TRIM` could hang Klipper** when the gain in use had
+  been set by hand with more than four decimals and the tables were at
+  their limits.
+* **A measurement right after a restart** (`TRIM` or `VERIFY` in a start
+  macro) could leave the correction off until the next restart.
+* **`VERIFY ARMS=file:`** with a profile calibrated together with a motor
+  that is no longer in `steppers` shut Klipper down; it is now refused with
+  a message.
+* **`PHASE_CORRECTION_LOAD FILE=`** of a profile with only some of the
+  motors of a `JOINT=1` calibration is refused: the other motors' tables
+  would not fit any more.
+* **`SPLIT=1`** does not start to move a motor on its own when it cannot
+  write the file that warns about it after a restart.
+* `harmonics_<stepper>` works for stepper names with capital letters
+  (`[stepper A0]`).
+
 ## 0.16.0-beta.5 (2026-12-11)
 
 * **A print right after a restart, second part:** when a startup macro set

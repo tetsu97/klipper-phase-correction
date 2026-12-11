@@ -136,6 +136,16 @@ def cells_of(rows, name, harmonics):
     return out
 
 
+def largest_fitting(gain, previous, fits):
+    """'gain', or less in steps of 0.005 until the tables take it; down to
+    the previous gain, which is in use and is not asked for again.  Rounded
+    before the comparison: a previous gain with more than four digits could
+    round up to one that is refused again, for ever."""
+    while gain > previous and not fits(gain):
+        gain = max(round(gain - 0.005, 4), previous)
+    return gain
+
+
 class Trim(Verification):
     PRINT_OK = True          # ALLOW_PRINT=1: in PRINT_START after a soak
     MIN_REPEATS = 1
@@ -218,10 +228,8 @@ class Trim(Verification):
                                             round(after, 3)]}
             # a larger gain than the tables' limits allow would be refused
             # (and end the command, in PRINT_START the print)
-            store = self.pc.store
-            while clamped > g0[lead] and not all(
-                    store.fits_trim(n, clamped) for n in members):
-                clamped = round(max(clamped - 0.005, g0[lead]), 4)
+            clamped = largest_fitting(clamped, g0[lead], lambda x: all(
+                self.pc.store.fits_trim(n, x) for n in members))
             if abs(clamped / g0[lead] - 1.0) < NO_CHANGE:
                 lines.append("%s: fits as it is (fit x%.3f, x%.3f stays)"
                              % (m.label, g, g0[lead]))

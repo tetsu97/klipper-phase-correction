@@ -535,6 +535,31 @@ class Calibration(unittest.TestCase):
             self.assertIsNotNone(sh.lost)
             self.assertTrue(cal.hold_carriages)
 
+    def test_no_restart_marker_no_move(self):
+        # a full disk: nothing would say after a restart that the gantry is
+        # out of square
+        pl, m, cal, sh = self.shifter()
+        off0, path = pl.off, split_calibrate.marker_path
+        split_calibrate.marker_path = lambda pc: "/nonexistent/dir/marker"
+        try:
+            with self.assertLogs(level="ERROR"), \
+                    self.assertRaises(Exception) as e:
+                sh.go(1)
+            self.assertIn("cannot write", str(e.exception))
+            self.assertEqual(pl.off, off0)
+            self.assertIsNone(sh.lost)
+            self.assertFalse(cal.hold_carriages)
+        finally:
+            split_calibrate.marker_path = path
+        sh.go(1)                        # writable again
+        split_calibrate.marker_path = lambda pc: "/nonexistent/dir/marker"
+        try:
+            with self.assertLogs(level="ERROR"):
+                sh.go(0)                # the way back always goes
+        finally:
+            split_calibrate.marker_path = path
+        self.assertEqual(sh.verified, 0)
+
     def test_move_that_ends_in_an_exception(self):
         # the host counted the steps, the driver ignored them, and the
         # move (or the wait after it) raised before any counter was

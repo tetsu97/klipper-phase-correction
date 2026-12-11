@@ -98,6 +98,18 @@ class ConfigCheck(unittest.TestCase):
         self.read(pc, harmonics_stepper_a0="2")
         self.assertEqual(pc.harmonics_cfg, {"stepper a0": [2]})
 
+    def test_capital_letters(self):
+        # klippy's config parser lists option names in lower case
+        class Lower(Config):
+            def get_prefix_options(self, prefix):
+                return [k.lower() for k in
+                        Config.get_prefix_options(self, prefix)]
+        pc = self.plugin(names=("stepper A0", X))
+        self.assertEqual(pc._motor_harmonics_cfg(
+            Lower(harmonics_stepper_A0="2")), {"stepper A0": [2]})
+        with self.assertRaises(Err):
+            pc._motor_harmonics_cfg(Lower(harmonics_stepper_B0="2"))
+
     def test_refused(self):
         for options, text in (
                 ({"harmonics_stepper_y": "1, 8"},
@@ -158,7 +170,7 @@ class Pc(tr.Pc):
         self.profile = self.profile_error = None
         for f in ("harmonics_of", "harmonics_text", "group_of", "tables_ids",
                   "_remember_profile", "unchanged_profile_ids",
-                  "_load_profile", "_unused_note", "_prov_key",
+                  "_load_profile", "_check_partial", "_unused_note", "_prov_key",
                   "_as_loaded", "_joint_problems", "_entry_now",
                   "joint_mix", "unit_of", "_override_sets",
                   "joint_unit", "joint_write", "_save_profile",

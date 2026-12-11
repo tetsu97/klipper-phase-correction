@@ -46,7 +46,9 @@ class Pending(unittest.TestCase):
                                    arr(0.3))
 
     # accelerate to 100 mm/s, cruise, stop
-    MOVES = [(0.05, 0.0, 2000.0), (0.1, 100.0, 0.0), (0.05, 100.0, -2000.0)]
+    # (after a second at rest: the inner kinematics' window is 0.5 s)
+    MOVES = [(1.0, 0.0, 0.0), (0.05, 0.0, 2000.0), (0.1, 100.0, 0.0),
+             (0.05, 100.0, -2000.0)]
 
     def call(self, f, idx, t):
         d = ctypes.c_double * len(self.MOVES)
@@ -55,8 +57,10 @@ class Pending(unittest.TestCase):
 
     def test_shift_of_the_motion(self):
         seen = 0.0
-        start = [5.0, 7.5, 17.5]
+        start = [5.0, 5.0, 7.5, 17.5]
         for i, (mt, v, a) in enumerate(self.MOVES):
+            if not i:
+                continue
             for k in range(20):
                 t = mt * k / 20.0
                 inner = start[i] + (v + a / 2 * t) * t
@@ -69,13 +73,24 @@ class Pending(unittest.TestCase):
     def test_none_at_rest(self):
         # past the last move (the state after a flush), and muted
         for t in (0.05, 0.06, 5.0):
-            self.assertAlmostEqual(self.call(self.lib.harness_pending, 2, t),
+            self.assertAlmostEqual(self.call(self.lib.harness_pending, 3, t),
                                    0.0, delta=1e-12)
         self.lib.phase_sk_set_mute(self.sk, 1)
         try:
-            self.assertEqual(self.call(self.lib.harness_pending, 1, 0.03), 0)
+            self.assertEqual(self.call(self.lib.harness_pending, 2, 0.03), 0)
         finally:
             self.lib.phase_sk_set_mute(self.sk, 0)
+
+    def test_queue_too_short(self):
+        # an input shaper reads its whole window back with no check for the
+        # end of the list (0.16.0-beta.4 and beta.5 sent it there): not
+        # known, never a number
+        for t in (0.0, 0.3, 0.5, 0.500019):
+            self.assertLess(self.call(self.lib.harness_pending, 0, t), 0.0, t)
+        self.assertEqual(self.call(self.lib.harness_pending, 0, 0.50003), 0)
+        # the first move after a long idle is still ahead: at rest
+        for t in (-1e-6, -0.9):
+            self.assertEqual(self.call(self.lib.harness_pending, 0, t), 0.0)
 
 
 class Fake:
@@ -91,6 +106,7 @@ class Fake:
             t[d][1] = [(20.0, self.PEAK, 0.0)]
         self.moving, self.ref, self.c_gain = True, (0, 0.0), 0.0
         self.sk, self.jumps, self.shift_was = "inner", [], 0.0
+        self.mute, self.unknown, self.angle = 0, 0, 0.0
         k = st.k = 2 * math.pi / 0.8
 
         def set_table(w, d, slot, n, v, m, p):
@@ -100,10 +116,10 @@ class Fake:
             phase_sk_set_harmonics=lambda *a: 0, phase_sk_set_table=set_table,
             phase_sk_presync=lambda w: 0, phase_sk_detach=lambda w: None,
             phase_sk_attach=lambda w, i: None, phase_sk_lookback=lambda: 2e-5,
-            phase_sk_set_params=lambda *a: None,
-            phase_sk_set_mute=lambda *a: None,
-            phase_sk_pending=lambda w: self.c_gain * self.PEAK / k
-            if self.moving else 0.0)
+            phase_sk_set_params=lambda w, o, a, *r: setattr(
+                self, "angle", a),
+            phase_sk_set_mute=lambda w, m: setattr(self, "mute", m),
+            phase_sk_pending=self.pending)
         st.flib = types.SimpleNamespace(
             syncemitter_get_stepper_kinematics=lambda se: self.sk,
             syncemitter_set_stepper_kinematics=lambda se, x: setattr(
@@ -123,7 +139,9 @@ class Fake:
             mcu_to_commanded_position=lambda m: 0.0)
         st.attached = st.fading = st.tables_dirty = False
         st.inner_ref = st.pushed = st.pushed_k = None
-        st.pushed_gain = st.pushed_mute = None
+        st.pushed_gain = st.pushed_mute = st.pushed_ref = None
+        st.settling = False
+        st.phases = lambda: 1024
         st.k_abs = lambda: k
         st.reference = lambda: self.ref
         st.dir_sign = lambda: 1
@@ -131,12 +149,21 @@ class Fake:
         st.set_max_error = lambda e: None
         st.peek_ok = st.layout_ok = lambda i: True
 
+    def shift(self):
+        if self.mute or not self.moving:
+            return 0.0
+        return self.c_gain * self.PEAK / self.st.k * math.cos(self.angle)
+
+    def pending(self, w):
+        if self.unknown and not self.mute:
+            return -1.0
+        return abs(self.shift())
+
     def step(self):
         """One step generation: how far does the motor jump?"""
         self.st.reconcile()
-        shift = 0.0
-        if self.st.attached and self.moving:
-            shift = self.c_gain * self.PEAK / self.st.k
+        shift = self.shift() if self.st.attached else 0.0
+        self.unknown = max(0, self.unknown - 1)
         self.jumps.append(abs(shift - self.shift_was) / DIST)
         self.shift_was = shift
 
@@ -164,6 +191,101 @@ class Fade(unittest.TestCase):
         self.assertTrue(f.st.attached)
         self.assertAlmostEqual(f.c_gain, 1.0)
         self.assertLessEqual(max(f.jumps), stepper.RAMP_STEPS + 1e-6)
+
+    def test_shift_not_known_yet(self):
+        # just attached in the middle of a move, the queue too short for the
+        # shaper's window: no shift until it is known, then from nothing
+        for n in (1, 3):
+            f = Fake()
+            f.unknown = n
+            for i in range(200):
+                f.step()
+                self.assertTrue(f.st.attached)
+                if i < n:
+                    self.assertEqual(f.shift_was, 0.0)
+            self.assertAlmostEqual(f.c_gain, 1.0)
+            self.assertFalse(f.st.settling or f.mute)
+            self.assertLessEqual(max(f.jumps), stepper.RAMP_STEPS + 1e-6)
+        # lost again before it was known
+        f = Fake()
+        f.unknown = 5
+        f.step()
+        f.ref = None
+        f.step()
+        self.assertFalse(f.st.attached or f.st.settling)
+        # a homing meanwhile: looked at after it
+        f = Fake()
+        muted = [True]
+        f.st.pc.homing_muted = lambda: muted[0]
+        f.step()
+        self.assertTrue(f.st.settling and f.mute)
+        muted[0] = False
+        for _ in range(200):
+            f.step()
+        self.assertAlmostEqual(f.c_gain, 1.0)
+        self.assertLessEqual(max(f.jumps), stepper.RAMP_STEPS + 1e-6)
+
+    def test_not_known_while_fading(self):
+        f = Fake()
+        f.moving = False
+        f.step()
+        f.moving, f.ref, f.unknown = True, None, 1000
+        for _ in range(200):
+            f.step()
+        self.assertFalse(f.st.attached)     # gone once it is down to nothing
+        self.assertEqual(f.c_gain, 0.0)
+
+    def test_other_angle_while_moving(self):
+        # a driver reset: the reference comes back with another angle, in
+        # the middle of the fade or at once
+        for gone in (0, 5):
+            f = Fake()
+            f.moving = False
+            f.step()
+            f.moving = True
+            f.shift_was = f.shift()
+            f.jumps = []
+            f.ref = None
+            for _ in range(gone):
+                f.step()
+            f.ref = (0, math.pi)
+            for _ in range(400):
+                f.step()
+            self.assertAlmostEqual(f.c_gain, 1.0)
+            self.assertAlmostEqual(f.angle, math.pi)
+            self.assertFalse(f.st.fading or f.st.tables_dirty)
+            # a rest of up to RAMP_STEPS may change its sign at once
+            self.assertLessEqual(max(f.jumps), 2 * stepper.RAMP_STEPS)
+
+    def test_other_angle_where_the_old_shift_is_zero(self):
+        # the shift is a sine: that it passes zero says nothing about the
+        # one of the new angle
+        f = Fake()
+        f.moving, f.ref = False, (0, math.pi / 2)
+        f.step()
+        f.moving, f.ref, f.jumps = True, (0, 0.0), []
+        for _ in range(400):
+            f.step()
+        self.assertAlmostEqual(f.c_gain, 1.0)
+        self.assertLessEqual(max(f.jumps), 2 * stepper.RAMP_STEPS)
+
+    def test_other_angle_at_rest(self):
+        # every homing measures the sub-step offset again: at once, whole
+        f = Fake()
+        f.moving = False
+        f.step()
+        f.ref = (0, 1.0)
+        f.step()
+        self.assertTrue(f.st.attached and not f.st.fading)
+        self.assertEqual((f.c_gain, f.angle), (1.0, 1.0))
+
+    def test_same_angle_elsewhere(self):
+        f = Fake()
+        f.step()
+        for ref, other in (((256, math.pi / 2), False), ((0, 0.005), False),
+                           ((0, 2 * math.pi), False), ((256, 0.0), True)):
+            f.ref = ref
+            self.assertEqual(f.st.ref_changed(), other, ref)
 
     def test_back_before_it_is_gone(self):
         f = Fake()

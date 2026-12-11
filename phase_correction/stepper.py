@@ -69,6 +69,9 @@ IOIN_VERSION_DRIVERS = ("tmc2130", "tmc2208", "tmc2209", "tmc2240",
 # correction that ends or starts mid-move): largest change per step
 # generation, in microsteps
 RAMP_STEPS = 0.25
+# an angle reference this close to the one in use is the same (MSCNT counts of
+# 1024 per electrical period): no shift moves by RAMP_STEPS for it
+REF_SAME = 2.0
 
 
 def _wrap(c):
@@ -151,7 +154,10 @@ class CorrectedStepper:
         self.tables_dirty = False   # set_trim(defer=True): push at reconcile
         self.pushed_gain = None     # TRIM gain of the tables in C
         self.pushed_mute = None
+        self.pushed_ref = None  # (ref_mcu, angle0) the C side works with
         self.fading = False     # no longer wanted, but still moving
+        self.settling = False   # just attached (or another angle): the gain
+        #                         to start from is still open, settle()
 
     # electrical angle reference -------------------------------------------
     def dir_sign(self):
@@ -456,21 +462,35 @@ class CorrectedStepper:
     def jump(self):
         """Would taking the correction off (or putting it on) here move the
         motor by more than a small part of a microstep at once?  Several
-        steps on one clock tick shut klippy down ("Invalid sequence")."""
-        return self.plib.phase_sk_pending(self.wrapper) \
-            > RAMP_STEPS * self.stepper.get_step_dist()
+        steps on one clock tick shut klippy down ("Invalid sequence").  A
+        shift that is not known (< 0) counts as one that would."""
+        p = self.plib.phase_sk_pending(self.wrapper)
+        return p < 0.0 or p > RAMP_STEPS * self.stepper.get_step_dist()
+
+    def ref_changed(self):
+        """The angle reference is another one than the C side works with
+        (the driver was reset and read again).  A new position of the same
+        reference (homing) is none."""
+        if self.pushed_ref is None:
+            return False
+        (m0, a0), (m1, a1) = self.pushed_ref, self.reference()
+        d = (a1 - a0) / (2.0 * math.pi) \
+            - self.dir_sign() * float(m1 - m0) / self.phases()
+        return abs(_wrap(1024.0 * d)) > REF_SAME
 
     def fade_out(self):
         """No longer wanted.  True: the motor is moving with a shift, which
         goes down a little with every step generation (same angle reference
         as before); False: detach now."""
         if self.flib.itersolve_get_trapq(self.inner_ref) \
-                != self.pc.toolhead.get_trapq() or not self.jump():
+                != self.pc.toolhead.get_trapq() \
+                or (self.fading and not self.pushed_gain) or not self.jump():
             return False
         if not self.fading:
             self.fading = True
-            logging.info("phase_correction: %s lost its correction while "
-                         "moving, fading out", self.name)
+            logging.info("phase_correction: %s lost its correction (or got "
+                         "another angle reference) while moving, fading out",
+                         self.name)
         self.push_tables(ramp=True)
         return True
 
@@ -485,7 +505,7 @@ class CorrectedStepper:
         then mirror the inner kinematics' fields and push changed tables /
         parameters.  Returns True if the step generation scan windows
         changed (the caller rescans them)."""
-        rescan = fresh = False
+        rescan = False
         cur = self.flib.syncemitter_get_stepper_kinematics(self.se)
         if self.attached:
             if cur != self.wrapper:
@@ -507,9 +527,18 @@ class CorrectedStepper:
                                                         self.inner_ref)
                 self._detached()
                 return True
-            elif self.fading:
-                # wanted again: back to the full correction the same way
-                self.fading, self.tables_dirty = False, True
+            elif self.ref_changed() or self.fading:
+                # wanted (again).  Another angle while a shift is on: first
+                # down to nothing with the old one, then like an attach (the
+                # old shift may only be passing zero, the new one need not
+                # be there); the same angle goes straight back up
+                if self.ref_changed():
+                    changed = self.plib.phase_sk_presync(self.wrapper)
+                    if self.fade_out():
+                        return bool(changed)
+                    rescan, self.settling = bool(changed), True
+                if self.fading:
+                    self.fading, self.tables_dirty = False, True
         if not self.attached:
             if cur == self.ffi.NULL or not self.wanted(cur):
                 return rescan
@@ -532,7 +561,7 @@ class CorrectedStepper:
                 return rescan
             self.flib.syncemitter_set_stepper_kinematics(self.se, self.wrapper)
             self.attached = True
-            fresh = True        # no shift before: nothing to ramp
+            self.settling = True        # no shift before: nothing to ramp
             self.pushed = None
             self.pushed_mute = None
             self.set_max_error(self.pc.link_error(self))
@@ -541,8 +570,8 @@ class CorrectedStepper:
             rescan = True
         k = self.k_abs()
         if k != self.pushed_k or self.tables_dirty:
-            self.push_tables(ramp=k == self.pushed_k and not fresh)
-        ref_mcu, angle0 = self.reference()
+            self.push_tables(ramp=k == self.pushed_k and not self.settling)
+        ref_mcu, angle0 = self.pushed_ref = self.reference()
         # C: angle = angle0 + k_signed * (position - origin); the table
         # magnitudes were converted with |k| (push_tables), the sign of k
         # is only the direction the electrical angle runs with position
@@ -555,13 +584,26 @@ class CorrectedStepper:
         if mute != self.pushed_mute:
             self.plib.phase_sk_set_mute(self.wrapper, mute)
             self.pushed_mute = mute
-        if fresh and self.jump():
-            # put on in the middle of a move: start from no shift
+        if self.settling and not mute:
+            self.settle()
+        return rescan
+
+    def settle(self):
+        """Just attached, or another angle reference: with the shift of this
+        moment, the whole correction (at a standstill) or a start from
+        nothing (in the middle of a move).
+        Not known yet (phase_sk_pending() < 0): muted for this step
+        generation, the next one has the moves."""
+        if self.plib.phase_sk_pending(self.wrapper) < 0.0:
+            self.plib.phase_sk_set_mute(self.wrapper, 1)
+            self.pushed_mute = 1
+            return
+        self.settling = False
+        if self.jump():
             logging.info("phase_correction: %s switched on while moving, "
                          "fading in", self.name)
             self.pushed_gain = 0.0
             self.push_tables(ramp=True)
-        return rescan
 
     def peek_ok(self, inner):
         """This build's view of the firmware's struct stepper_kinematics
@@ -595,7 +637,8 @@ class CorrectedStepper:
     def _detached(self):
         self.attached = False
         self.inner_ref = None
-        self.pushed = None
+        self.pushed = self.pushed_ref = None
+        self.settling = False
         if self.fading:
             # the tables in C are scaled down: the next attach needs them whole
             self.fading, self.tables_dirty = False, True

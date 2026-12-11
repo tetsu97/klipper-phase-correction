@@ -335,7 +335,8 @@ class PhaseCorrection:
         out, known = {}, set()
         for n in self.names:
             keys = ("harmonics_" + n.replace(" ", "_"), "harmonics_" + n)
-            known.update(keys)
+            # the config parser lists option names in lower case
+            known.update(k.lower() for k in keys)
             for key in keys:
                 v = config.get(key, None)
                 if v is None:
@@ -364,7 +365,7 @@ class PhaseCorrection:
         # itself would only call the option invalid)
         prefixed = getattr(config, "get_prefix_options", None)
         for key in (prefixed("harmonics_") if prefixed else ()):
-            if key not in known:
+            if key.lower() not in known:
                 raise config.error(
                     "phase_correction: %s: no stepper %s in steppers (%s)"
                     % (key, key[len("harmonics_"):], ", ".join(self.names)))
@@ -940,7 +941,8 @@ class PhaseCorrection:
                 or self.profile_error or not self.store.has():
             return False
         if self.calibrating is not None or self.progress is not None \
-                or self.background is not None:
+                or self.background is not None or self._measuring:
+            # a measurement puts the state it started with back at its end
             return False
         try:
             if not homed and self.homing_muted():
@@ -1548,6 +1550,8 @@ class PhaseCorrection:
                                           self.motor_harmonics)
         for w in warnings:
             logging.warning("phase_correction: %s", w)
+        if keep_missing:
+            self._check_partial(parsed, path)
         for n in self.names:
             p = parsed[n]
             if keep_missing and not p["present"]:
@@ -1569,6 +1573,25 @@ class PhaseCorrection:
         self.forced = False
         logging.info("phase_correction: loaded %s", path)
         return True
+
+    def _check_partial(self, parsed, path):
+        """Refuse a file that replaces only some of the motors of a JOINT=1
+        calibration: the others' tables count on the replaced ones."""
+        def src(n):
+            return profiles.is_joint(self.store.provenance.get(n))
+        for n in self.names:
+            if parsed[n]["present"] or src(n) is None:
+                continue
+            gone = [o for o in self.names if parsed[o]["present"]
+                    and src(o) == src(n)
+                    and profiles.is_joint(parsed[o]) != src(n)]
+            if gone:
+                raise ProfileError(
+                    "%s has tables for %s but not for %s: these motors were "
+                    "calibrated together (JOINT=1) and their tables belong "
+                    "together - load a profile with all of them, or "
+                    "PHASE_CORRECTION_CLEAR STEPPER=%s first" % (
+                        path, ", ".join(gone), n, n))
 
     def tables_ids(self):
         """{stepper: id of the tables in use, or None} (see

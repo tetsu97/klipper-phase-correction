@@ -71,7 +71,7 @@ harness_queue(struct stepper_kinematics *sk, int n, double *move_t
         mv[n + 1].start_pos.x = -99.;
         r = phase_sk_pending(sk);
         if (mv[n + 1].print_time || mv[n + 1].start_pos.x != -99.)
-            r = -1.;                    // must be left as it was
+            r = -99.;                   // must be left as it was
     } else {
         r = sk->calc_position_cb(sk, &mv[idx + 1], t);
     }

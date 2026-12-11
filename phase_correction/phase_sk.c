@@ -352,6 +352,11 @@ phase_sk_detach(struct stepper_kinematics *sk)
 // Size of the shift (mm) at the time step generation has reached: what the
 // motor would jump by if the wrapper came off (or just went on) now.  0 at a
 // standstill.  Evaluated as itersolve_generate_steps() will do next.
+// Negative: not known, the queue does not reach back far enough.  An input
+// shaper walks back over the moves with no check for the end of the list, so
+// its whole window (and the velocity sample before it) must be queued.  It is
+// not right after an attach: the firmware frees moves by the window it knew,
+// PS_VELOCITY_DT shorter than the wrapper's.
 double __visible
 phase_sk_pending(struct stepper_kinematics *sk)
 {
@@ -368,6 +373,14 @@ phase_sk_pending(struct stepper_kinematics *sk)
     // The firmware brings the tail sentinel up to date only when it
     // generates steps (trapq_check_sentinels): do it for this look, then
     // put it back
+    struct move *first = head;       // without the head sentinel
+    if (first->move_t <= 0.)
+        first = list_next_entry(first, node);
+    double t = sk->last_flush_time, shift = 0.;
+    if (first == tail || t < first->print_time)
+        return 0.;                   // an idle printer's first move is ahead
+    if (t - in->gen_steps_post_active - PS_VELOCITY_DT < first->print_time)
+        return -1.;
     double tail_time = tail->print_time;
     struct coord tail_pos = tail->start_pos;
     if (!tail_time) {
@@ -378,14 +391,11 @@ phase_sk_pending(struct stepper_kinematics *sk)
         tail->start_pos.y = last->start_pos.y + last->axes_r.y * dist;
         tail->start_pos.z = last->start_pos.z + last->axes_r.z * dist;
     }
-    double t = sk->last_flush_time, shift = 0.;
-    struct move *m = head;
+    struct move *m = first;
     while (m != tail && t >= m->print_time + m->move_t)
         m = list_next_entry(m, node);
-    if (m != head) {
-        double mt = fmax(0., t - m->print_time);
-        shift = ps_calc_position(sk, m, mt) - in->calc_position_cb(in, m, mt);
-    }
+    double mt = fmax(0., t - m->print_time);
+    shift = ps_calc_position(sk, m, mt) - in->calc_position_cb(in, m, mt);
     tail->print_time = tail_time;
     tail->start_pos = tail_pos;
     return fabs(shift);

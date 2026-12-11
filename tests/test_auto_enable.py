@@ -41,6 +41,7 @@ class Auto(unittest.TestCase):
         pc.user_choice = pc.progress = pc.background = pc.calibrating = None
         pc.enabled = pc.broken = pc._watching = pc._auto_done = False
         pc.auto_enable, pc.auto_deadline = True, 0.0
+        pc._measuring = False
         pc._auto_print_t = pc._auto_why = pc.profile_error = None
         pc.profile_problems, pc.profile_notes = {}, {}
         pc.driver_diffs, pc.profile_path = {}, "profile.json"
@@ -104,6 +105,17 @@ class Auto(unittest.TestCase):
         self.tick()
         self.assertTrue(self.pc.enabled)
         self.assertEqual(self.said, [])
+
+    def test_not_during_a_measurement(self):
+        # VERIFY / TRIM in a start macro: it puts back "off" at its end, the
+        # auto-enable would be done and the print without its correction
+        self.pc._measuring = True
+        self.home(X, Y)
+        self.tick()
+        self.assertFalse(self.pc.enabled or self.pc._auto_done)
+        self.pc._measuring = False
+        self.tick()
+        self.assertTrue(self.pc.enabled)
 
     def test_drivers_set_after_the_homing(self):
         # Phoenix MINI: a [delayed_gcode] sets the drivers between G28 and

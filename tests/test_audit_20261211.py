@@ -93,6 +93,7 @@ class FileArm(unittest.TestCase):
             store.replace(n, tabs(), {"calibrated": "t", "source": "s1"})
         v.pc = types.SimpleNamespace(
             store=store, enabled=True, harmonics=HS, idle=lambda: None,
+            steppers={X: None, X1: None},
             group_offset=lambda a, b, rel: now)
         v.names, v.lut_act = [X, X1], None
         return v
@@ -123,6 +124,9 @@ class FileArm(unittest.TestCase):
         # the offset is an angle: across the wrap it did not change
         self.assertIsNone(fa(self.verification(now=2 * math.pi - 0.01),
                              group(offset=0.005)))
+        # its leader is not corrected any more: an answer, not a KeyError
+        v.pc.steppers = {X1: None}
+        self.assertIn("calibrated together with stepper_x", fa(v, group()))
 
 
 @unittest.skipIf(numpy is None, "numpy needed")

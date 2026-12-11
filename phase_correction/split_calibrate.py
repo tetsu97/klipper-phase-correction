@@ -319,6 +319,7 @@ class Shifter:
             return True
 
     def _marker(self, out):
+        """Write (out) or remove the file; False if that failed."""
         path = marker_path(self.cal.pc)
         try:
             if out:
@@ -334,6 +335,8 @@ class Shifter:
                 os.remove(path)
         except OSError:
             logging.exception("phase_correction: %s", path)
+            return False
+        return True
 
     def go(self, state):
         self.cal.pc.idle()
@@ -390,7 +393,13 @@ class Shifter:
         self.lost = ("a solo move of %d microsteps was started and not "
                      "confirmed" % n)
         self._hold(True)
-        self._marker(True)
+        if not self._marker(True) and not self.verified:
+            # without it nothing warns after a restart that the gantry is
+            # out of square: do not start (the way back goes on)
+            self.lost = None
+            self._hold(False)
+            raise self._stop(
+                "cannot write %s" % marker_path(self.cal.pc))
         fm = self.cal.printer.lookup_object("force_move")
         fm.manual_move(self.stepper, n * self.dist, split.SHIFT_SPEED,
                        split.SHIFT_ACCEL)

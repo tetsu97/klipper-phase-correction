@@ -5,12 +5,15 @@
 // the public repository only after the developer adds the `publish` label
 // (see publish.yml). Nobody needs an account to send a report.
 //
-// What it never keeps: IP addresses (used only by the rate limiter, not
-// stored), cookies, anything outside the ZIP and the short form fields.
+// What it never keeps: IP addresses (used only by the rate limiters and, in
+// the Worker's memory, the daily share per sender; never stored), cookies, anything outside the ZIP and the short form fields.
 // After 90 days the ZIP expires and a daily cron job blanks the private
 // issue (printer, comment, contact); the reporter can delete earlier.
 //
-// Bindings (wrangler.toml): REPORTS (KV), LIMITER (rate limit, optional).
+// Bindings (wrangler.toml): REPORTS (KV); optional rate limits: LIMITER
+// (reports), READ_LIMITER (everything else), ONCE (one use per challenge).
+// KV's free plan allows 100000 reads but only 1000 writes, deletes and
+// list() calls a day: no request may cause a list() (the daily cron does one).
 // Secrets: GITHUB_TOKEN (fine-grained, Issues read/write on both
 // repositories), HMAC_SECRET (random, 32+ bytes), ADMIN_TOKEN (random).
 // Vars: PRIVATE_REPO ("owner/name"), PUBLIC_REPO ("owner/name").
@@ -27,6 +30,7 @@ const TTL = 90 * 86400;          // seconds a report is kept
 const POW_BITS = 18;             // about 260k hashes: 1-3 s in the panel
 const CHALLENGE_AGE = 600;       // seconds
 const DAILY_CAP = 200;           // reports per day for the whole service
+const CLIENT_DAY_BYTES = 45e6;   // of these, per sender (in memory, see share())
 const NAME_RX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,114}\.(json|png|txt|log)$/;
 const PLUGIN_RX = /^[\w.+-]{1,40}$/;
 const PURGED = "<!-- pc-purged -->";
@@ -70,7 +74,29 @@ function randomCode() {
 }
 function randomToken() { return hex(crypto.getRandomValues(new Uint8Array(24))); }
 
+// The key of the rate limits: the IPv4 address, or the /64 of an IPv6 one (a
+// single connection usually has the whole /64).
+function clientKey(req) {
+  const ip = (req.headers.get("CF-Connecting-IP") || "?").toLowerCase();
+  if (!ip.includes(":")) return ip;
+  const [head, tail] = ip.split("::"), h = head ? head.split(":") : [];
+  if (tail !== undefined) { const t = tail ? tail.split(":") : []; while (h.length + t.length < 8) h.push("0"); h.push(...t); }
+  return h.slice(0, 4).map(x => x.replace(/^0+(?=.)/, "")).join(":") + "::/64";
+}
+async function limited(limiter, key) { return !!limiter && !(await limiter.limit({ key })).success; }
+// Bytes a sender had accepted today. Only in this Worker instance's memory:
+// nothing about the sender is stored, so it is a brake (an instance lives
+// minutes to hours), not an exact limit.
+const senders = { day: "", bytes: new Map() };
+function share(key, today, add = 0) {
+  if (senders.day !== today || senders.bytes.size > 5000) { senders.day = today; senders.bytes.clear(); }
+  const n = (senders.bytes.get(key) || 0) + add;
+  if (add) senders.bytes.set(key, n);
+  return n;
+}
+
 // --------------------------------------------------------------- proof of work
+const usedChallenges = new Set();
 async function challenge(env, now) {
   const t = Math.floor(now / 1000), r = randomToken().slice(0, 16);
   const c = `${t}.${r}`;
@@ -84,7 +110,12 @@ async function checkWork(env, now, ch, nonce) {
   if (age < -60 || age > CHALLENGE_AGE) return "challenge expired, try again";
   const h = await sha256(`${ch}:${nonce}`);
   if (parseInt(h.slice(0, 8), 16) >= 2 ** (32 - POW_BITS)) return "bad proof of work";
-  if (await env.REPORTS.get("pow:" + m[2])) return "challenge already used";
+  // KV shows a write late: parallel requests with one challenge are caught by
+  // this instance's memory and by the ONCE limit, later ones by KV
+  if (usedChallenges.has(m[2])) return "challenge already used";
+  if (usedChallenges.size > 5000) usedChallenges.clear();
+  usedChallenges.add(m[2]);
+  if (await limited(env.ONCE, m[2]) || await env.REPORTS.get("pow:" + m[2])) return "challenge already used";
   await env.REPORTS.put("pow:" + m[2], "1", { expirationTtl: CHALLENGE_AGE + 120 });
   return null;
 }
@@ -167,8 +198,13 @@ async function github(env, method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`GitHub ${res.status}: ${j.message || ""}`.trim());
+  if (!res.ok) throw Object.assign(new Error(`GitHub ${res.status}: ${j.message || ""}`.trim()), { status: res.status });
   return j;
+}
+// For clean-up: an issue deleted by hand (410) needs none. Not for a 404: that
+// is also the answer to a token without access, and the issue still exists.
+async function unlessGone(promise) {
+  try { return await promise; } catch (err) { if (err.status !== 410) throw err; return null; }
 }
 const KIND_NAME = { result: "Test result", problem: "Problem or bug", question: "Question or idea" };
 const KIND_TAG = { result: "test", problem: "problem", question: "question" };
@@ -202,23 +238,48 @@ function issueText(code, meta, zip, link, forPublic) {
 }
 
 // --------------------------------------------------------------- usage
-// {days: {"2026-12-06": {n, bytes}}} over the last 90 days; KV is eventually
-// consistent, so the limits are approximate, which is fine for them
+// {days: {"2026-12-06": {n, bytes}}, stored}: what was accepted on each of the
+// last 90 days, and the bytes in KV now (counted again daily: recount). KV is
+// eventually consistent, so the limits are approximate, which is fine for them
 async function usage(env, now) {
   const u = JSON.parse(await env.REPORTS.get("usage") || "null") || { days: {} };
   const keep = new Date(now - TTL * 1000).toISOString().slice(0, 10);
   for (const d of Object.keys(u.days)) if (d < keep) delete u.days[d];
   const today = new Date(now).toISOString().slice(0, 10);
   const day = u.days[today] || { n: 0, bytes: 0 };
-  const stored = Object.values(u.days).reduce((a, d) => a + d.bytes, 0);
+  const stored = typeof u.stored === "number" ? u.stored : Object.values(u.days).reduce((a, d) => a + d.bytes, 0);
   return { u, today, day, stored };
+}
+async function addStored(env, now, bytes) {
+  try {
+    const { u, stored } = await usage(env, now);
+    u.stored = Math.max(0, stored + bytes);
+    await env.REPORTS.put("usage", JSON.stringify(u));
+  } catch (err) { console.log("usage not counted", err.message); }
+}
+// daily: what is really stored (reports expire, are deleted, stay published)
+async function recount(env, now) {
+  let stored = 0, cursor;
+  do {
+    const page = await env.REPORTS.list({ prefix: "zip:", cursor });
+    for (const k of page.keys) stored += Number(k.metadata && k.metadata.bytes) || 0;
+    cursor = page.list_complete === false ? page.cursor : null;
+  } while (cursor);
+  const { u } = await usage(env, now);
+  u.stored = stored;
+  await env.REPORTS.put("usage", JSON.stringify(u));
+  return stored;
 }
 
 // --------------------------------------------------------------- GitHub clean-up
 const tombstone = (code, why) => `Report **${code}**: ${why}\n\n${PURGED}`;
 async function blankPrivate(env, code, number, why) {
-  await github(env, "PATCH", `/repos/${env.PRIVATE_REPO}/issues/${number}`,
-    { title: `${code} [${why.startsWith("deleted") ? "deleted" : "expired"}]`, body: tombstone(code, why), state: "closed" });
+  await unlessGone(github(env, "PATCH", `/repos/${env.PRIVATE_REPO}/issues/${number}`,
+    { title: `${code} [${why.startsWith("deleted") ? "deleted" : "expired"}]`, body: tombstone(code, why), state: "closed" }));
+}
+async function blankPublic(env, number) {
+  await unlessGone(github(env, "PATCH", `/repos/${env.PUBLIC_REPO}/issues/${number}`,
+    { title: "[deleted] Report removed by the reporter", body: "The reporter deleted this report.", state: "closed" }));
 }
 // daily (cron in wrangler.toml): private issues older than 90 days lose their details.
 // Oldest first, from the page where the last run stopped ("purge_page": the
@@ -253,15 +314,14 @@ async function purgeOld(env, now) {
 async function postReport(req, env, ctx, now) {
   const len = Number(req.headers.get("Content-Length") || 0);
   if (len > MAX_ZIP + 64e3) return fail(413, "report too big");
-  if (env.LIMITER) {
-    const ip = req.headers.get("CF-Connecting-IP") || "?";
-    const { success } = await env.LIMITER.limit({ key: ip });
-    if (!success) return fail(429, "too many reports, try again in a minute");
-  }
+  const client = clientKey(req);
+  if (await limited(env.LIMITER, client)) return fail(429, "too many reports, try again in a minute");
   const use = await usage(env, now);
   if (use.day.n >= DAILY_CAP || use.day.bytes >= MAX_DAY_BYTES || use.stored >= MAX_STORED)
     return fail(503, "the service has had too many reports today, try tomorrow or save the ZIP");
   if (!len) return fail(411, "length required");
+  if (share(client, use.today) + len > CLIENT_DAY_BYTES)
+    return fail(429, "too much data from your connection today, try tomorrow or save the ZIP");
   let form;
   try { form = await req.formData(); } catch (err) { return fail(400, "bad form"); }
   // everything that costs nothing is checked before the proof of work is spent (a KV write)
@@ -307,7 +367,9 @@ async function postReport(req, env, ctx, now) {
     try { await blankPrivate(env, code, info.issue, "not stored (storage error), the reporter was told it was not sent."); } catch (e2) { /* logged above */ }
     return fail(503, "the service could not store the report; save the ZIP and send it another way");
   }
+  share(client, use.today, buf.byteLength);
   use.u.days[use.today] = { n: use.day.n + 1, bytes: use.day.bytes + buf.byteLength };
+  use.u.stored = use.stored + buf.byteLength;
   try { await env.REPORTS.put("usage", JSON.stringify(use.u)); } catch (err) { console.log("usage not counted", err.message); }
   return json({ code, delete_token: token, dest: meta.dest });
 }
@@ -326,11 +388,14 @@ async function getFile(code, url, env) {
     "Content-Disposition": `attachment; filename="${code}.zip"`, "X-Content-Type-Options": "nosniff", ...CORS } });
 }
 
+// the metadata without reading the ZIP
 async function zipInfo(env, code) {
-  const { keys } = await env.REPORTS.list({ prefix: "zip:" + code, limit: 1 });
-  return keys.length && keys[0].name === "zip:" + code ? keys[0].metadata || {} : null;
+  const { value, metadata } = await env.REPORTS.getWithMetadata("zip:" + code, { type: "stream" });
+  if (!value) return null;
+  if (value.cancel) await value.cancel();
+  return metadata || {};
 }
-async function deleteReport(code, req, env) {
+async function deleteReport(code, req, env, now) {
   if (!CODE_RX.test(code)) return fail(404, "no such report");
   if (Number(req.headers.get("Content-Length") || 0) > 1000) return fail(413, "bad request");
   let body;
@@ -342,14 +407,12 @@ async function deleteReport(code, req, env) {
   await env.REPORTS.put("gone:" + code, "1", { expirationTtl: TTL });
   // GitHub first: a failure leaves the report in place and the reporter can try again
   try {
-    if (metadata.public_issue)
-      await github(env, "PATCH", `/repos/${env.PUBLIC_REPO}/issues/${metadata.public_issue}`,
-        { title: "[deleted] Report removed by the reporter", body: "The reporter deleted this report.", state: "closed" });
+    if (metadata.public_issue) await blankPublic(env, metadata.public_issue);
     if (metadata.issue) {
       await blankPrivate(env, code, metadata.issue, "deleted by the reporter; the ZIP is gone.");
       if (metadata.public_issue)
-        await github(env, "POST", `/repos/${env.PRIVATE_REPO}/issues/${metadata.issue}/comments`,
-          { body: `Public issue #${metadata.public_issue} was emptied. GitHub keeps its edit history: delete that issue by hand (Delete issue at the bottom of its page).` });
+        await unlessGone(github(env, "POST", `/repos/${env.PRIVATE_REPO}/issues/${metadata.issue}/comments`,
+          { body: `Public issue #${metadata.public_issue} was emptied. GitHub keeps its edit history: delete that issue by hand (Delete issue at the bottom of its page).` }));
     }
   } catch (err) {
     console.log("delete failed on GitHub", code, err.message);
@@ -357,6 +420,7 @@ async function deleteReport(code, req, env) {
   }
   await env.REPORTS.delete("zip:" + code);
   await env.REPORTS.delete("meta:" + code);
+  await addStored(env, now, -(Number(metadata.bytes) || 0));
   return json({ deleted: code });
 }
 
@@ -378,51 +442,57 @@ async function publish(code, req, env) {
     title: `[${KIND_TAG[meta.kind] || "test"}] ${issueTitle(meta, code)}`,
     body: issueText(code, meta, zip, link, true) + "\n\n_Sent from the web panel without a GitHub account; the reporter can delete it._",
   });
-  // deleted while the issue was being created: empty it again at once
-  if (!await zipInfo(env, code)) {
-    await github(env, "PATCH", `/repos/${env.PUBLIC_REPO}/issues/${issue.number}`,
-      { title: "[deleted] Report removed by the reporter", body: "The reporter deleted this report.", state: "closed" });
-    return fail(409, "the reporter deleted the report meanwhile");
-  }
-  const info = { ...metadata, public: true, public_issue: issue.number };
-  const unpublish = async () => {
-    await github(env, "PATCH", `/repos/${env.PUBLIC_REPO}/issues/${issue.number}`,
-      { title: "[deleted] Report removed by the reporter", body: "The reporter deleted this report.", state: "closed" });
+  // From here on every way out either records the issue or empties it: nobody
+  // could delete an issue the report does not know about.
+  const undo = async (status, error) => {
+    try { await blankPublic(env, issue.number); } catch (err) {
+      console.log("public issue left behind", code, issue.number, err.message);
+      return fail(500, `${error}; public issue #${issue.number} could not be emptied, do it by hand`);
+    }
+    return fail(status, error);
   };
+  const info = { ...metadata, public: true, public_issue: issue.number };
   // a published report stays until the reporter or the developer deletes it
   try {
+    // deleted while the issue was being created
+    if (!await zipInfo(env, code)) return await undo(409, "the reporter deleted the report meanwhile");
     await env.REPORTS.put("zip:" + code, value, { metadata: info });
     await env.REPORTS.put("meta:" + code, JSON.stringify({ ...meta, contact: "" }));
   } catch (err) {
     // not recorded: a retry would post a second issue and a delete could not find this one
     console.log("publish not recorded", code, err.message);
-    await unpublish();
-    return fail(503, "could not record the publication, try again");
+    return await undo(503, "could not record the publication, try again");
   }
   // deleted while publishing (the delete may have read the old metadata): undo
   if (await env.REPORTS.get("gone:" + code)) {
-    await unpublish();
     await env.REPORTS.delete("zip:" + code);
     await env.REPORTS.delete("meta:" + code);
-    return fail(409, "the reporter deleted the report meanwhile");
+    return await undo(409, "the reporter deleted the report meanwhile");
   }
   return json({ code, issue: issue.number, url: issue.html_url });
 }
 
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(purgeOld(env, Date.now()).then(n => console.log("purged", n)));
+    const now = Date.now();
+    ctx.waitUntil(Promise.allSettled([
+      purgeOld(env, now).then(n => console.log("purged", n)),
+      recount(env, now).then(n => console.log("bytes stored", n)),
+    ]).then(rs => { for (const r of rs) if (r.status === "rejected") console.log("daily job failed", r.reason && r.reason.message); }));
   },
   async fetch(req, env, ctx) {
     const url = new URL(req.url), now = Date.now();
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     try {
+      // sending has its own limit, publishing its token
+      if (url.pathname.startsWith("/v1/") && !/^\/v1\/(report$|publish\/)/.test(url.pathname)
+        && await limited(env.READ_LIMITER, clientKey(req))) return fail(429, "too many requests, try again in a minute");
       if (req.method === "GET" && url.pathname === "/v1/challenge") return json(await challenge(env, now));
       if (req.method === "POST" && url.pathname === "/v1/report") return await postReport(req, env, ctx, now);
       let m = /^\/v1\/file\/([^/]+)$/.exec(url.pathname);
       if (req.method === "GET" && m) return await getFile(m[1], url, env);
       m = /^\/v1\/report\/([^/]+)\/delete$/.exec(url.pathname);
-      if (req.method === "POST" && m) return await deleteReport(m[1], req, env);
+      if (req.method === "POST" && m) return await deleteReport(m[1], req, env, now);
       m = /^\/v1\/publish\/([^/]+)$/.exec(url.pathname);
       if (req.method === "POST" && m) return await publish(m[1], req, env);
       if (req.method === "GET" && url.pathname === "/")

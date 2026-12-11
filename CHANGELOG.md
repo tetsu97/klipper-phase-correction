@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+* **Report relay** (the service behind *Send* in the panel; nothing to
+  update on the printer): one sender can no longer use up its daily limits
+  alone, a report stays deletable when its public issue was deleted by hand,
+  a failed publication leaves no public issue behind, and deleted reports
+  free their space.
+* **Web panel:** deleting a report right after sending it could say
+  *deleted* although the relay did not find it yet; it now asks to try
+  again in a few minutes and keeps the delete key.
+
 ## 0.16.0-beta.3 (2026-12-11)
 
 * **Web panel, security:** a verification report from someone else could

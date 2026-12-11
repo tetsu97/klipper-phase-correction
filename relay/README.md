@@ -19,8 +19,8 @@ on the user's side.
 | Download | signed link in the private issue only | the same; after publishing, the public link |
 | Delete | the panel that sent it (it keeps the report code and a delete token in the browser): blanks and closes the private issue, then removes the ZIP | the same; the public issue is emptied and closed. GitHub keeps an issue's edit history, so the developer deletes the public issue by hand (the relay leaves a note in the private issue) |
 
-The relay keeps no IP addresses (the rate limiter uses the address and does not
-store it), sets no cookies and has no other data than the ZIP and the form
+The relay keeps no IP addresses (the rate limits use the address, and the
+Worker's memory holds the bytes per sender for the day; neither is stored), sets no cookies and has no other data than the ZIP and the form
 fields (destination, kind, printer, title, what the panel found on the
 printer, tests summary, comment, contact); the contact is only in the
 private issue, never in what is kept for publishing. The data is at
@@ -29,9 +29,12 @@ panel's format: an uncompressed ZIP of at most 20 MB and 64 files
 (`.json`, `.png`, `.txt`, `.log`, plain names) whose `manifest.json` lists
 exactly those files and sizes. A small proof of work (a second or two in the
 browser) replaces a CAPTCHA, so the panel loads no third-party script; there
-is a rate limit per client (5 a minute) and limits for the whole service
-(200 reports and 150 MB a day, 800 MB kept; KV's free plan has 1 GB and
-1000 writes a day, a report costs 3 writes). A report is refused, not kept,
+are rate limits per client (5 reports and 60 other requests a minute, about
+45 MB a day) and limits for the whole service (200 reports and 150 MB a day,
+800 MB kept; KV's free plan has 1 GB and 1000 writes, 1000 deletes and 1000
+list calls a day, a report costs 3 writes, only the daily job lists). These
+slow down one sender; somebody with many addresses can still use up a day's
+limits, the panel then says to save the ZIP. A report is refused, not kept,
 when the issue cannot be created (GitHub down, token expired): the panel
 tells the sender to save the ZIP.
 
@@ -59,8 +62,9 @@ with a text editor or the panel, never run anything from a report.
    npx wrangler secret put ADMIN_TOKEN < admin-token.txt
    ```
 
-5. `npx wrangler deploy` prints the address
-   (`https://pc-reports.<account>.workers.dev`).
+5. `npx wrangler@4 deploy` (version 3 drops the rate limits) prints the
+   address (`https://pc-reports.<account>.workers.dev`) and must list the
+   bindings `LIMITER`, `READ_LIMITER` and `ONCE`.
 6. In the private repository: copy [publish.yml](publish.yml) to
    `.github/workflows/`, add the variable `RELAY_URL` (the address) and the
    secret `RELAY_ADMIN_TOKEN` (the `ADMIN_TOKEN`).
@@ -84,7 +88,7 @@ Worker: Cloudflare dashboard → Workers → pc-reports → Logs.
 | `POST /v1/report/<code>/delete` | JSON `{token}` (at most 1 kB) |
 | `GET /v1/file/<code>?k=<signature>` | the ZIP (no signature needed once published) |
 | `POST /v1/publish/<code>` | `Authorization: Bearer <ADMIN_TOKEN>`; only for `dest: public` |
-| cron (daily, `wrangler.toml`) | blanks private issues older than 90 days |
+| cron (daily, `wrangler.toml`) | blanks private issues older than 90 days, counts the stored bytes again |
 
 Test: `node relay/test_worker.mjs` (the panel's own ZIP writer, an in-memory
 KV and a fake GitHub API).

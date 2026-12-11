@@ -2525,7 +2525,7 @@ async function repSend() {
     const res = await fetch(REPORT_API + "/report", { method: "POST", body: fd });
     const j = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(j.error || "HTTP " + res.status);
-    const kept = rememberSent([...sentReports(), { code: j.code, token: j.delete_token, dest, date: new Date().toISOString().slice(0, 10) }]);
+    const kept = rememberSent([...sentReports(), { code: j.code, token: j.delete_token, dest, date: new Date().toISOString().slice(0, 10), sent: Date.now() }]);
     okBox.checked = false;
     st.innerHTML = `<b>Sent, thank you.</b> Report code <code>${esc(j.code)}</code> (mention it on Discord or GitHub if you talk about it). ${dest === "public" ? "It becomes public after the developer's check." : "Only the developer can read it."} `
       + (kept ? `You can delete it under <i>Reports sent from this browser</i> (only in this browser, at this address).`
@@ -2541,6 +2541,8 @@ async function repDelete(code) {
   const st = document.getElementById("rep-status");
   try {
     const res = await fetch(`${REPORT_API}/report/${encodeURIComponent(code)}/delete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: x.token }) });
+    // just sent: the relay's storage may not show it everywhere yet
+    if (res.status === 404 && Date.now() - (x.sent || 0) < 180e3) throw new Error("not found yet, it was sent just now; try again in a few minutes");
     if (!res.ok && res.status !== 404) throw new Error("HTTP " + res.status);
     rememberSent(sentReports().filter(r => r.code !== code));
     R.comment = (document.getElementById("rep-comment") || {}).value || R.comment;

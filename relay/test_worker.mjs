@@ -43,15 +43,24 @@ class KV {
   async getWithMetadata(k, o) { const e = this.m.get(k); if (!e) return { value: null, metadata: null }; return { value: e.v, metadata: e.meta || null }; }
   async put(k, v, o = {}) { this.writes++; const meta = o.metadata ? JSON.parse(JSON.stringify(o.metadata)) : null; if (meta && JSON.stringify(meta).length > 1024) throw new Error("metadata too big"); this.m.set(k, { v: typeof v === "string" ? v : v.slice(0), meta, ttl: o.expirationTtl }); }
   async delete(k) { this.m.delete(k); }
-  async list({ prefix, limit }) { return { keys: [...this.m.keys()].filter(k => k.startsWith(prefix)).sort().slice(0, limit).map(k => ({ name: k, metadata: this.m.get(k).meta })) }; }
+  async list({ prefix, limit, cursor }) {
+    this.lists = (this.lists || 0) + 1;
+    if (limit === undefined) {      // the daily count: two keys a page
+      const all = [...this.m.keys()].filter(k => k.startsWith(prefix)).sort(), at = Number(cursor || 0);
+      return { keys: all.slice(at, at + 2).map(k => ({ name: k, metadata: this.m.get(k).meta })), list_complete: at + 2 >= all.length, cursor: String(at + 2) };
+    }
+    return { keys: [...this.m.keys()].filter(k => k.startsWith(prefix)).sort().slice(0, limit).map(k => ({ name: k, metadata: this.m.get(k).meta })) }; }
 }
 const gh = [];
 let ghFail = false, ghList = [];
+const ghGone = new Set();       // issues deleted by hand on GitHub
 globalThis.fetch = async (url, init) => {
   const body = init.body ? JSON.parse(init.body) : null;
   gh.push({ url: String(url), method: init.method, body, auth: init.headers.Authorization });
   if (ghFail) return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 });
   if (init.method === "GET" && /\/issues\?state=all/.test(url)) return new Response(JSON.stringify(/page=1$/.test(url) ? ghList : []), { status: 200 });
+  const id = /\/issues\/(\d+)(\/comments)?$/.exec(String(url));
+  if (id && ghGone.has(Number(id[1]))) return new Response(JSON.stringify({ message: "This issue was deleted" }), { status: ghGone.status || 410 });
   const num = gh.length + 100;
   return new Response(JSON.stringify({ number: num, html_url: "https://github.com/x/y/issues/" + num }), { status: 201 });
 };
@@ -216,6 +225,91 @@ ok(p3.res.status === 502 && !p3.j.code && [...env.REPORTS.m.keys()].filter(k => 
 ghFail = false;
 const use = JSON.parse(env.REPORTS.m.get("usage").v);
 ok(Object.values(use.days)[0].n === 4 && Object.values(use.days)[0].bytes > 0, "usage counted " + JSON.stringify(use));
+
+// ------------------------------------------------------------ abuse and failures
+const admin = { method: "POST", headers: { Authorization: "Bearer admin-token-xyz" } };
+const drop = r => call(`/v1/report/${r.code}/delete`, { method: "POST", body: JSON.stringify({ token: r.delete_token }) });
+const publicIssues = () => gh.filter(c => c.method === "POST" && c.url.endsWith("/repos/me/klipper-phase-correction/issues")).length;
+const emptied = () => gh.filter(c => c.method === "PATCH" && c.url.includes("/klipper-phase-correction/issues/") && /^\[deleted\]/.test(c.body.title)).length;
+// no request lists the KV (1000 list calls a day on the free plan)
+env.REPORTS.lists = 0;
+{
+  const r = (await send({ dest: "public", summary: ["x"] })).j;
+  await call("/v1/file/PC-AAAA-AAAA"); await call(`/v1/file/${r.code}`);
+  ok((await call(`/v1/publish/${r.code}`, admin)).status === 200, "published without list()");
+  // the public issue was deleted by hand on GitHub: the reporter can still delete
+  ghGone.add(env.REPORTS.m.get("zip:" + r.code).meta.public_issue);
+  const stored = JSON.parse(env.REPORTS.m.get("usage").v).stored;
+  const bytes = env.REPORTS.m.get("zip:" + r.code).meta.bytes;
+  ok((await drop(r)).status === 200 && !env.REPORTS.m.has("zip:" + r.code), "deletable when its issue is gone (410)");
+  ok(JSON.parse(env.REPORTS.m.get("usage").v).stored === stored - bytes, "a deleted report frees its space");
+  ok(env.REPORTS.lists === 0, "requests use no list(): " + env.REPORTS.lists);
+}
+{ // 404 from GitHub (a token without access) is a failure, not "gone"
+  const r = (await send({ dest: "private", summary: ["x"] })).j;
+  ghGone.add(env.REPORTS.m.get("zip:" + r.code).meta.issue); ghGone.status = 404;
+  ok((await drop(r)).status === 502 && env.REPORTS.m.has("zip:" + r.code), "a 404 from GitHub keeps the report");
+  ghGone.clear(); ghGone.status = 0;
+  ok((await drop(r)).status === 200, "and it can be deleted later");
+}
+{ // storage fails after the public issue was created: the issue is emptied, a retry works
+  const r = (await send({ dest: "public", summary: ["x"] })).j;
+  const real = env.REPORTS.getWithMetadata.bind(env.REPORTS);
+  gh.length = 0;
+  env.REPORTS.getWithMetadata = async (k, o) => { if (o && o.type === "stream") throw new Error("KV down"); return real(k, o); };
+  const bad = await call(`/v1/publish/${r.code}`, admin);
+  env.REPORTS.getWithMetadata = real;
+  ok(bad.status === 503 && publicIssues() === 1 && emptied() === 1, "public issue emptied when storage fails " + bad.status);
+  ok((await call(`/v1/publish/${r.code}`, admin)).status === 200, "publish can be repeated");
+  await drop(r);
+}
+{ // one proof of work, parallel posts while KV does not show the write yet
+  const ch = await (await call("/v1/challenge")).json(), get = env.REPORTS.get.bind(env.REPORTS);
+  env.REPORTS.get = async (k, o) => k.startsWith("pow:") ? null : get(k, o);
+  const rs = await Promise.all(Array.from({ length: 8 }, () => send({ dest: "private", summary: ["x"] }, bundle(), ch)));
+  env.REPORTS.get = get;
+  ok(rs.filter(r => r.res.status === 200).length === 1, "one report per proof of work");
+  const seen = new Set();       // another instance of the Worker: the ONCE limit
+  env.ONCE = { limit: async ({ key }) => ({ success: !seen.has(key) && !!seen.add(key) }) };
+  const c2 = await (await call("/v1/challenge")).json(); seen.add(c2.challenge.split(".")[1]);
+  ok((await send({ dest: "private" }, bundle(), c2)).res.status === 400, "used challenge refused by the ONCE limit");
+  delete env.ONCE;
+}
+{ // the limits see one client per IPv6 /64, and apply to reads too
+  const keys = [];
+  env.READ_LIMITER = { limit: async ({ key }) => { keys.push(key); return { success: keys.length < 5 }; } };
+  const from = ip => call("/v1/challenge", { headers: { "CF-Connecting-IP": ip } });
+  for (const ip of ["2001:db8:0:12::1", "2001:0db8::12:aaaa:bbbb:cccc:dddd", "2001:DB8:0:13::1", "203.0.113.7"]) await from(ip);
+  ok(keys[0] === "2001:db8:0:12::/64" && keys[1] === keys[0] && keys[2] === "2001:db8:0:13::/64" && keys[3] === "203.0.113.7", "client keys " + keys);
+  ok((await from("203.0.113.7")).status === 429, "reads are limited");
+  ok((await call("/v1/publish/PC-AAAA-AAAA", admin)).status === 404, "publishing is not");
+  delete env.READ_LIMITER;
+}
+{ // one sender cannot use up the day's 150 MB
+  const big = bundle([{ name: "klippy.log", data: new Uint8Array(14e6) }]), say = console.log;
+  const post = async ip => {
+    const ch = await (await call("/v1/challenge")).json(), fd = new FormData();
+    fd.append("challenge", ch.challenge); fd.append("nonce", String(await proofOfWork(ch.challenge, ch.bits)));
+    fd.append("meta", '{"dest":"private","summary":["x"]}'); fd.append("bundle", big, "r.zip");
+    const r = new Response(fd), body = await r.arrayBuffer();
+    return (await call("/v1/report", { method: "POST", body, headers: { "CF-Connecting-IP": ip, "Content-Type": r.headers.get("content-type"), "Content-Length": String(body.byteLength) } })).status;
+  };
+  const st = []; for (let i = 0; i < 5; i++) st.push(await post("198.51.100.1"));
+  ok(st.join() === "200,200,200,429,429", "share per sender " + st);
+  ok(await post("198.51.100.2") === 200, "others can still send");
+  ok(![...env.REPORTS.m].some(([k, e]) => /198\.51|203\.0/.test(k + JSON.stringify(e.meta) + (typeof e.v === "string" ? e.v : ""))), "no address stored");
+  console.log = say;
+}
+{ // the daily job counts what is really stored
+  const u = JSON.parse(env.REPORTS.m.get("usage").v); u.stored = 790e6; env.REPORTS.m.get("usage").v = JSON.stringify(u);
+  let p; await worker.scheduled({}, env, { waitUntil: x => { p = x; } }); await p;
+  const real = [...env.REPORTS.m].filter(([k]) => k.startsWith("zip:")).reduce((a, [, e]) => a + e.meta.bytes, 0);
+  ok(JSON.parse(env.REPORTS.m.get("usage").v).stored === real && real > 50e6, "stored bytes counted again " + real);
+  // a record from before "stored": the sum of the days, as it was
+  env.REPORTS.m.set("usage", { v: JSON.stringify({ days: { [new Date().toISOString().slice(0, 10)]: { n: 1, bytes: 1000 } } }) });
+  await send({ dest: "private", summary: ["x"] });
+  ok(JSON.parse(env.REPORTS.m.get("usage").v).stored > 1000, "old usage record taken over");
+}
 // CORS
 const opt = await call("/v1/report", { method: "OPTIONS" });
 ok(opt.status === 204 && opt.headers.get("Access-Control-Allow-Origin") === "*", "CORS preflight");

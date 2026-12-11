@@ -68,6 +68,11 @@ The developer's Voron Trident: the biggest gains are at 20–70 mm/s, outer-wall
 
 ### You can hear it
 
+**Turn the sound on, but start low:** the first half is a loud motor buzz, then the
+correction switches on.
+
+https://github.com/user-attachments/assets/bbfb1d0b-34ca-45f6-be2c-7b14bc94c28e
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/sound-dark.png">

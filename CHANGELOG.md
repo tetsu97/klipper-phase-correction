@@ -3,8 +3,8 @@
 ## Unreleased
 
 * **Report relay** (the service behind *Send* in the panel; nothing to
-  update on the printer): one sender can no longer use up its daily limits
-  alone, a report stays deletable when its public issue was deleted by hand,
+  update on the printer): a sender is slowed down long before the daily
+  limits are used up, a report stays deletable when its public issue was deleted by hand,
   a failed publication leaves no public issue behind, and deleted reports
   free their space.
 * **Web panel:** deleting a report right after sending it could say

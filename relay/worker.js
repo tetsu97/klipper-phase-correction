@@ -110,8 +110,10 @@ async function checkWork(env, now, ch, nonce) {
   if (age < -60 || age > CHALLENGE_AGE) return "challenge expired, try again";
   const h = await sha256(`${ch}:${nonce}`);
   if (parseInt(h.slice(0, 8), 16) >= 2 ** (32 - POW_BITS)) return "bad proof of work";
-  // KV shows a write late: parallel requests with one challenge are caught by
-  // this instance's memory and by the ONCE limit, later ones by KV
+  // KV shows a write late: of parallel requests with one challenge, this
+  // instance's memory and the ONCE limit catch most (not all: Cloudflare
+  // spreads them over instances; 2 of 3 passed in a live test), KV the later
+  // ones.  The limits per client and per day still count each of them.
   if (usedChallenges.has(m[2])) return "challenge already used";
   if (usedChallenges.size > 5000) usedChallenges.clear();
   usedChallenges.add(m[2]);

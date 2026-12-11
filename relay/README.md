@@ -30,11 +30,11 @@ panel's format: an uncompressed ZIP of at most 20 MB and 64 files
 exactly those files and sizes. A small proof of work (a second or two in the
 browser) replaces a CAPTCHA, so the panel loads no third-party script; there
 are rate limits per client (5 reports and 60 other requests a minute, about
-45 MB a day) and limits for the whole service (200 reports and 150 MB a day,
+45 MB a day, counted per running instance of the Worker) and limits for the whole service (200 reports and 150 MB a day,
 800 MB kept; KV's free plan has 1 GB and 1000 writes, 1000 deletes and 1000
 list calls a day, a report costs 3 writes, only the daily job lists). These
-slow down one sender; somebody with many addresses can still use up a day's
-limits, the panel then says to save the ZIP. A report is refused, not kept,
+slow a sender down but are no hard barrier: somebody determined can still use
+up a day's limits, the panel then says to save the ZIP. A report is refused, not kept,
 when the issue cannot be created (GitHub down, token expired): the panel
 tells the sender to save the ZIP.
 

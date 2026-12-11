@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0-beta.5 (2026-12-11)
 
 * **A print right after a restart, second part:** when a startup macro set
   the drivers only after the homing (a `[delayed_gcode]` waits while `G28`

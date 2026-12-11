@@ -37,6 +37,7 @@ VERSION = "0.16.0-beta.3"
 # a profile that does not match the drivers at startup is checked again
 # for this long (startup macros that set driver fields)
 AUTO_SETTLE_S = 20.0
+AUTO_SAY_S = 60.0       # a print without its correction: say so after this
 WATCH_S = 5.0           # driver setup check while standing still
 
 
@@ -221,6 +222,9 @@ class PhaseCorrection:
                                       # never overrides it)
         self.forced = False           # ENABLE FORCE=1: ignore fingerprints
         self._watching = False
+        self._auto_done = False       # auto-enable: decided
+        self._auto_print_t = None     # ... a print runs without it since
+        self._auto_why = None         # ... what speaks against it (text)
         self.broken = None            # set when the plugin must stay off
         self.calibrating = None       # leader of the group calibrated
         self.step_history = "last-edge"   # core.history_convention()
@@ -822,6 +826,7 @@ class PhaseCorrection:
                 self._check_and_report(drivers=False)
         except Exception:
             logging.exception("phase_correction: check after homing")
+        self._auto_enable_busy(self.reactor.monotonic(), homed=True)
         self._homing_reset()
 
     def _homing_reset(self, *args):
@@ -846,13 +851,16 @@ class PhaseCorrection:
     def _auto_enable(self, eventtime):
         """Enable from the saved profile once, at a standstill, unless the
         user already switched phase correction on or off."""
-        if self.user_choice is not None:
+        if self.user_choice is not None or self._auto_done:
             self._start_watch()
             return self.reactor.NEVER
         try:
             if not self.at_standstill(eventtime) or self.gcode_busy():
                 # something is moving, or a startup macro runs (it may set
-                # a driver for a while): try later
+                # a driver for a while): try later.  Unless a print started
+                # right after the restart: no quiet moment until its end
+                if not self._auto_enable_busy(eventtime):
+                    self._auto_say_waiting(eventtime)
                 return eventtime + 0.5
             if self.profile_error:
                 msg = ("phase_correction: profile not loaded (%s) - correction "
@@ -860,6 +868,7 @@ class PhaseCorrection:
                 logging.warning(msg)
                 self._respond(msg)
                 # a LOAD of a repaired profile is watched like any other
+                self._auto_done = True
                 self._start_watch()
                 return self.reactor.NEVER
             if self.printer.get_start_args().get("debugoutput") is None:
@@ -901,8 +910,83 @@ class PhaseCorrection:
                 self._respond(msg)
         except Exception:
             logging.exception("phase_correction: auto enable failed")
+        self._auto_done = True
         self._start_watch()
         return self.reactor.NEVER
+
+    def _auto_enable_busy(self, eventtime, homed=False):
+        """The auto-enable of a printer that got work right after the
+        restart (G28, a print): at the end of a homing or at a standstill
+        between moves.  A command runs, so a driver may be at a setting of
+        the moment (a homing current, issue #38): only a setup that matches
+        for every motor counts, anything else is looked at again later.  No
+        MSCNT read here (it yields, the command would move on): the homing
+        has just measured the angles.  True if switched on."""
+        if self.user_choice is not None or self._auto_done \
+                or not self.auto_enable or self.broken \
+                or self.profile_error or not self.store.has():
+            return False
+        if self.calibrating is not None or self.progress is not None \
+                or self.background is not None:
+            return False
+        try:
+            if not homed:
+                if self.homing_muted():
+                    return False
+                print_time, est_print_time, lookahead_empty = \
+                    self.toolhead.check_busy(eventtime)
+                if not lookahead_empty or est_print_time < print_time:
+                    return False
+            if not any(st.last_read is not None and st.reference() is not None
+                       for n, st in self.steppers.items()
+                       if self.store.has(n)):
+                return False
+            before = (self.profile_problems, self.profile_notes,
+                      dict(self.driver_diffs))
+            self.check_profile()
+            if self.profile_problems:
+                # no verdict: perhaps a setting of the moment
+                self._auto_why = self.problem_text()
+                (self.profile_problems, self.profile_notes,
+                 self.driver_diffs) = before
+                return False
+            self.enabled = self._auto_done = True
+        except Exception:
+            logging.exception("phase_correction: auto enable while busy")
+            return False
+        logging.info("phase_correction: enabled from %s (%s)",
+                     self.profile_path,
+                     "after homing" if homed else "between moves")
+        if self.profile_notes:
+            msg = "phase_correction: %s" % self.note_text()
+            logging.info(msg)
+            self._respond(msg)
+        if self._auto_print_t == "said":
+            self._respond("phase_correction: correction is on now")
+        return True
+
+    def _auto_say_waiting(self, eventtime):
+        """A print runs without its correction: say so, once."""
+        if self._auto_print_t == "said" or not self.auto_enable \
+                or self.broken or not self.store.has():
+            return
+        if not self.is_printing():
+            self._auto_print_t = None
+            return
+        if self._auto_print_t is None:
+            self._auto_print_t = eventtime
+        if eventtime - self._auto_print_t < AUTO_SAY_S:
+            return
+        self._auto_print_t = "said"
+        why = self._auto_why
+        if self.profile_error:
+            why = "profile not loaded: %s" % self.profile_error
+        msg = ("phase_correction: this print runs without the correction so "
+               "far (%s). It is switched on at the first standstill where "
+               "nothing speaks against it"
+               % (why or "no standstill after homing since the restart"))
+        logging.warning(msg)
+        self._respond(msg)
 
     def at_standstill(self, eventtime):
         """Nothing queued or moving and no print running or paused: the

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* **A print started right after a restart is corrected.** The correction
+  was switched on only once the printer stood still with no command
+  running: a homing and a print sent at once after a restart could run
+  without it to the end, with no message. It is now also switched on at the
+  end of the homing, or at a later standstill of the print, when the driver
+  setup matches the profile. A print that is still without it after a
+  minute says so in the console, with the reason.
 * **A correction that ends in the middle of a move fades out.** If a motor
   lost its angle reference while moving (for example its driver was reset),
   the correction came off at once; at fine microsteps that could shut

@@ -45,7 +45,8 @@ steppers: stepper_x, stepper_y
 #   holds for the whole group. See "Harmonics per motor" below.
 
 #auto_enable: True
-#   Enable at startup when a profile exists. Motors whose fingerprint does
+#   Enable at startup when a profile exists (with work right after a
+#   restart: at the end of the first homing). Motors whose fingerprint does
 #   not match the current driver setup stay uncorrected. The driver setup is
 #   checked again every few seconds while the printer stands still and no
 #   G-code command runs (not during a print or inside a macro): a later

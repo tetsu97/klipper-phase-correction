@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+Everything from the betas below. **No recalibration needed.** Compared with
+0.15.3:
+
+* **New:** calibration from 10 mm/s by default (20 mm/s before);
+  *Add speeds* (`MERGE=1`) and *a table per motor* (`SPLIT=1`) in the
+  panel; `SPLIT=1` for motor pairs that turn in opposite senses;
+  `harmonics_<stepper>` for a list per motor.
+* **Switching on and off:** a print started right after a restart is
+  corrected; a correction that starts or ends while the motors move fades
+  in or out instead of jumping.
+* **Safer:** a driver whose microstep counter (MSCNT) does not move is
+  found and named; a solo move of `SPLIT=1` that the drivers do not
+  confirm stops the calibration; motors of a `JOINT=1` calibration are
+  written, cleared and switched only together.
+* **Fixed:** `PHASE_CORRECTION_TRIM` while printing with a large change of
+  the gain could shut Klipper down; pauses of 0.13-0.19 s on printers with
+  many motors; errors at the end of `VERIFY MOVES=1` and
+  `PHASE_CORRECTION_LIVE`.
+* New installations start on the newest stable release, not on `main`.
+* **Going back to 0.15.x:** take `harmonics_<stepper>` out of
+  `printer.cfg` first (see 0.16.0-beta.1).
+
 ## 0.16.0-beta.6 (2026-12-11)
 
 Fixes from two independent reviews of everything that is new since 0.15.3.

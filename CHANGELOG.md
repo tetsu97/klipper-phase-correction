@@ -5,6 +5,7 @@
 * **Web panel, security:** a verification report from someone else could
   run a script in the panel (the link table was written into the page
   unescaped). Update before opening reports you did not make yourself.
+  Also in 0.15.3.
 * **Web panel:** a motor without correction because its driver's counter
   stands still or runs backwards now shows as *on · driver fault*, with
   the reason in the Overview (before: *motors off*, reason only in the
@@ -313,6 +314,13 @@
   of a move are now those of every motor turning in it.
   `PHASE_CORRECTION_LIVE` did the same when the harmonics read 0.00 µm
   without the correction (no percentage to print).
+
+## 0.15.3 (2026-12-11)
+
+* **Web panel, security:** a verification report from someone else could
+  run a script in the panel (the link table was written into the page
+  unescaped). Update before opening reports you did not make yourself.
+  The only change in this version; no recalibration.
 
 ## 0.15.2 (2026-12-09)
 

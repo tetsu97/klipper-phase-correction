@@ -71,12 +71,12 @@ The developer's Voron Trident: the biggest gains are at 20–70 mm/s, outer-wall
 |---|---|---|---|---|
 | Monolith Zero 120, CoreXY, Kalico | TMC5160, 32 microsteps | −94 % | −48 % | [#12](https://github.com/tetsu97/klipper-phase-correction/issues/12) |
 | Voron 2.4 350 Monolith 2WD, CoreXY, Klipper | TMC2240, 32 microsteps | −93 / −93 % | −45 / −39 % | [#24](https://github.com/tetsu97/klipper-phase-correction/issues/24) |
+| Trident 300 Monolith AWD (4 motors), CoreXY, Kalico | TMC5160 external, 32 microsteps | −91 / −94 % (pairs) | −56 / −61 % | [#1](https://github.com/tetsu97/klipper-phase-correction/issues/1) |
 | Voron 2.4 300, CoreXY, Klipper | TMC2209 | −85 / −89 % | −13 / −14 % | [#21](https://github.com/tetsu97/klipper-phase-correction/issues/21) |
-| Trident 300 AWD (4 motors), Kalico | TMC5160 external | −69 / −85 % (pairs) | | [#1](https://github.com/tetsu97/klipper-phase-correction/issues/1) |
 | Sovol SV08, CoreXY, Kalico | TMC2209, 64 microsteps | −71 % | −11 % | [#5](https://github.com/tetsu97/klipper-phase-correction/issues/5) |
 | Voron 2.4 350, CoreXY, Kalico | TMC2209, 32 microsteps | −60 / −57 % | −7 / −10 % | [#2](https://github.com/tetsu97/klipper-phase-correction/issues/2) |
 
-All 15 reports, how to read the numbers, repeatability and low speeds:
+All reports, how to read the numbers, repeatability and low speeds:
 [results](docs/results.md).
 
 ## How it works

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0-beta.3 (2026-12-11)
 
 * **Web panel, security:** a verification report from someone else could
   run a script in the panel (the link table was written into the page

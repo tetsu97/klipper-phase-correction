@@ -79,7 +79,11 @@ The developer's Voron Trident: the biggest gains are at 20–70 mm/s, outer-wall
 The same Voron Trident in front of a measurement microphone. At 64 mm/s its Y moves are
 9.9 dB(A) quieter, roughly half as loud. What goes away is the low buzz; the whine above
 1 kHz stays. At 20 mm/s the printer is close to the room noise and there is little to
-gain. [How it was measured](docs/results.md#sound-voron-trident-11-dec-2026).
+gain.
+
+<sub>Measured with a Sonarworks XREF20 measurement microphone (with its own calibration
+file) on a Focusrite Scarlett Solo 4th Gen.
+<a href="docs/results.md#sound-voron-trident-11-dec-2026">All numbers and how it was measured</a>.</sub>
 
 **Community test reports**, a selection:
 

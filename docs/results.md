@@ -185,8 +185,9 @@ motor speed, both directions.
 
 ## Sound, Voron Trident, 11 Dec 2026
 
-The same Trident, plugin v0.16.0, recorded by a calibrated measurement
-microphone with [`audio_ab.py`](tools.md): 120 mm strokes of the toolhead at
+The same Trident, plugin v0.16.0, recorded with [`audio_ab.py`](tools.md), a
+Sonarworks XREF20 measurement microphone with its individual calibration
+file and a Focusrite Scarlett Solo 4th Gen audio interface: 120 mm strokes of the toolhead at
 3000 mm/s², 4 pairs with the correction off and on in random order per speed.
 Change of the A-weighted level with the correction on, in dB, with the 95 %
 interval:

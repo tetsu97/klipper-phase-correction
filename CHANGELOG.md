@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+* **A driver counter that does not move is caught.** If two standstill
+  reads of a driver's microstep counter (MSCNT) give the same value
+  although the motor moved between them, that motor gets no angle
+  reference (no correction, CALIBRATE / VERIFY refuse) and the console,
+  `PHASE_CORRECTION_STATUS`, the guide and the panel say why. Before,
+  such a motor could pass as "reference ok": Kalico and Klipper take
+  their phase offset from the same counter at every homing, so a counter
+  that never moves always matched it, and the correction would have used
+  a wrong angle. Seen on Discord: external TMC5160 modules on software
+  SPI, MSCNT 0 on X and Y at every homing. One extra read of the
+  driver's IOIN register names the likely cause: reads that do not come
+  back (version 0 / 0xff: the SDO / MISO line, the module's logic power;
+  Klipper then cannot see the driver's faults either) or a section that
+  talks to a driver without this motor's step pulses (`cs_pin` /
+  `uart_pin`). New status entry `stuck`.
+
 ## 0.16.0-beta.1 (2026-12-10)
 
 * **The default calibration starts at 10 mm/s (20 mm/s before).** Two

@@ -1054,7 +1054,9 @@ function readiness() {
   if (kin) add(/^(corexy|hybrid_corexy)$/.test(kin) ? "ok" : "info", "Kinematics", /^(corexy|hybrid_corexy)$/.test(kin) ? `${esc(kin)} · tested` : `${esc(kin)} · see <a href="${DOC}hardware.md#kinematics" target="_blank" rel="noopener">what is tested</a>`);
   const rev = p.reversed || [];
   if (rev.length) add("block", "Driver phase", `${esc(rev.join(", "))}: the driver's microstep counter runs against the steps · the [tmc] section reads another driver (<code>cs_pin</code> / <code>uart_pin</code> swapped, e.g. within an AWD pair) or the driver direction is inverted (<code>shaft</code>) · <a href="${DOC}troubleshooting.md" target="_blank" rel="noopener">how to fix</a>`);
-  const bad = Object.entries(p.capabilities || {}).filter(([n, c]) => c && c.phase_ref === false && !rev.includes(n)).map(([n]) => n);
+  const stuck = p.stuck || {};
+  for (const [n, why] of Object.entries(stuck)) add("block", "Driver phase", `${esc(n)}: ${esc(why)} · <a href="${DOC}troubleshooting.md" target="_blank" rel="noopener">how to fix</a>`);
+  const bad = Object.entries(p.capabilities || {}).filter(([n, c]) => c && c.phase_ref === false && !rev.includes(n) && !(n in stuck)).map(([n]) => n);
   if (bad.length) add("warn", "Driver phase", `${esc(bad.join(", "))}: the driver's microstep counter did not match at startup; checked again when the run starts`);
   for (const [n, d] of Object.entries(p.profile_notes || {})) add("warn", `Saved profile · ${esc(n)}`, esc(d.join(", ")));
   if (p.profile_error) add("warn", "Saved profile", `not loaded: ${esc(p.profile_error)} · a calibration writes a new one`);
@@ -2212,7 +2214,7 @@ const SECRET_RX = [
 function secretHits(text) { return SECRET_RX.filter(([rx]) => rx.test(text)).map(([, why]) => why); }
 // the plugin's status, field by field: no file paths, no live data
 const STATUS_KEYS = ["version", "enabled", "active", "steppers", "harmonics", "motor_harmonics", "groups", "group_notes", "profile_ok",
-  "profile_problems", "profile_notes", "profile_error", "forced", "models", "capabilities", "reversed", "saved", "broken",
+  "profile_problems", "profile_notes", "profile_error", "forced", "models", "capabilities", "reversed", "stuck", "saved", "broken",
   "last_run", "tables_id", "tables_id_profile", "checks", "speeds", "settings"];
 function statusSnapshot() {
   const p = pc(), o = {};

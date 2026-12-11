@@ -55,6 +55,14 @@ F_MIN, F_FULL, F_BAND = 0.625, 3.0, 3.0
 # standstill MSCNT reads that count against the steps before a driver is
 # reported as counting the other way (one could be a lost-step accident)
 OPPOSITE_CONFIRM = 2
+# standstill MSCNT reads that did not move although the motor did, before
+# the counter is reported as stuck
+STUCK_CONFIRM = 2
+# drivers whose IOIN register carries the chip version in bits 31..24
+# (the tmc2208 module also drives the 2225, tmc2209 the 2226; the 2660 has
+# no IOIN, the 5262 no version field)
+IOIN_VERSION_DRIVERS = ("tmc2130", "tmc2208", "tmc2209", "tmc2240",
+                        "tmc5160")
 
 
 def _wrap(c):
@@ -69,17 +77,23 @@ def counting_verdict(prev, cur, sign, phases):
     moved the same amount the other way - the [tmc] section reads a driver
     that counts against this stepper (cs_pin / uart_pin of another driver,
     e.g. swapped within an AWD pair, or an inverted driver direction);
-    "mismatch": neither (lost steps, a driver reset); None: the two
+    "stuck": the motor moved but the counter read the same value (the
+    section reads a driver that gets no step pulses, or reads that do not
+    come back from the driver: issue Discord 10. 12. 2026, MSCNT 0 at every
+    homing); "mismatch": neither (lost steps, a driver reset); None: the two
     positions cannot tell (less than two microsteps away from a multiple of
     half the electrical period, where both directions land on the same
-    count)."""
+    count; a stuck counter shows also at half a period)."""
     q = 1024.0 / phases
     tol = q / 2.0 + 0.5
     exp = sign * q * (cur[0] - prev[0])
+    d = cur[1] - prev[1]
+    if abs(_wrap(d)) < 0.5 and abs(_wrap(exp)) >= q - 0.5:
+        # moved at least a microstep (not a whole period), counter did not
+        return "stuck"
     if abs(_wrap(2.0 * exp)) <= 4.0 * tol:
         # the two hypotheses need a clear gap (at least two microsteps)
         return None
-    d = cur[1] - prev[1]
     if abs(_wrap(d - exp)) <= tol:
         return "same"
     if abs(_wrap(d + exp)) <= tol:
@@ -124,6 +138,8 @@ class CorrectedStepper:
         self.last_read = None   # (mcu_pos, mscnt) of the last standstill read
         self.opposite = 0       # reads in a row that counted the other way
         self.reversed = False   # MSCNT counts against the steps: no reference
+        self.stuck_n = 0        # reads in a row whose counter did not move
+        self.stuck = None       # why the counter is stuck (text): no reference
         self.pushed = None
         self.pushed_k = None
         self.tables_dirty = False   # set_trim(defer=True): push at reconcile
@@ -139,7 +155,8 @@ class CorrectedStepper:
     def reference(self):
         """(ref_mcu, angle0) or None; angle = angle0 + sign*2pi*(p-ref)/P.
         None while unknown or after the driver disagreed with it."""
-        if self.debug_ref is None and (not self.ref_ok or self.reversed):
+        if self.debug_ref is None and (not self.ref_ok or self.reversed
+                                       or self.stuck):
             return None
         return self.raw_reference()
 
@@ -149,6 +166,8 @@ class CorrectedStepper:
             return None
         if self.reversed and self.debug_ref is None:
             return self.REVERSED_TEXT
+        if self.stuck and self.debug_ref is None:
+            return self.stuck
         if not self.ref_ok:
             return "MSCNT does not match the tracked phase"
         return "motor not enabled yet - home the printer"
@@ -203,11 +222,60 @@ class CorrectedStepper:
         "[tmc] section reads another driver (cs_pin / uart_pin swapped, e.g. "
         "within an AWD pair) or the driver direction is inverted (shaft)")
 
+    STUCK_TEXT = (
+        "the driver's microstep counter (MSCNT) does not move with the steps: "
+        "the [tmc] section reads a driver that gets no step pulses from this "
+        "motor (cs_pin / uart_pin of another slot), or reads do not come "
+        "back from the driver")
+
+    def ioin_version(self):
+        """(raw IOIN, version byte) or None: no version field on this
+        driver, a batch test, or the read failed.  Blocks like read_mscnt."""
+        if self.driver_name() not in IOIN_VERSION_DRIVERS:
+            return None
+        try:
+            if self.pc.printer.get_start_args().get("debugoutput") is not None:
+                return None     # every register reads 0 in a batch test
+            raw = int(self.tmc.mcu_tmc.get_register("IOIN"))
+        except Exception:
+            logging.exception("phase_correction: %s IOIN read failed",
+                              self.name)
+            return None
+        return raw, (raw >> 24) & 0xFF
+
+    def stuck_text(self):
+        """Why the counter does not move, sharpened by the driver's IOIN
+        version when it has one (0 / 0xff: reads do not come back)."""
+        got = self.ioin_version()
+        if got is None:
+            return self.STUCK_TEXT
+        raw, ver = got
+        if ver in (0, 0xFF):
+            return ("the driver's microstep counter (MSCNT) does not move "
+                    "with the steps, and its IOIN register reads 0x%08x "
+                    "(version 0x%02x): reads do not come back from the "
+                    "driver (SDO / MISO line, the module's logic power), so "
+                    "Klipper cannot see its faults (overtemperature, short) "
+                    "either" % (raw, ver))
+        return ("the driver's microstep counter (MSCNT) does not move with "
+                "the steps although the driver answers (IOIN version "
+                "0x%02x): the [tmc] section most likely talks to a driver "
+                "that gets no step pulses from this motor (check cs_pin / "
+                "uart_pin against the slot the motor is wired to)" % ver)
+
+    def _say(self, msg):
+        logging.warning(msg)
+        try:
+            self.pc._respond(msg)
+        except Exception:
+            logging.exception("phase_correction: respond failed")
+
     def note_read(self, pos, mscnt):
         """Compare this standstill read with the previous one: a driver
-        whose counter runs the other way gets no angle reference.  The
-        firmware's own phase tracking cannot catch it: Kalico re-reads MSCNT
-        at every homing and only logs "phase change"."""
+        whose counter runs the other way, or does not move at all, gets no
+        angle reference.  The firmware's own phase tracking cannot catch
+        it: Kalico re-reads MSCNT at every homing and only logs "phase
+        change"."""
         prev, self.last_read = self.last_read, (pos, mscnt)
         if prev is None or self.debug_ref is not None:
             return
@@ -215,6 +283,22 @@ class CorrectedStepper:
                              self.phases())
         if v is None:
             return
+        if v == "stuck":
+            self.opposite = 0
+            self.stuck_n += 1
+            if self.stuck_n >= STUCK_CONFIRM and not self.stuck:
+                # no reference before the IOIN read below can yield
+                self.stuck = self.STUCK_TEXT
+                self.stuck = self.stuck_text()
+                self._say("phase_correction: %s: %s. Correction off for this "
+                          "motor (docs/troubleshooting.md)" % (self.name,
+                                                               self.stuck))
+            return
+        self.stuck_n = 0
+        if v == "same" and self.stuck:
+            logging.info("phase_correction: %s MSCNT moves with the steps "
+                         "again", self.name)
+            self.stuck = None
         if v != "opposite":
             self.opposite = 0
             if v == "same" and self.reversed:
@@ -225,14 +309,9 @@ class CorrectedStepper:
         self.opposite += 1
         if self.opposite >= OPPOSITE_CONFIRM and not self.reversed:
             self.reversed = True
-            msg = ("phase_correction: %s: %s. Correction off for this "
-                   "motor (docs/troubleshooting.md)" % (
-                       self.name, self.REVERSED_TEXT))
-            logging.warning(msg)
-            try:
-                self.pc._respond(msg)
-            except Exception:
-                logging.exception("phase_correction: respond failed")
+            self._say("phase_correction: %s: %s. Correction off for this "
+                      "motor (docs/troubleshooting.md)" % (
+                          self.name, self.REVERSED_TEXT))
 
     # Runs from the stepper:sync_mcu_position event (after homing / set
     # position).  Handlers run in registration order = config order: with

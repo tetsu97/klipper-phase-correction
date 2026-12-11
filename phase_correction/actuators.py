@@ -36,6 +36,7 @@ def capabilities(ps_stepper):
     caps["shift_timing"] = True     # checked at connect, else klippy stops
     caps["phase_ref"] = (True if ps_stepper.ref_ok
                          and not getattr(ps_stepper, "reversed", False)
+                         and not getattr(ps_stepper, "stuck", None)
                          else ps_stepper.ref_problem()
                          or "MSCNT does not match the tracked phase")
     caps["lut_static"] = (True if has_field(tmc, "mslut0")

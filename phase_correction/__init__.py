@@ -1736,6 +1736,8 @@ class PhaseCorrection:
                 ref_txt = "ok"
             elif st.reversed:
                 ref_txt = "none - " + st.REVERSED_TEXT
+            elif st.stuck:
+                ref_txt = "none - " + st.stuck
             elif not st.ref_ok:
                 ref_txt = "MSCNT mismatch"
             else:
@@ -2007,6 +2009,8 @@ class PhaseCorrection:
         for n, st in self.steppers.items():
             if st.reversed:
                 out.append(("block", "%s: %s" % (n, st.REVERSED_TEXT)))
+            elif st.stuck:
+                out.append(("block", "%s: %s" % (n, st.stuck)))
         for note in self.group_notes:
             out.append(("warn", note))
         for n, d in self.profile_notes.items():
@@ -2666,6 +2670,8 @@ class PhaseCorrection:
                 "capabilities": self.caps,
                 "reversed": [n for n, st in self.steppers.items()
                              if st.reversed],
+                "stuck": {n: st.stuck for n, st in self.steppers.items()
+                          if st.stuck},
                 "saved": (self.profile or {}).get("saved"),
                 "broken": self.broken,
                 "link": self.guard.status() if self.guard else {},

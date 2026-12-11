@@ -164,6 +164,31 @@ stepper_x phase change (was .. now ..)` at every homing, also without
 this plugin. The motor stays uncorrected until a later read matches
 the steps again (after the fix: restart and home).
 
+**"the driver's microstep counter (MSCNT) does not move with the steps"**
+Two reads of the counter at a standstill gave the same value although the
+motor moved between them. A healthy driver's counter always follows the
+steps, so the `[tmc...]` section is not looking at the driver that turns
+this motor. It may also have passed as "reference ok" before: Kalico and
+Klipper take their phase offset from the same counter at every homing, so
+a counter that never moves always "matches". `klippy.log` shows `Stepper
+stepper_x phase change (was .. now ..)` with a different value at every
+homing. The message names the likely cause from the driver's `IOIN`
+register:
+
+* **"reads do not come back from the driver"** (`IOIN` 0 or all ones):
+  the driver's data output (SDO, MISO on the SPI bus) does not reach the
+  board, or the module's logic side has no power. Writes may still look
+  fine. Klipper reads the same way to catch overtemperature and shorts,
+  so fix this before printing at high current.
+* **"although the driver answers"**: `cs_pin` / `uart_pin` reach a working
+  driver, but not the one wired to this motor's `step_pin` / `dir_pin`
+  (an empty or other slot, an external module wired to other pins).
+
+To check by hand: home, `DUMP_TMC STEPPER=stepper_x`, move the axis a few
+mm, `DUMP_TMC STEPPER=stepper_x` again. `MSCNT` must change, and `IOIN`
+shows the chip version (`0x30` on a TMC5160, `0x21` on a TMC2209, `0x40`
+on a TMC2240).
+
 **`PHASE_CORRECTION_STATUS MSCNT=1` shows a non-zero error**
 The angle reference is wrong. Report it with `klippy.log`. Possible causes:
 the driver was reset while running (power glitch), or a driver with an

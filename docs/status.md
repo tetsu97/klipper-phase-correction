@@ -22,6 +22,7 @@
 | `forced` | `true` after `ENABLE FORCE=1`, until `DISABLE`, `LOAD`, the next calibration or a restart |
 | `models` | per motor: how the tables were built (`table`, `static`, or null) |
 | `capabilities` | per motor: `shift_timing`, `phase_ref`, `lut_static`, `quadrature_trim`, `direct` as `true`/`false`. A snapshot taken when Klipper becomes ready; `PHASE_CORRECTION_STATUS` recomputes them and prints the reasons. `direct` (current streaming) is always `false` today; it is not related to `DIRECT_TEST`. |
+| `stuck` | `{motor: why}` for motors whose driver's microstep counter does not move with the steps (no angle reference, CALIBRATE / VERIFY refuse); `why` names the likely cause from the driver's IOIN register |
 | `reversed` | motors whose driver's microstep counter runs against the steps (the `[tmc]` section reads another driver, or the driver direction is inverted); they get no angle reference and stay uncorrected. Found by comparing two standstill reads (after homing), so empty until then. |
 | `saved` | time the profile file was last written (calibration, `SAVE`, `SAVE ADOPT=1`), or null |
 | `broken` | reason the plugin disabled itself at runtime (e.g. a struct layout mismatch), or null |

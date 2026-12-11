@@ -222,6 +222,7 @@ class PhaseCorrection:
                                       # never overrides it)
         self.forced = False           # ENABLE FORCE=1: ignore fingerprints
         self._watching = False
+        self._failed_cache = {}       # report path -> (mtime, per motor)
         self._auto_done = False       # auto-enable: decided
         self._auto_print_t = None     # ... a print runs without it since
         self._auto_why = None         # ... what speaks against it (text)
@@ -780,6 +781,13 @@ class PhaseCorrection:
             logging.exception("phase_correction: split marker")
         self.reactor.register_timer(self._plot_missing,
                                     self.reactor.monotonic() + 20.0)
+        try:
+            # reads the calibration reports now, not during a first print
+            for n in self.names:
+                if self.store.has(n):
+                    self._stale_note(n)
+        except Exception:
+            logging.exception("phase_correction: calibration reports")
         self.auto_deadline = self.reactor.monotonic() + AUTO_SETTLE_S
         self.reactor.register_timer(self._auto_enable,
                                     self.reactor.monotonic() + 1.5)
@@ -1434,29 +1442,35 @@ class PhaseCorrection:
 
     def _failed_speeds(self, n, path):
         """{(h, d): {speed}} whose correction failed in n's calibration
-        report (models.FAILED_WHY), None without a readable report; cached
-        per file (the watch asks every few seconds)."""
+        report (models.FAILED_WHY), None without a readable report.  Cached
+        per report for all its motors: the watch asks every few seconds,
+        and reading a report takes a Pi 4 about 0.025 s (one shared
+        entry until 0.16.0-beta.4: the motors pushed each other out, six of
+        them stopped the host for 0.13 s at every check)."""
         try:
-            key = (n, path, os.stat(path).st_mtime)
+            mtime = os.stat(path).st_mtime
         except OSError:
             return None
-        cache = getattr(self, "_failed_cache", {})
-        if key not in cache:
-            out = None
+        got = self._failed_cache.get(path)
+        if got is None or got[0] != mtime:
+            out = {}
             try:
                 data = profiles.read(path)
-                for leader, st in (data.get("steppers") or {}).items():
-                    if n == leader or n in (st.get("members") or []):
-                        f = models.failed_from_report(
-                            st.get("report") or [], self.harmonics,
-                            n if st.get("split") else None)
-                        out = {k: {round(v, 2) for v in vs}
-                               for k, vs in f.items()}
-                        break
+                for m in self.names:
+                    for leader, st in (data.get("steppers") or {}).items():
+                        if m == leader or m in (st.get("members") or []):
+                            f = models.failed_from_report(
+                                st.get("report") or [], self.harmonics,
+                                m if st.get("split") else None)
+                            out[m] = {k: {round(v, 2) for v in vs}
+                                      for k, vs in f.items()}
+                            break
             except Exception:
                 logging.exception("phase_correction: reading %s", path)
-            self._failed_cache = cache = {key: out}
-        return cache[key]
+            if len(self._failed_cache) > len(self.names):
+                self._failed_cache.clear()      # reports no longer in use
+            got = self._failed_cache[path] = (mtime, out)
+        return got[1].get(n)
 
     def _group_problems(self, n):
         """Does the stepper's calibration fit its motor group?

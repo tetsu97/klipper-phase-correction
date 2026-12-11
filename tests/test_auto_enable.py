@@ -2,8 +2,10 @@
 # after a restart (11 Dec 2026: G28 and moves at once, the correction stayed
 # off without a word).
 #   python3 -m unittest tests/test_auto_enable.py
+import json
 import os
 import sys
+import tempfile
 import types
 import unittest
 
@@ -178,6 +180,68 @@ class Auto(unittest.TestCase):
         self.pc.enabled = False
         self.home(X, Y)
         self.assertFalse(self.pc.enabled)
+
+
+class ReportCache(unittest.TestCase):
+    """_failed_speeds() runs inside the watch: a report is read once, not
+    once per motor and check (Phoenix MINI, six motors: 0.13 s each time)."""
+
+    def setUp(self):
+        mod = plugin_module()
+        cls = next(v for v in vars(mod).values()
+                   if isinstance(v, type) and hasattr(v, "_auto_enable"))
+        self.mod, self.reads = mod, []
+        pc = self.pc = cls.__new__(cls)
+        pc.names, pc.harmonics, pc._failed_cache = [X, Y, "z"], [1, 2], {}
+        self.dir = tempfile.TemporaryDirectory()
+        self.real = mod.profiles.read
+
+        def read(path):
+            self.reads.append(path)
+            return self.real(path)
+        mod.profiles.read = read
+
+    def tearDown(self):
+        self.mod.profiles.read = self.real
+        self.dir.cleanup()
+
+    def report(self, name, speed, *motors, at=1000):
+        path = os.path.join(self.dir.name, name)
+        with open(path, "w") as f:
+            json.dump({"steppers": {m: {"members": [m], "report": [
+                {"h": 1, "dir": 1, "speed": speed + i, "ok": False,
+                 "why": "no improvement"}]}
+                for i, m in enumerate(motors)}}, f)
+        os.utime(path, (at, at))
+        return path
+
+    def test_once_per_report(self):
+        a = self.report("a.json", 20.0, X, Y)
+        b = self.report("b.json", 50.0, "z")
+        first = [self.pc._failed_speeds(n, p)
+                 for n, p in ((X, a), (Y, a), ("z", b))]
+        for _ in range(5):
+            self.assertEqual([self.pc._failed_speeds(n, p) for n, p in (
+                (X, a), (Y, a), ("z", b))], first)
+        self.assertEqual(self.reads, [a, b])
+        speeds = [sorted(v for s in f.values() for v in s) for f in first]
+        self.assertEqual(speeds, [[20.0], [21.0], [50.0]])
+        self.assertIsNone(self.pc._failed_speeds("z", a))
+
+    def test_changed_missing_and_broken(self):
+        a = self.report("a.json", 20.0, X)
+        self.pc._failed_speeds(X, a)
+        self.report("a.json", 30.0, X, at=2000)
+        self.assertEqual([sorted(s) for s in self.pc._failed_speeds(
+            X, a).values()], [[30.0]])
+        os.unlink(a)
+        self.assertIsNone(self.pc._failed_speeds(X, a))
+        with open(a, "w") as f:
+            f.write("{")
+        n = len(self.reads)
+        for _ in range(3):
+            self.assertIsNone(self.pc._failed_speeds(X, a))
+        self.assertEqual(len(self.reads), n + 1)
 
 
 if __name__ == "__main__":

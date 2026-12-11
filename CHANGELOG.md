@@ -8,6 +8,11 @@
   until the end of the print. It no longer waits for a standstill: it fades
   in as soon as the setup matches. The console message names the current
   difference.
+* **The setup check no longer reads the calibration reports every time.**
+  With several motors whose H1 or H2 table starts from zero, the host read
+  each motor's report again at every check (every 5 s at a standstill,
+  after every homing): on a six-motor Phoenix MINI with a Pi 4 it stopped
+  for 0.13-0.19 s each time. Each report is now read once, at startup.
 
 ## 0.16.0-beta.4 (2026-12-11)
 

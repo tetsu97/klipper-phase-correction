@@ -557,6 +557,8 @@ class CorrectedStepper:
             self.pushed_mute = mute
         if fresh and self.jump():
             # put on in the middle of a move: start from no shift
+            logging.info("phase_correction: %s switched on while moving, "
+                         "fading in", self.name)
             self.pushed_gain = 0.0
             self.push_tables(ramp=True)
         return rescan

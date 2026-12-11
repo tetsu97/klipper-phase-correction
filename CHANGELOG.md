@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* **Web panel, security:** a verification report from someone else could
+  run a script in the panel (the link table was written into the page
+  unescaped). Update before opening reports you did not make yourself.
+  The only change in this version; no recalibration.
+
 ## 0.15.2 (2026-12-09)
 
 * **The interval check also flags a smaller change of the correction

@@ -532,7 +532,7 @@ async function loadReport(name) {
 }
 // report values that end up in HTML (speed, harmonic, ...) are numbers; a
 // hand-edited or foreign report must not bring markup into the panel
-const NUM_KEYS = new Set(["speed", "h", "dir", "rep", "v", "repeats", "period_mm", "disp_um", "resid_um", "off_um", "on_um", "change"]);
+const NUM_KEYS = new Set(["speed", "h", "dir", "rep", "v", "repeats", "period_mm", "disp_um", "resid_um", "off_um", "on_um", "change", "kBs", "budget_kBs", "warn_from"]);
 function numbers(x, key) {
   if (Array.isArray(x)) return x.map(v => numbers(v, key === "speeds" ? "speed" : key === "harmonics" ? "h" : key));
   if (x && typeof x === "object") { for (const k of Object.keys(x)) x[k] = numbers(x[k], k); return x; }
@@ -1550,7 +1550,7 @@ function verNotes(data, n) {
   }
   for (const [mcu, l] of Object.entries((data && data.link) || {})) {
     if (l.warn_from == null) continue;
-    h += `<div class="warnbox"><b>Link to MCU '${esc(mcu)}' (${esc(l.kind)}):</b> from about ${esc(String(l.warn_from))} mm/s the corrected step data needs more than 60 % of what the link carries (about ${esc(String(l.budget_kBs))} KB/s). While printing, the link guard coarsens the compression there instead of a <code>Timer too close</code> shutdown, which keeps less of the correction at those speeds (<a href="${REPO}/blob/main/docs/hardware.md#link-budget" target="_blank" rel="noopener">link budget</a>).<div class="small muted">${l.speeds.map((v, i) => `${v} mm/s ${l.kBs[i]} KB/s`).join(" · ")}</div></div>`;
+    h += `<div class="warnbox"><b>Link to MCU '${esc(mcu)}' (${esc(l.kind)}):</b> from about ${esc(String(l.warn_from))} mm/s the corrected step data needs more than 60 % of what the link carries (about ${esc(String(l.budget_kBs))} KB/s). While printing, the link guard coarsens the compression there instead of a <code>Timer too close</code> shutdown, which keeps less of the correction at those speeds (<a href="${REPO}/blob/main/docs/hardware.md#link-budget" target="_blank" rel="noopener">link budget</a>).<div class="small muted">${l.speeds.map((v, i) => `${esc(String(v))} mm/s ${esc(String(l.kBs[i]))} KB/s`).join(" · ")}</div></div>`;
   }
   return h;
 }

@@ -1,5 +1,8 @@
 #!/bin/bash
-# Release a version (docs/releasing.md).  Run on an up-to-date, clean main.
+# Release a version (docs/releasing.md).  Run on an up-to-date, clean main,
+# or on a branch release/X.Y (a fix for the stable release while main holds
+# a beta); merge that branch into main afterwards, Moonraker offers only
+# tags that are part of main.
 #
 #   tools/release.sh 0.13.0                 final release   (channel stable)
 #   tools/release.sh 0.13.0-beta.1          pre-release     (channel beta)
@@ -45,11 +48,12 @@ cd "$ROOT"
 G() { git -C "$ROOT" "$@"; }
 
 # --- checks
-[ "$(G rev-parse --abbrev-ref HEAD)" = main ] || die "not on main"
+BRANCH=$(G rev-parse --abbrev-ref HEAD)
+case "$BRANCH" in main|release/*) ;; *) die "not on main or release/X.Y" ;; esac
 [ -z "$(G status --porcelain)" ] || die "uncommitted changes"
-G fetch -q "$REMOTE" main --tags
-[ "$(G rev-parse HEAD)" = "$(G rev-parse "$REMOTE/main")" ] ||
-    die "main differs from $REMOTE/main (pull or push first)"
+G fetch -q "$REMOTE" "$BRANCH" --tags
+[ "$(G rev-parse HEAD)" = "$(G rev-parse "$REMOTE/$BRANCH")" ] ||
+    die "$BRANCH differs from $REMOTE/$BRANCH (pull or push first)"
 G rev-parse -q --verify "refs/tags/$TAG" >/dev/null && die "tag $TAG exists"
 [ -z "$NOTES" ] || [ -f "$NOTES" ] || die "no notes file $NOTES"
 grep -qE "^## (Unreleased|$VER)\b" CHANGELOG.md ||
@@ -122,11 +126,13 @@ G commit -q -m "Release $TAG${TRAILER:+
 
 $TRAILER}"
 G tag -a "$TAG" -m "$TAG"
-G push -q "$REMOTE" main "$TAG"
+G push -q "$REMOTE" "$BRANCH" "$TAG"
 if [ $PRE = 1 ]; then
     gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE" --prerelease
 else
     gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE" --latest
 fi
 rm -f "$NOTES_FILE"
+[ "$BRANCH" = main ] || echo "[NEXT] merge $BRANCH into main and push it:" \
+    "until then Moonraker does not offer $TAG"
 echo "[RELEASED] $TAG ($([ $PRE = 1 ] && echo "beta channel" || echo "stable channel"))"

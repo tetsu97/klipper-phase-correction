@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* **Link guard over USB:** the burst of step data at the start of a new
+  batch of moves was taken for a link that cannot keep up: `the link 'mcu'
+  (USB) cannot carry the full correction`, and the step compression went
+  from 2.0 to 2.6 µs for about 5 s. A backlog over USB now counts only when
+  it lasts 0.25 s of real time. CAN and UART are unchanged.
+
 ## 0.16.0 (2026-12-11)
 
 Everything from the betas below. **No recalibration needed.** Compared with

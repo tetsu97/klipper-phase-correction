@@ -451,7 +451,10 @@ lowers it again when the load drops. At 150 mm/s 5 µs still keeps about
 it) against `link_budget` (auto: 85 % of 33 KB/s per Mbit/s), a UART MCU
 against its baud rate, and on every link the host's send backlog. The
 MCU that is itself the USB-CAN bridge talks to the host over USB and is
-not limited. `PHASE_CORRECTION_STATUS` and the panel's overview show the
+not limited. Over USB a backlog counts only when it lasts (0.25 s): the
+first data of a new batch of moves is a short burst, not a slow link
+(0.16.0 and older could report `cannot carry the full correction` and raise
+the tolerance to 2.6 µs for some 5 s on it; harmless). `PHASE_CORRECTION_STATUS` and the panel's overview show the
 current value, the peak, how much of the time it was raised, the rate and
 the send backlog.
 

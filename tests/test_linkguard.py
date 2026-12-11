@@ -255,6 +255,70 @@ class TestGuard(unittest.TestCase):
                  backlog_fn=lambda i: seq.get(i, 0))
         self.assertTrue(ev)
 
+    # over USB a backlog has to last in real time ---------------------------
+    def usb(self):
+        self.sts = [FakeStepper()]
+        self.link = FakeLink()
+        self.now = 0.0
+        return lg.Guard("mcu", self.sts, 2e-6, 25e-6, None, self.link.stats,
+                        kind="USB", clock=lambda: self.now)
+
+    def batches(self, g, n, left, real_gap=1.0, drained=0):
+        """n batches of 1.5 s of print time, planned in flushes of 0.25 s
+        of print time but 2 ms of real time; `left` bytes of the batch are
+        still queued after its first flush, `drained` when the next batch
+        starts."""
+        ev, t = [], 0.0
+        for _ in range(n):
+            for k in range(6):
+                t += 0.25
+                self.now += 0.002
+                self.link.sent += 8000
+                self.link.backlog = drained if k == 0 else left
+                ev.append(g.update(t))
+            self.now += real_gap
+        return [e for e in ev if e]
+
+    def test_usb_batch_burst_ignored(self):
+        """Phoenix, 11 Dec 2026: 4.1-4.6 KB, round trip under 1 ms."""
+        for left in (1500, 4636, 12000):
+            g = self.usb()
+            self.assertEqual(self.batches(g, 40, left), [], left)
+            self.assertEqual(g.error, 2e-6)
+
+    def test_burst_raised_without_the_clock(self):
+        """The same trace on the old criterion (other links)."""
+        g = self.usb()
+        g.clock = None
+        self.assertTrue(self.batches(g, 40, 4636))
+
+    def test_usb_stuck_backlog_raises(self):
+        """A queue that does not drain between the batches."""
+        g = self.usb()
+        self.assertTrue(self.batches(g, 2, 6000, drained=6000))
+
+    def test_usb_lasting_backlog_raises(self):
+        """Steady flushes in real time: the TTC traces still act, at the
+        first check after BACKLOG_LAST_S."""
+        g = self.usb()
+        seq = {1: 100, 2: 2300, 3: 4500, 4: 6600}
+
+        def backlog(i):
+            self.now += lg.WINDOW
+            return seq.get(i, 9000)
+        ev = run(g, self.link, lambda e: 30000.0, 0, 1.5, backlog_fn=backlog)
+        self.assertTrue(ev)
+
+    def test_usb_slow_growth_raises(self):
+        g = self.usb()
+
+        def backlog(i):
+            self.now += lg.WINDOW
+            return 400 * i
+        ev = run(g, self.link, lambda e: 30000.0, 0, 4, backlog_fn=backlog)
+        self.assertTrue(ev)
+        self.assertLess(int(ev[0][2].split()[1]), lg.BACKLOG_SEVERE)
+
     def test_backlog_ignored_in_batch_mode(self):
         g = self.make(budget=None, use_backlog=False)
         ev = run(g, self.link, lambda e: 1000.0, 0, 5,
@@ -431,6 +495,10 @@ class TestLinks(unittest.TestCase):
         self.assertEqual(sorted(g), ["can0", "mcu", "uart"])
         self.assertEqual(g["mcu"].kind, "USB-CAN bridge")
         self.assertIsNone(g["mcu"].budget)          # bridge: backlog only
+        # only there the backlog has to last in real time
+        self.assertIsNotNone(g["mcu"].clock)
+        self.assertIsNone(g["can0"].clock)
+        self.assertIsNone(g["uart"].clock)
         self.assertEqual(g["can0"].mcus, ["nhk", "zboard"])
         # one budget for the whole bus, from its slowest node
         self.assertAlmostEqual(g["can0"].budget, 0.85 * 16500.0)

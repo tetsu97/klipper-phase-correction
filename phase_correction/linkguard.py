@@ -36,6 +36,14 @@
 #     BACKLOG_RATE_FRAC of the budget) or, without a budget, the backlog
 #     keeps growing.  A backlog over BACKLOG_SEVERE that is growing or on a
 #     busy link counts at once.
+#     Over USB it has to last BACKLOG_LAST_S of real time as well.  The
+#     checks are spaced in print time, and the host plans a new batch of
+#     moves (a second and more of print time) within milliseconds: the
+#     second check of a batch finds the steps of the first still queued,
+#     4-5 KB that USB carries in about 10 ms (Phoenix, 11 Dec 2026: raised
+#     on strokes at 30-45 KB/s with a round trip under 1 ms).  While such a
+#     queue is pending it is read again at every flush, so that one that
+#     drained between two batches is not taken for a lasting one.
 # Over budget or with a backlog it raises the compression tolerance of the
 # corrected steppers on the link (RAISE per window, at most the stock
 # tolerance).  When the rate is well under budget and the backlog is gone
@@ -73,12 +81,14 @@ BACKLOG_HIGH = 1000     # bytes due but unsent on the host (healthy: 0-100;
 BACKLOG_LOW = 200       # bytes: link keeping up
 BACKLOG_SEVERE = 4000   # bytes: counts at once; blocks lowering always
 BACKLOG_GROW = 300      # bytes per window: the backlog is growing
+BACKLOG_LAST_S = 0.25   # s of real time a backlog has to last over USB
 BACKLOG_RATE_FRAC = 0.5  # with a budget: a backlog counts above this part
 BUDGET_FRAC = 0.85      # budget = this x the link's capacity
 CAN_KBS_PER_MBIT = 33.0  # payload over a 1 Mbit/s bus (MCP2515 HAT ~33;
                          # each 8-byte frame costs ~130 bits)
 UART_KBS_PER_BAUD = 0.9e-4   # baud / 10 bits per byte, 90 %
 USB_KBS = 500.0         # USB full speed: never the limit for step data
+USB_KINDS = ("USB", "USB-CAN bridge")
 
 
 def parse_stats(text):
@@ -150,7 +160,8 @@ class Guard:
     """Tolerance governor of the corrected steppers on one link."""
 
     def __init__(self, name, steppers, base_error, max_error, budget,
-                 stats_fn, use_backlog=True, kind="", mcus=(), apply=None):
+                 stats_fn, use_backlog=True, kind="", mcus=(), apply=None,
+                 clock=None):
         self.name = name
         self.kind = kind
         self.mcus = list(mcus)
@@ -161,6 +172,9 @@ class Guard:
         self.stats_fn = stats_fn        # () -> dict of serial statistics
         self.use_backlog = use_backlog  # off in batch mode (file output)
         self.apply_fn = apply           # () -> None: re-apply everywhere
+        # USB: () -> real time in s; a backlog counts only when it lasts
+        self.clock = clock if kind in USB_KINDS else None
+        self.high_since = None          # real time the backlog went high
         self.settle = 0
         self.changes = 0
         self.error = base_error
@@ -248,11 +262,28 @@ class Guard:
         return None
 
     # the check -------------------------------------------------------------
+    def _lasting(self, backlog):
+        """Over USB: has the backlog been high for BACKLOG_LAST_S of real
+        time?  True on the other links."""
+        if self.clock is None:
+            return True
+        if backlog <= BACKLOG_HIGH:
+            self.high_since = None
+            return False
+        now = self.clock()
+        if self.high_since is None:
+            self.high_since = now
+        return now - self.high_since >= BACKLOG_LAST_S
+
     def update(self, print_time):
         """One check; returns (old, new, reason) when the tolerance
         changed, else None."""
         if self.last_poll is not None and \
                 0 <= print_time - self.last_poll < WINDOW:
+            if self.high_since is not None:
+                # a high backlog over USB: has it drained since?
+                st = self.stats_fn() or {}
+                self._lasting(int(st.get("ready_bytes", 0)))
             return None
         self.last_poll = print_time
         st = self.stats_fn()
@@ -262,6 +293,7 @@ class Guard:
                              "statistics, link guard idle", self.name)
             self.stats_ok = False
             self.last_t = None
+            self.high_since = None
             return None
         self.stats_ok = True
         has_backlog = self.use_backlog and "ready_bytes" in st
@@ -273,6 +305,7 @@ class Guard:
         self.last_t, self.last_total = print_time, total
         self.last_backlog = backlog
         self.backlog = backlog
+        lasting = self._lasting(backlog)
         if prev_t is None or print_time <= prev_t or total < prev_total \
                 or print_time - prev_t > GAP:
             # first sample, a reconnect, or after an idle gap: restart
@@ -295,8 +328,12 @@ class Guard:
         busy = self.budget is not None and \
             self.rate > BACKLOG_RATE_FRAC * self.budget
         standing = prev_b is not None and min(prev_b, backlog) > BACKLOG_HIGH
-        severe = has_backlog and backlog > BACKLOG_SEVERE and (
-            busy or self.grow_n >= 1)
+        if self.clock is not None:      # USB
+            severe = has_backlog and backlog > BACKLOG_SEVERE and lasting
+            growing = growing and lasting
+        else:
+            severe = has_backlog and backlog > BACKLOG_SEVERE and (
+                busy or self.grow_n >= 1)
         over_rate = active and self.budget is not None and \
             self.rate > self.budget
         over_backlog = active and has_backlog and (
@@ -412,7 +449,8 @@ class LinkGuard:
                       pc.max_compression_error, budget,
                       self._stats_fn([mcus[n] for n in members]),
                       use_backlog=not batch, kind=kind, mcus=members,
-                      apply=self.apply)
+                      apply=self.apply,
+                      clock=pc.printer.get_reactor().monotonic)
             self.guards[label] = g
             for n in members:
                 self.of_mcu[n] = g

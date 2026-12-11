@@ -28,6 +28,10 @@
 * **Link guard:** an MCU with capital letters in its name (`[mcu EBB]`) was
   taken for an unknown link: no rate budget on CAN / UART, and MCUs on one
   CAN bus were not counted together.
+* **New installations start on the newest stable release.** `install.sh`
+  registered Moonraker's `channel: stable` but left the fresh clone on
+  `main`, so new users ran the beta. `--channel beta` / `--channel dev`
+  install the newest beta / commit. Existing installations are not moved.
 * **`PHASE_CORRECTION_TRIM`:** a fitted gain that would take the tables
   over their limits is reduced instead of ending the command with an
   error. The gain of hand-set tables ends with them.

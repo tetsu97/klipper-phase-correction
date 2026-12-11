@@ -51,3 +51,5 @@ jobs:
           console.log("panel scripts ok:", n);'
       - name: Shell syntax
         run: for f in install.sh web/install-panel.sh tests/*.sh tools/*.sh; do bash -n "$f" || exit 1; done
+      - name: Installer (which version a new installation gets)
+        run: bash tests/test_install.sh "$PWD"

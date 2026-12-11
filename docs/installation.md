@@ -39,6 +39,11 @@ cd ~ && git clone https://github.com/tetsu97/klipper-phase-correction.git && ./k
 This also installs the [web panel](web_panel.md) (an nginx location next
 to Mainsail / Fluidd and a Mainsail sidebar item; it asks for the sudo
 password). Without nginx it only prints a note; `--no-panel` skips it.
+A new installation starts on the newest stable release; `install.sh
+--channel beta` installs the newest beta instead, `--channel dev` the
+newest commit ([channels](releasing.md)). Existing installations stay on
+their version.
+
 `install.sh` (run it as the normal user, not root) does this:
 
 1. Checks `gcc` (required) and `numpy` (warns if missing and prints the

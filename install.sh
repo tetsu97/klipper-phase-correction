@@ -19,7 +19,9 @@
 #                                 stable (default: tagged releases only),
 #                                 beta (also -beta.N pre-releases) or dev
 #                                 (every commit on main); also changes the
-#                                 channel of an entry install.sh added before
+#                                 channel of an entry install.sh added before.
+#                                 A new installation starts on the newest
+#                                 release of its channel (dev: stays on main)
 #   ./install.sh --matplotlib     also install matplotlib into Klipper's
 #                                 Python (optional: the PNG graphs of the
 #                                 reports; asked when run in a terminal;
@@ -232,6 +234,42 @@ checkout_version() {
     fi
     git -C "${SRC_PATH}" reset --quiet --hard "${sha}"
     echo "[VERSION] ${SRC_PATH} at ${VERSION} ($(git -C "${SRC_PATH}" describe --tags --always))"
+}
+# A new installation (no link, no update entry yet) starts on the newest
+# release of its channel: a fresh clone is on main, which also holds beta
+# and unreleased commits, and from there Moonraker's channel stable offers
+# nothing until the next release.  Existing installations are not moved.
+start_on_release() {
+    local conf branch remote channel=${CHANNEL:-stable} sha tag
+    local release='^v[0-9]+\.[0-9]+\.[0-9]+$'
+    [ "${channel}" != dev ] || return 0
+    if [ -e "${LINK}" ] || [ -L "${LINK}" ]; then return 0; fi
+    conf=$(moonraker_conf)
+    if [ -f "${conf}" ] && grep -qF "${SECTION}" "${conf}"; then return 0; fi
+    branch=$(git -C "${SRC_PATH}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+    [ "${branch}" = main ] || return 0          # a development checkout
+    remote=$(git -C "${SRC_PATH}" config "branch.${branch}.remote" || echo origin)
+    git -C "${SRC_PATH}" fetch --quiet --tags "${remote}" 2>/dev/null || true
+    # newest first by date, as Moonraker picks them
+    [ "${channel}" = stable ] || release='^v[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$'
+    tag=$(git -C "${SRC_PATH}" for-each-ref --sort=-creatordate \
+              --merged="${remote}/${branch}" \
+              --format='%(refname:strip=2)' refs/tags 2>/dev/null | \
+          grep -E "${release}" | sed -n 1p || true)
+    if [ -z "${tag}" ]; then
+        echo "[NOTE] no ${channel} release found in ${SRC_PATH}; installing" \
+             "its current commit"; return 0
+    fi
+    sha=$(git -C "${SRC_PATH}" rev-parse "refs/tags/${tag}^{commit}")
+    [ "${sha}" != "$(git -C "${SRC_PATH}" rev-parse HEAD)" ] || return 0
+    if [ -n "$(git -C "${SRC_PATH}" status --porcelain --untracked-files=no)" ] || \
+            [ "$(git -C "${SRC_PATH}" rev-list --count HEAD --not --remotes --tags)" != 0 ]; then
+        echo "[NOTE] ${SRC_PATH} has local changes or commits: installing it" \
+             "as it is, not the ${channel} release ${tag}"; return 0
+    fi
+    git -C "${SRC_PATH}" reset --quiet --hard "${sha}"
+    echo "[VERSION] newest ${channel} release: ${tag} (--channel beta: the" \
+         "newest beta; --channel dev: the newest commit)"
 }
 # Write (or drop) pinned_commit in our update entry
 set_pin() {
@@ -511,7 +549,7 @@ if [ "${UNINSTALL}" = 1 ]; then
 fi
 
 PIN=""; UNPIN=""
-[ -n "${VERSION}" ] && checkout_version
+if [ -n "${VERSION}" ]; then checkout_version; else start_on_release; fi
 check_foreign "${LINK}"
 # a second copy in klippy/extras would shadow or clash with the plugin link
 if [ "${DEST}" != "${KLIPPER_PATH}/klippy/extras" ]; then

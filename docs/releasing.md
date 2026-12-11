@@ -19,6 +19,11 @@ yourself.
 
 * Installations of 0.12.2 and older have `channel: dev` (every commit). Run
   `install.sh --channel stable` once to get releases only.
+* A new installation starts on the newest release of its channel
+  (`install.sh` moves the fresh clone there; `dev`: the newest commit).
+  Installations made before 0.16.0-beta.3 started on `main`, so some have
+  `channel: stable` but run a beta: they stay there until the next stable
+  release, or use `--channel beta` to get the next beta.
 * On `stable`/`beta`, Moonraker offers a tag only if it comes after the
   commit you are on. If you were on `dev` ahead of the newest release, the
   update list stays empty until the next release.
@@ -57,6 +62,14 @@ issue template), turns `## Unreleased` into `## <version> (<date>)`, runs
 pyflakes, the unit tests, the panel script check and `bash -n`, then
 commits `Release v<version>`, tags, pushes and creates the GitHub release
 (pre-release for `-beta.N`/`-rc.N`).
+
+**A fix for the stable release while `main` holds a beta:** branch
+`release/X.Y` from the stable tag, commit the fix and a `## Unreleased`
+section, push the branch and run `tools/release.sh X.Y.Z` on it. Then merge
+the branch into `main` (keep main's version and code, add the changelog
+section below the betas) and push: Moonraker offers only tags that are part
+of `main`, the newest by date first. So release the stable fix *before* the
+next beta, or testers coming from stable get the fix instead of the beta.
 
 For the final release after a beta, add a new `## Unreleased` (or
 `## 0.13.0`) section with the changes since the beta, or a summary of the

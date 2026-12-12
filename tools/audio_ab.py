@@ -454,6 +454,10 @@ def run(args):
                 accel=setup["accel"], length=args.length, cal=args.cal,
                 ref_db=args.ref_db, dry=dry, source=args.source,
                 moonraker=args.moonraker, segments=[])
+    state_gcode = {"on": args.on_gcode.replace("|", "\n"),
+                   "off": args.off_gcode.replace("|", "\n")}
+    meta.update(on_gcode=state_gcode["on"], off_gcode=state_gcode["off"],
+                accel_chip=args.accel_chip, label=args.label)
     rec = Recorder(args.source, os.path.join(run_dir, "audio.wav"))
     try:
         t = rec.now()
@@ -468,16 +472,22 @@ def run(args):
                 t_send = rec.now()
                 time.sleep(n * t_one)
             else:
-                mr.gcode("PHASE_CORRECTION_%s"
-                         % ("ENABLE" if state == "on" else "DISABLE"))
+                mr.gcode(state_gcode[state])
                 mr.gcode("\n".join(lines[:3]))      # to the stroke start
+                if args.accel_chip:
+                    mr.gcode("ACCELEROMETER_MEASURE CHIP=%s" % args.accel_chip)
                 t_send = rec.now()
                 mr.gcode("\n".join(lines[3:]))
             t_done = rec.now()
+            seg = dict(kind="move", rep=rep, axis=axis, speed=v, state=state,
+                       strokes=n)
+            if args.accel_chip and not dry:
+                seg["accel"] = "seg%03d" % i
+                mr.gcode("ACCELEROMETER_MEASURE CHIP=%s NAME=%s"
+                         % (args.accel_chip, seg["accel"]))
             t_start = max(t_send, t_done - n * t_one)
-            meta["segments"].append(dict(kind="move", rep=rep, axis=axis,
-                                         speed=v, state=state, strokes=n,
-                                         t0=t_start, t1=t_done))
+            seg.update(t0=t_start, t1=t_done)
+            meta["segments"].append(seg)
             print("  [%d/%d] %s %g mm/s %s, %d strokes, %.1f s"
                   % (i + 1, len(plan), axis, v, state.upper(), n,
                      t_done - t_start))
@@ -490,7 +500,7 @@ def run(args):
         if not dry and mr:
             # leave the printer as the user had it: correction enabled
             try:
-                mr.gcode("PHASE_CORRECTION_ENABLE")
+                mr.gcode(args.end_gcode.replace("|", "\n"))
             except OSError:
                 pass
     analyse(run_dir, args.cal, args.ref_db)
@@ -523,6 +533,16 @@ def main():
     r.add_argument("--cal", help="microphone calibration file")
     r.add_argument("--ref-db", type=float,
                    help="dB SPL = dBFS + this (from a calibrator)")
+    r.add_argument("--on-gcode", default="PHASE_CORRECTION_ENABLE",
+                   help="G-code before an ON segment ('|' = new line)")
+    r.add_argument("--off-gcode", default="PHASE_CORRECTION_DISABLE",
+                   help="G-code before an OFF segment ('|' = new line)")
+    r.add_argument("--end-gcode", default="PHASE_CORRECTION_ENABLE",
+                   help="G-code at the end, also after an error")
+    r.add_argument("--accel-chip",
+                   help="also record this accelerometer per segment "
+                        "(ACCELEROMETER_MEASURE CHIP=..., files in /tmp)")
+    r.add_argument("--label", help="free text kept in segments.json")
     r.add_argument("--seed", type=int)
     r.add_argument("--out", help="output directory")
     a = sub.add_parser("analyse", help="recompute a saved run")

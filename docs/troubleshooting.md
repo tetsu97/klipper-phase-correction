@@ -84,9 +84,11 @@ TMC2208/2209/2224/2225/2226 only. Klipper switches on both the step
 filter (`multistep_filt`) and stepping on both edges (`dedge`, when the MCU
 steps that way); these data sheets call the pair incompatible. The filter
 acts above about 750 full steps/s (150 mm/s at a 0.8 mm electrical period),
-inside the calibrated range. Untested with this plugin; reports of a
-verification with `driver_MULTISTEP_FILT: False` (recalibrated) are
-welcome.
+inside the calibrated range. One report so far with the filter off
+(TMC2209, 16 µsteps, recalibrated): −95 / −90 % over 20–220 mm/s, but above
+150 mm/s that motor's error was already below 0.1 µm, so it does not show
+how much the filter matters. A calibration and verification of the same
+printer with the filter on and off would.
 
 **Klipper does not start: a configuration error from `phase_correction`**
 The section itself cannot work, so Klipper stops until it is fixed or

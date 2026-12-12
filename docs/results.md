@@ -80,11 +80,11 @@ column. New reports are added here; the README keeps a small selection.
 | Voron 0.2, CoreXY, Klipper | 2WD | TMC2209, 32 µsteps, not interpolated, 0.37 A | 0.13.1 | −85 / −86 % | 1.25 → 0.19 / 1.40 → 0.20 | −83 / −80 % | −11 / −15 % | [#36](https://github.com/tetsu97/klipper-phase-correction/issues/36) | |
 | Voron 2.4 350, CoreXY, Kalico | 2WD | TMC5160, 32 µsteps, interpolated | 0.7 | −85 / −85 % (as reported) | | | −41 / −34 % | [results](#voron-24-350-community-test) | not recomputed: the report is not in the issues |
 | Voron Trident 250, CoreXY, Klipper, 0.4 mm electrical period | 2WD | TMC2209, 32 µsteps, interpolated | 0.14.0 | −87 / −80 % (22–140) | 1.31 → 0.17 / 1.29 → 0.26 | −88 / −87 % | −37 / −27 % | [#44](https://github.com/tetsu97/klipper-phase-correction/issues/44) | measured 5–140 mm/s |
+| VZBot 330 AWD, CoreXY, Kalico, 48 V | AWD | TMC5160, 16 µsteps, interpolated | 0.15.2 | −82 / −85 % | 2.66 → 0.47 / 1.94 → 0.29 | −52 / −63 % | −45 / −37 % | [#40](https://github.com/tetsu97/klipper-phase-correction/issues/40) | the plugin's figure over 10–280 mm/s was −79 / −82 %; weakest 193 mm/s (−41 / −52 %); previous run (0.14.0) −80 / −81 % (10–280: −76 / −78 %); run before it, with `stepper_x1` / `stepper_y1` missing from `steppers:` (the pairs half corrected): −38 / −57 %; first run without interpolation −34 / −41 % (10–280 mm/s, as reported) |
 | Voron Trident 250, CoreXY, Klipper | 2WD | TMC2209, 64 µsteps, interpolated | 0.13.0-beta.7 | −82 / −84 % | 2.43 → 0.45 / 2.00 → 0.32 | | −31 / −24 % | [#6](https://github.com/tetsu97/klipper-phase-correction/issues/6) | first calibration, on a cold machine: +11 / −77 %; cold start after 14 h: −26 / −58 %; five other warm runs −74 … −84 % |
 | Voron Trident 350, CoreXY, Kalico | 2WD | TMC2209, 32 µsteps | 0.16.0-beta.1 | −83 / −83 % (as reported, 10–280) | | | | panel report | headline only, not recomputed |
 | Voron Trident LDO AWD, CoreXY, Kalico | AWD | TMC5160, 32 µsteps, interpolated | 0.14.3 | −84 / −80 % | 3.81 → 0.63 / 2.76 → 0.54 | −33 / −25 % (10.1 → 6.2 / 9.1 → 7.0 µm) | −32 / −22 % | [#52](https://github.com/tetsu97/klipper-phase-correction/issues/52) | the two motors of a pair have opposite `dir_pin` sense; the plugin's figure over 10–280 mm/s was −71 / −66 % |
 | Voron 2.4 350, CoreXY, Klipper | 2WD | TMC2209, 16 µsteps, interpolated | 0.13.0-beta.6 | −85 / −77 % | 1.49 → 0.23 / 0.89 → 0.21 | | −24 / −11 % | [#22](https://github.com/tetsu97/klipper-phase-correction/issues/22) | |
-| VZBot 330 AWD, CoreXY, Kalico, 48 V | AWD | TMC5160, 16 µsteps, interpolated | 0.14.0 | −80 / −81 % | 2.80 → 0.57 / 2.13 → 0.40 | −57 / −58 % | −34 / −35 % | [#40](https://github.com/tetsu97/klipper-phase-correction/issues/40) | the plugin's figure over 10–280 mm/s was −76 / −78 %; run before it, with `stepper_x1` / `stepper_y1` missing from `steppers:` (the pairs half corrected): −38 / −57 %; first run without interpolation −34 / −41 % (10–280 mm/s, as reported) |
 | Voron 2.4 350, CoreXY, Klipper | 2WD | TMC5160, 128 µsteps | 0.15.2 | −71 / −83 % (as reported, 10–280) | | | | panel report | headline only, not recomputed |
 | Voron 2.4 350 LDO Rev D StealthChanger, CoreXY, Klipper, 0.4 mm electrical period | 2WD | TMC5160, 32 µsteps, not interpolated | 0.13.0 | −70 / −83 % (22–140) | 1.04 → 0.31 / 0.44 → 0.07 | −74 / −66 % | −4 / +5 % | [#56](https://github.com/tetsu97/klipper-phase-correction/issues/56) | measured 5–140 mm/s; four days later with the same tables −59 / −80 % (0.48 / 0.08 µm left; 10–15 mm/s −79 / −51 %) and, 19 min after that on 0.15.2, −64 / −82 % (0.40 / 0.08 µm left; 10–15 mm/s −81 / −69 %) |
 | Voron 2.4 350 AWD toolchanger, CoreXY, Klipper, 48 V | AWD | TMC5160, 32 µsteps, interpolated | 0.13.1 | −77 / −75 % | 2.69 → 0.62 / 2.46 → 0.62 | −2 / −39 % | −37 / −33 % | [#46](https://github.com/tetsu97/klipper-phase-correction/issues/46) | the plugin's figure over 10–279 mm/s was −68 / −73 % |
@@ -117,15 +117,15 @@ printer's two motors counts once):
 | | printers | motor vibration removed, 20–280 mm/s | left (µm) | before (µm) | 20–70 mm/s | 10–15 mm/s |
 |---|---|---|---|---|---|---|
 | 2WD | 20 | −86 % (middle half −89 … −80, all −93 … −59) | 0.26 | 1.7 | −86 % | −81 % (11 printers, −91 … −62) |
-| AWD | 6 | −81 % (middle half −86 … −77, all −92 … −74) | 0.53 | 2.5 | −86 % | −43 % (6 printers, −82 … −20) |
+| AWD | 6 | −83 % (middle half −87 … −78, all −92 … −74) | 0.48 | 2.5 | −86 % | −43 % (6 printers, −82 … −20) |
 | hybrid CoreXY | 1 | −68 % | 3.0 | 9.5 | −72 % | −62 % |
 | Cartesian bed-slinger | 1 | −88 % | 0.34 | 3.9 | −88 % | −86 % |
 
-* Over 20–280 mm/s the AWD printers are 5 percentage points behind. That
+* Over 20–280 mm/s the AWD printers are 3 percentage points behind. That
   is less than the spread among the 2WD printers (10 points for the middle
   half, 35 points in all), every AWD printer lies inside the 2WD range,
   and with six AWD printers the difference is not statistically reliable
-  (permutation test on the medians: p ≈ 0.27). So far the data does not
+  (permutation test on the medians: p ≈ 0.4). So far the data does not
   show that AWD by itself does worse.
 * The earlier, larger gap came mostly from the speed range: the newer AWD
   reports were quoted over 10–280 mm/s, most older 2WD reports over
@@ -137,7 +137,7 @@ printer's two motors counts once):
   −2 / −39 %; #1 has only about 1 µm there without the correction, close
   to what the accelerometer resolves).
 * The AWD printers start with more motor vibration and keep about twice
-  as much in µm (0.53 against 0.26 µm).
+  as much in µm (0.48 against 0.26 µm).
 * The classes differ in more than the drive: five of the six AWD printers run
   TMC5160 (three at 48 V), #39 was measured only to 140 mm/s. There is one hybrid printer and
   one Cartesian bed-slinger (#54), and the only public IDEX report is a

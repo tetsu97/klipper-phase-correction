@@ -7,7 +7,7 @@
   the toolhead follows the arc that belongs to it, in short straight moves
   within the limits of the kinematics. `steppers` defaults to `stepper_a,
   stepper_b, stepper_c` there. Tested on one printer (V400,
-  Kalico): 87-88 % of the motor vibration removed on every tower
+  Kalico): 83-89 % of the motor vibration removed on every tower
   (docs/results.md). On mainline Klipper only checked with its real
   kinematics and a simulated accelerometer; docs/hardware.md (delta).
 

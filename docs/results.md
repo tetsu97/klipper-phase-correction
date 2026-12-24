@@ -244,22 +244,35 @@ formula (the same as for the Trident above).
 The first delta: a V400 with a 300 mm round bed, 345 mm arms, LDO
 42STH48-2504AC motors (1.8°, 0.81 mm electrical period), TMC5160 at 32
 microsteps with interpolation, 1.8 A with autotune, and an ADXL345 on the
-effector; Kalico v2026.12.00. Verified after a calibration: ON/OFF pairs, 3
-repeats, 15–280 mm/s motor speed with `MAX_SPEED=400`, one tower at a time
-near the centre of the bed.
+effector; Kalico v2026.12.00. Verified right after a calibration, CoolStep
+off (`semin: 0`): ON/OFF pairs, 3 repeats, 15–280 mm/s motor speed with
+`MAX_SPEED=400`, one tower at a time at the centre of the bed.
 
 | | motor vibration removed | average | per speed (weakest … best) | all vibration ≥20 Hz |
 |---|---|---|---|---|
-| tower A (`stepper_a`) | **−88 %** | 2.19 → 0.25 µm | −43 % (280 mm/s) … −97 % | −38 % |
-| tower B (`stepper_b`) | **−87 %** | 1.54 → 0.21 µm | −15 % (280 mm/s) … −94 % | −30 % |
-| tower C (`stepper_c`) | **−88 %** | 1.08 → 0.13 µm | −73 % (15 mm/s) … −93 % | −21 % |
+| tower A (`stepper_a`) | **−85 %** | 2.08 → 0.32 µm | −43 % (280 mm/s) … −95 % | −35 % |
+| tower B (`stepper_b`) | **−89 %** | 1.39 → 0.16 µm | −55 % (280 mm/s) … −94 % | −30 % |
+| tower C (`stepper_c`) | **−83 %** | 1.04 → 0.18 µm | −73 % (280 mm/s) … −94 % | −22 % |
 
-* From 30 to 121 mm/s every tower improves by 84–97 %.
-* Without the correction the vibration is largest at the lowest speeds:
-  tower A 7.4 µm at 15 mm/s (0.8 µm with it) and 2.6 µm at 30 mm/s (0.5 µm).
-* At 280 mm/s there is little to remove (0.06–0.13 µm without the
-  correction), which is why the percentages there are small.
-* CoolStep was on, which the plugin advises against. No print comparison yet.
+Motor vibration per motor speed, without → with the correction, in µm:
+
+| mm/s | tower A | tower B | tower C |
+|---|---|---|---|
+| 15 | 6.61 → 0.83 | 3.92 → 0.51 | 2.02 → 0.56 |
+| 30 | 2.65 → 0.72 | 2.13 → 0.27 | 1.79 → 0.36 |
+| 65 | 1.86 → 0.09 | 1.09 → 0.06 | 0.90 → 0.07 |
+| 121 | 0.95 → 0.06 | 0.63 → 0.05 | 0.59 → 0.04 |
+| 182 | 0.13 → 0.03 | 0.14 → 0.01 | 0.21 → 0.02 |
+| 280 | 0.07 → 0.04 | 0.06 → 0.03 | 0.11 → 0.03 |
+
+* At 15 and 30 mm/s the repeats scatter more (tower C at 15 mm/s: 95 % CI
+  −92 … −10 %). H1 is close to the accelerometer's noise there, so the
+  calibration left it uncorrected at the lowest speeds.
+* At 280 mm/s there is little to remove, which is why the percentages there
+  are small.
+* An earlier calibration the same day, with CoolStep on (`semin` 2), gave
+  −88 / −87 / −88 %: no clear difference.
+* No print comparison yet.
 
 ## Repeatability
 

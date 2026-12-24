@@ -158,7 +158,8 @@ The motion is planned like Shake&Tune's measurement macros:
    them). Each accelerometer is read for 0.4 s at standstill first: with
    no data the command stops before anything moves, and the measured
    sample rate (printed) sets which harmonics are measurable. Then solve each motor's direction from the kinematics: on CoreXY
-   motor A moves the toolhead along +X+Y, motor B along +X−Y. The speeds
+   motor A moves the toolhead along +X+Y, motor B along +X−Y; on a
+   [delta](hardware.md#delta) each tower moves it along an arc. The speeds
    follow from the motor's electrical period, are capped by `MAX_SPEED`,
    and are fitted to the bed. Speeds that do not fit are skipped and
    reported.

@@ -115,3 +115,15 @@ terminal). Exit code 0 = OK, 1 = FAIL, 2 = skipped (printer busy).
 `NOTIFY_CMD` is called with the result line when the result changes.
 `NO_PRINTER=1` skips the "printer busy" check on a host without Moonraker;
 `PY=` selects the Python interpreter.
+
+## Delta simulation
+
+`A=~/klipper tests/run_delta.sh` runs a calibration and a verification in
+batch mode on a delta (`delta.cfg`): real kinematics, look-ahead, input
+shaper and step compression of that firmware tree (a copy of its `klippy`
+in `/tmp/pc-delta`). `delta_sim.py` rebuilds the nozzle position from the
+generated steps, adds a known motor error to every tower and reports the
+acceleration as an accelerometer would. The errors must come back (3 um at
+a tower is about 3.9 um at the nozzle) and be gone in the verification.
+`CAL=` and `VER=` replace the commands, e.g. `CAL="PHASE_CORRECTION_CALIBRATE
+SPEEDS=60"`.

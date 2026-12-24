@@ -16,7 +16,7 @@ import time
 
 import numpy as np
 
-from . import accel, groups, idex
+from . import accel, delta, groups, idex
 from .actuators import has_field
 from .plots import plot
 from .raw import RawStore
@@ -95,7 +95,8 @@ def response_axis(d, G, u):
     n = float(np.linalg.norm(G))
     if n <= 0.0:
         return None
-    uu = np.array([u[0], u[1], 0.0], dtype=float)
+    uu = np.zeros(3)
+    uu[:len(u)] = u
     nu = float(np.linalg.norm(uu))
     along = complex(np.dot(uu / nu, G)) if nu > 0 else 0j
     rot = along / abs(along) if abs(along) > 0 else 1.0
@@ -232,7 +233,11 @@ def motor_vector(kin, name, center, members=None):
     other motion steppers fixed.  Generic for linear kinematics: solved
     from the steppers' own position functions.  members: the motor group
     that turns together (default: name and the motors of its rail).
-    ValueError if the motor cannot be measured on its own."""
+    On a linear delta: the direction at the centre of the arc the toolhead
+    follows (delta.py).  ValueError if the motor cannot be measured on its
+    own."""
+    if delta.is_delta(kin):
+        return delta.Arc(kin, name, center).tangent()
     steppers = [s for s in kin.get_steppers() if s.get_trapq() is not None]
     c = np.asarray(center, dtype=float)
     names = []
@@ -335,15 +340,17 @@ def displacement_um(z, h, v, period):
 
 def axes_lockin(xyz, theta, u, harmonics, v, period, fmax):
     """The measurable motor harmonics in three directions: along the
-    toolhead motion of the motor, across it in the XY plane, and Z.
+    toolhead motion of the motor, across it in the XY plane, and Z (on a
+    delta, whose motors also move Z: square to both others).
     -> {"along", "across", "z": displacement RSS over the harmonics [um],
     "<dir>_noise": the same at the in-between orders}"""
-    e = np.asarray(u[:2], dtype=float)
+    e = np.zeros(3)
+    e[:len(u)] = u
     e = e / np.linalg.norm(e)
+    side = np.array([-e[1], e[0], 0.0]) / math.hypot(e[0], e[1])
     xyz = np.asarray(xyz, dtype=float)
-    dirs = (("along", xyz[:, 0] * e[0] + xyz[:, 1] * e[1]),
-            ("across", -xyz[:, 0] * e[1] + xyz[:, 1] * e[0]),
-            ("z", xyz[:, 2]))
+    dirs = (("along", xyz @ e), ("across", xyz @ side),
+            ("z", xyz @ np.cross(e, side)))
     fe = v / period
     hs = [h for h in harmonics if h * fe <= fmax]
     qs = [q for q in NOISE_ORDERS if q * fe <= fmax]
@@ -452,6 +459,8 @@ class Motor:
         self.center = self.limits = None
         self.setup = self.targets = None
         self.where_center = None      # a joint move's centre (report)
+        # linear delta: the arc the toolhead follows and its limits
+        self.arc = self.reach = None
 
     def where(self):
         """IDEX: carriage modes and positions for the report, else None."""
@@ -616,6 +625,12 @@ class Runner:
                                       "(%s)" % (n, why))
         self.limits = ([float(x) for x in st["axis_minimum"][:3]],
                        [float(x) for x in st["axis_maximum"][:3]])
+        self.delta = delta.is_delta(self.toolhead.get_kinematics())
+        if self.delta and not self.isolate:
+            raise self.gcmd.error(
+                "JOINT=1 and VERIFY MOVES=1 are not for a delta: every tower "
+                "motor turns alone there - use PHASE_CORRECTION_CALIBRATE "
+                "and PHASE_CORRECTION_VERIFY without them")
         self.center, self.z = self._center_z()
         self.motors = {}
         try:
@@ -653,6 +668,10 @@ class Runner:
             m = Motor(n, self.pc.steppers[n], u, chip_name, chip, g, frames)
             m.isolated = isolated
             self._place(m, setup)
+            if self.delta:
+                m.arc = delta.Arc(self.toolhead.get_kinematics(), n,
+                                  self.center)
+                m.reach = self._reach(m.arc)
             # requested accel is in motor mm/s^2; cap the toolhead accel of
             # the cruise at what the kinematics allow in this direction
             # (max_accel; Kalico limited_corexy / limited_cartesian: per
@@ -660,14 +679,20 @@ class Runner:
             m.vlim, alim, limited = self.kin_limits(m)
             m.accel = min(self.accel, alim / m.un)
             self.motors[n] = m
-            self.info("%s: %s (%.3f, %.3f) per motor mm, "
+            self.info("%s: %s (%s) per motor mm, "
                       "accelerometer [%s], electrical period %.3f mm%s%s%s"
                       % (m.label, "moves toolhead" if isolated else
                          "does not turn alone - measured in joint moves, "
-                         "reference move", u[0], u[1], chip_name, m.period,
+                         "reference move", ", ".join(
+                             "%.3f" % x for x in (u if self.delta
+                                                  else u[:2])),
+                         chip_name, m.period,
                          ", accel limited to %.0f mm/s^2 by %s" % (
-                             m.accel * m.un, "the kinematics' per-axis "
-                             "limits" if limited else "max_accel")
+                             m.accel * m.un, "the "
+                             "Z limits (max_z_accel) or a slow zone"
+                             if limited and self.delta else "the "
+                             "kinematics' per-axis limits" if limited
+                             else "max_accel")
                          if m.accel < self.accel else "",
                          "".join("; %s: %s frame, angle offset %.3f rad" % (
                              mb, f[0], f[2]) for mb, f in frames.items()),
@@ -734,6 +759,8 @@ class Runner:
                 cx, cy = point[0], point[1]
             else:
                 cx, cy = (lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0
+        if self.delta:
+            return self._center_z_delta(cx, cy, point)
         z = self.gcmd.get_float("Z_HEIGHT", None)
         if z is None:
             z = self.cfg["z_height"]
@@ -749,6 +776,66 @@ class Runner:
                     "limits minus calibration_margin)" % (
                         a, c, lo[i] + margin, hi[i] - margin))
         return np.array([cx, cy, z]), z
+
+    def _delta_z_range(self):
+        """Lowest and highest nozzle Z of the arcs on a delta: clear of the
+        bed, and below the cone the build volume ends in."""
+        lo, hi = self.limits
+        st = self.toolhead.get_kinematics().get_status(self.now())
+        top = float(st.get("cone_start_z", hi[2]))
+        return max(lo[2], 0.0) + delta.Z_CLEAR, min(top, hi[2])
+
+    def _center_z_delta(self, cx, cy, point):
+        """Centre and height on a delta (round bed).  The arcs also go up
+        and down, so without a set height one is chosen that keeps the
+        longest of them clear of the bed."""
+        kin = self.toolhead.get_kinematics()
+        radius = self.limits[1][0] - self.cfg["margin"]
+        if math.hypot(cx, cy) > radius:
+            raise self.gcmd.error(
+                "calibration centre X=%.1f Y=%.1f is outside the radius of "
+                "%.1f (print radius minus calibration_margin)" % (
+                    cx, cy, radius))
+        z_lo, z_hi = self._delta_z_range()
+        z = self.gcmd.get_float("Z_HEIGHT", None)
+        if z is None:
+            z = self.cfg["z_height"]
+        if z is None:
+            c = [cx, cy, (z_lo + z_hi) / 2.0]
+            names = [g[0] for g in self.groups]
+            z = delta.pick_z(point[2] if point is not None else 20.0,
+                             z_lo, z_hi, *delta.depth(kin, names, c, radius))
+        elif not z_lo <= z <= z_hi:
+            raise self.gcmd.error(
+                "Z_HEIGHT %.1f outside %.1f..%.1f (the tower strokes also "
+                "move the nozzle down)" % (z, z_lo, z_hi))
+        return np.array([cx, cy, z]), z
+
+    def _reach(self, arc):
+        z_lo, z_hi = self._delta_z_range()
+        return delta.Reach(arc, self.limits[1][0] - self.cfg["margin"],
+                           z_lo, z_hi, self._move_limits)
+
+    def _move_limits(self, start, end):
+        """(speed, accel) the kinematics allow for a toolhead move between
+        two (x, y, z): a trial Move through kin.check_move(), which raises
+        when it is out of range."""
+        th = self.toolhead
+        kin = th.get_kinematics()
+        move_cls = sys.modules[type(th).__module__].Move
+        p0 = list(th.get_position())
+        p1 = list(p0)
+        p0[:3] = [float(x) for x in start]
+        p1[:3] = [float(x) for x in end]
+        mv = move_cls(th, p0, p1, self.machine_velocity)
+        try:
+            kin.check_move(mv)
+        finally:
+            # a delta remembers the radius of its last checked move
+            if hasattr(kin, "limit_xy2"):
+                kin.limit_xy2 = -1.
+        return (min(math.sqrt(mv.max_cruise_v2), self.machine_velocity),
+                min(float(mv.accel), self.machine_accel))
 
     def _watch_mcu(self, chip):
         """Count the disconnects of a non-critical accelerometer MCU
@@ -901,6 +988,13 @@ class Runner:
         kinematics lowered something."""
         vm = getattr(self, "machine_velocity", float("inf"))
         am = self.machine_accel
+        if getattr(m, "reach", None) is not None:
+            if m.reach.half <= 0.0:
+                raise self.gcmd.error(
+                    "%s: no room to move at X%.1f Y%.1f Z%.1f (%s)" % (
+                        (m.label,) + tuple(m.center) + (m.reach.why,)))
+            v, a = m.reach.speed(), m.reach.accel()
+            return v, a, v < vm - 1e-6 or a < am - 1e-6
         try:
             th = self.toolhead
             move_cls = sys.modules[type(th).__module__].Move
@@ -937,11 +1031,16 @@ class Runner:
         center = self.center if m.center is None else m.center
         margin = self.cfg["margin"]
         half = float("inf")
-        for i in (0, 1):
-            if abs(m.u[i]) > 1e-9:
-                room = min(center[i] - lo[i], hi[i] - center[i])
-                half = min(half, (room - margin) / abs(m.u[i]))
         ramp = v * v / m.accel
+        if getattr(m, "reach", None) is not None:
+            # the toolhead runs faster than at the centre towards one end
+            half = m.reach.room(v, vlim)
+            ramp *= max(1.0, m.reach.ratio(half) / m.un)
+        else:
+            for i in (0, 1):
+                if abs(m.u[i]) > 1e-9:
+                    room = min(center[i] - lo[i], hi[i] - center[i])
+                    half = min(half, (room - margin) / abs(m.u[i]))
         if MIN_PERIODS_HARD * m.period / v > MAX_CRUISE_TIME:
             return None, (
                 "too slow: %d electrical periods take more than %.0f s at "
@@ -954,6 +1053,14 @@ class Runner:
                 cruise / v < MIN_CRUISE_TIME:
             need = ramp + max(MIN_PERIODS_HARD * m.period,
                               MIN_CRUISE_TIME * v)
+            if getattr(m, "reach", None) is not None:
+                return None, (
+                    "not enough travel on this bed: %.0f mm of motor travel "
+                    "around the centre X%.0f Y%.0f Z%.0f (limited by %s), "
+                    "%.0f mm needed" % (
+                        2.0 * half, center[0], center[1], center[2],
+                        m.reach.why if half >= m.reach.half
+                        else "the toolhead speed", need))
             return None, (
                 "not enough travel on this bed: %.0f mm of motor travel "
                 "around the centre X%.0f Y%.0f (axis limits minus "
@@ -965,7 +1072,10 @@ class Runner:
     def begin(self):
         self.travel_accel = min(5000.0, self.machine_accel)
         self.toolhead.set_max_velocities(None, self.travel_accel, None, 0.0)
-        self.toolhead.manual_move([None, None, self.z], 10.0)
+        # a delta parks at the top of its towers, far from the bed
+        self.toolhead.manual_move(
+            [None, None, self.z],
+            min(self.travel_speed, 100.0) if self.delta else 10.0)
         if self.idex is None:
             self.toolhead.manual_move([float(self.center[0]),
                                        float(self.center[1]), None],
@@ -1021,18 +1131,38 @@ class Runner:
         if first is not None and raising:
             raise first
 
-    def reseed(self, m, start, sgn, span):
-        """Move motor m from start over span (toolhead mm along its
-        direction) and back: more than a whole electrical period, so the
+    def motor_point(self, m, s):
+        """Toolhead position (x, y, z; z None: unchanged) with motor m at
+        s mm from the centre and the other motors where they are there."""
+        if getattr(m, "arc", None) is not None:
+            return [float(x) for x in m.arc.at(s)]
+        p = self.center[:2] + m.u[:2] * s
+        return [float(p[0]), float(p[1]), None]
+
+    def stroke(self, m, s0, s1, v):
+        """Queue the move of motor m from s0 to s1 (motor mm from the
+        centre) at v: one straight move, on a delta the pieces of the
+        arc."""
+        th = self.toolhead
+        if getattr(m, "arc", None) is None:
+            th.manual_move(self.motor_point(m, s1), v * m.un)
+            return
+        orders = [o for o in tuple(self.pc.harmonics) + NOISE_ORDERS
+                  if m.measurable(o, v)]
+        seg = delta.segment(v, m.period, orders)
+        for p, dist, travel in delta.pieces(m.arc, s0, s1, seg):
+            th.manual_move([float(x) for x in p], v * dist / travel)
+
+    def reseed(self, m, s0, sgn, span):
+        """Move motor m from s0 (motor mm from the centre) over span and
+        back: more than a whole electrical period, so the
         driver passes MSCNT 0 and reloads START_SIN / START_SIN90 (after a
         table write the coil currents are off until then).  A dwell at
         each end lets a shaped move reach its endpoint (input shaping
         smooths a short reversing move below its nominal length)."""
-        th, u = self.toolhead, m.u[:2]
-        p = start + u * sgn * span
-        for q in (start, p, start):
-            th.manual_move([float(q[0]), float(q[1]), None],
-                           self.travel_speed)
+        th = self.toolhead
+        for s in (s0, s0 + sgn * span, s0):
+            th.manual_move(self.motor_point(m, s), self.travel_speed)
             th.dwell(SETTLE_TRAVEL)
         th.wait_moves()
         unseeded = getattr(self.pc, "lut_unseeded", None)
@@ -1047,17 +1177,12 @@ class Runner:
                    getattr(self, "last_delta", 0.0) / 2.0)
         if span <= 0:
             return
-        c = self.center[:2]
-        self.reseed(m, c - m.u[:2] * span / 2.0, 1, span)
+        self.reseed(m, -span / 2.0, 1, span)
 
     def cruise(self, m, v, sgn, delta, tag=None):
         """Constant speed cruise of motor m at v (motor mm/s).  tag: what
         the caller measured (kept with the raw data, RAW=1)."""
-        u = m.u[:2]
-        un = m.un
-        c = self.center[:2]
-        s0 = c - u * sgn * delta / 2.0
-        s1 = c + u * sgn * delta / 2.0
+        s0, s1 = -sgn * delta / 2.0, sgn * delta / 2.0
         th = self.toolhead
         self.last_delta = delta
         unseeded = getattr(self.pc, "lut_unseeded", None)
@@ -1066,7 +1191,7 @@ class Runner:
             self.reseed(m, s0, sgn, min(delta, CROSS_PERIODS * m.period))
         # no travel when the toolhead is already there (the previous stroke
         # ended at this start: + and - points measured in turn)
-        th.manual_move([float(s0[0]), float(s0[1]), None], self.travel_speed)
+        th.manual_move(self.motor_point(m, s0), self.travel_speed)
         th.dwell(SETTLE_TRAVEL)
         th.wait_moves()
         tx0 = self.tx_bytes(m)
@@ -1079,8 +1204,8 @@ class Runner:
         try:
             try:
                 th.dwell(SETTLE_PRE)
-                th.set_max_velocities(None, m.accel * un, None, None)
-                th.manual_move([float(s1[0]), float(s1[1]), None], v * un)
+                th.set_max_velocities(None, m.accel * m.un, None, None)
+                self.stroke(m, s0, s1, v)
                 th.dwell(SETTLE_POST)
             finally:
                 client.finish_measurements()
@@ -1110,7 +1235,7 @@ class Runner:
         theta = ref[1] + sign * 2.0 * math.pi * (mcu - ref[0]) / \
             m.st.phases()
         pos = (mcu - mcu[0]) * stepper.get_step_dist()
-        acc = (arr[:, 1] * u[0] + arr[:, 2] * u[1]) / np.linalg.norm(u)
+        acc = arr[:, 1:4] @ np.asarray(m.u, dtype=float) / m.un
         cap = CaptureData(t, acc, theta, pos)
         cap.xyz = arr[:, 1:4]
         cap.cs = cs

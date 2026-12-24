@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+* **Delta printers** (`kinematics: delta`): calibration and verification of
+  the three tower motors. One tower moves while the other two hold still;
+  the toolhead follows the arc that belongs to it, in short straight moves
+  within the limits of the kinematics. `steppers` defaults to `stepper_a,
+  stepper_b, stepper_c` there. Checked on the real Klipper and Kalico
+  kinematics with a simulated accelerometer, not on a machine yet;
+  docs/hardware.md (delta).
+
 ## 0.16.1 (2026-12-18)
 
 * **Clearer console messages:** messages start with `info:` (nothing to

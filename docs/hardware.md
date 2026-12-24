@@ -119,7 +119,7 @@ Recommendations:
 The calibration moves **one motor at a time**: the toolhead travels along
 the direction where only that motor turns. The direction is solved from the
 kinematics, so *linear* kinematics with motors moving in the XY plane
-qualify.
+qualify. A linear delta is measured in its own way, see [delta](#delta).
 
 | Kinematics | Status |
 |---|---|
@@ -131,10 +131,41 @@ qualify.
 | IDEX / dual carriage | **both carriages and the Y motors** in one run (since 0.12): the plugin switches the carriage modes itself, see [IDEX](#idex). Hybrid CoreXY IDEX (generic_cartesian `a = x-y`, `b = u+y`, `y`) tested on one machine. |
 | AWD (stepper_x1, stepper_y1…) | the motors of one belt are a **motor group** (`groups: auto`): calibrated and verified together, every probe on all of them at once, the same correction on each. List every motor in `steppers`. Tested on one machine: Phoenix MINI, three two-motor belts (a0+a1, b0+b1, y0+y1, partly with opposite `dir_pin` senses). With [motors_sync](https://github.com/MRX8024/motors-sync) put `SYNC_MOTORS RESTORE_SYNC=1` in the homing macro, see [troubleshooting](troubleshooting.md). See [AWD](#awd) below. |
 | CoreXZ, hybrid_corexz | **not possible**: the motors move Z, so the calibration cannot isolate them in XY |
-| delta, deltesian, rotary_delta, polar, winch | **not possible** (non-linear) |
+| delta | checked offline on the real Klipper and Kalico kinematics with a simulated accelerometer (`tests/run_delta.sh`), untested on a machine, see [delta](#delta) |
+| deltesian, rotary_delta, polar, winch | **not possible** (non-linear) |
 
-Z motors and extruders are not corrected. They rarely move fast enough for
+Z motors (other than the towers of a delta) and extruders are not corrected. They rarely move fast enough for
 the error to matter.
+
+### Delta
+
+All three tower motors are corrected: `steppers` defaults to `stepper_a,
+stepper_b, stepper_c`. The correction works on each motor's own position,
+so it is the same as on any other printer. Only the measuring moves differ.
+
+* **One tower moves, the other two hold still.** The toolhead then follows
+  an arc towards and away from that tower and up and down with it (at the
+  centre of a typical 300 mm delta 1.24 mm sideways and 0.33 mm in Z per mm
+  of the carriage). The arc is sent as short straight moves (0.1 mm of
+  carriage travel or more, at most 500 per second), whose length keeps
+  their rhythm away from the measured harmonics. They are normal toolhead
+  moves: the limits of the kinematics and the input shaper apply.
+* **Height.** The arc dips below the height at its centre (about 11 mm on
+  a 300 mm delta). It keeps 10 mm above the bed: without `Z_HEIGHT` or
+  `calibration_z_height` the plugin takes the Z of the `[resonance_tester]`
+  probe point (or 20) and raises it where needed. A lower height set by hand
+  shortens the strokes.
+* **Bed.** The strokes stay `calibration_margin` inside `print_radius` and
+  below the height where the build volume narrows.
+* **Speed and acceleration.** `max_z_velocity` and `max_z_accel` apply,
+  since the strokes also move Z; a low `max_z_accel` leaves less travel at
+  the measuring speed, and the fastest points may be skipped. The toolhead
+  runs up to about 1.4x the motor speed: the default `calibration_max_speed`
+  of 250 mm/s allows motor speeds of about 180 mm/s.
+* **Accelerometer** on the effector, with a correct `axes_map` in all three
+  directions: the strokes are read along their direction in X, Y and Z.
+* **Not for a delta:** `JOINT=1` and `VERIFY MOVES=1`. Every tower motor
+  turns alone, so neither is needed.
 
 ### IDEX
 

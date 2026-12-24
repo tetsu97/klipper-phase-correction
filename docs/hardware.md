@@ -131,7 +131,7 @@ qualify. A linear delta is measured in its own way, see [delta](#delta).
 | IDEX / dual carriage | **both carriages and the Y motors** in one run (since 0.12): the plugin switches the carriage modes itself, see [IDEX](#idex). Hybrid CoreXY IDEX (generic_cartesian `a = x-y`, `b = u+y`, `y`) tested on one machine. |
 | AWD (stepper_x1, stepper_y1…) | the motors of one belt are a **motor group** (`groups: auto`): calibrated and verified together, every probe on all of them at once, the same correction on each. List every motor in `steppers`. Tested on one machine: Phoenix MINI, three two-motor belts (a0+a1, b0+b1, y0+y1, partly with opposite `dir_pin` senses). With [motors_sync](https://github.com/MRX8024/motors-sync) put `SYNC_MOTORS RESTORE_SYNC=1` in the homing macro, see [troubleshooting](troubleshooting.md). See [AWD](#awd) below. |
 | CoreXZ, hybrid_corexz | **not possible**: the motors move Z, so the calibration cannot isolate them in XY |
-| delta | checked offline on the real Klipper and Kalico kinematics with a simulated accelerometer (`tests/run_delta.sh`), untested on a machine, see [delta](#delta) |
+| delta | **tested** on one printer (V400, Kalico, [results](results.md#v400-delta-24-dec-2026)). Mainline Klipper: checked offline on its real kinematics with a simulated accelerometer (`tests/run_delta.sh`), untested on a printer. See [delta](#delta) |
 | deltesian, rotary_delta, polar, winch | **not possible** (non-linear) |
 
 Z motors (other than the towers of a delta) and extruders are not corrected. They rarely move fast enough for
@@ -161,7 +161,9 @@ so it is the same as on any other printer. Only the measuring moves differ.
   since the strokes also move Z; a low `max_z_accel` leaves less travel at
   the measuring speed, and the fastest points may be skipped. The toolhead
   runs up to about 1.4x the motor speed: the default `calibration_max_speed`
-  of 250 mm/s allows motor speeds of about 180 mm/s.
+  of 250 mm/s allows motor speeds of about 180 mm/s. Raise it (or pass
+  `MAX_SPEED=400`) to measure faster ones; on the tested printer that gave
+  the points up to 284 mm/s.
 * **Accelerometer** on the effector, with a correct `axes_map` in all three
   directions: the strokes are read along their direction in X, Y and Z.
 * **Not for a delta:** `JOINT=1` and `VERIFY MOVES=1`. Every tower motor

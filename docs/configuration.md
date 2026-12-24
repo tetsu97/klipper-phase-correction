@@ -297,7 +297,7 @@ accel_chip: adxl345
 probe_points: 150, 150, 20
 ```
 
-## Example: delta (untested on a machine)
+## Example: delta (tested)
 
 ```ini
 [phase_correction]

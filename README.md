@@ -165,7 +165,7 @@ each one.
 |---|---|---|
 | Firmware | Kalico v2026.11+ or Klipper v0.14+ | Kalico and Klipper **tested** on printers |
 | X/Y drivers | Trinamic with SPI or UART register access | TMC5160 **tested**; TMC2209 and TMC2240 tested by users; TMC2130/2160/5262/2208/2224/2225/2660 expected to work |
-| Kinematics | cartesian, CoreXY, hybrid CoreXY, delta | CoreXY and hybrid CoreXY IDEX (with AWD) **tested**; cartesian expected to work; [delta](docs/hardware.md#delta) checked in simulation |
+| Kinematics | cartesian, CoreXY, hybrid CoreXY, delta | CoreXY and hybrid CoreXY IDEX (with AWD) **tested**; cartesian expected to work; [delta](docs/hardware.md#delta) **tested** on one printer (Kalico) |
 | Accelerometer | anything that works with `SHAPER_CALIBRATE` | ADXL345 **tested**; LIS2DW, MPU-xxxx, Beacon expected to work |
 
 **Not possible:** drivers without register access (A4988, DRV8825, external drivers wired
@@ -288,7 +288,7 @@ token). What to attach for an error: [reporting a problem](docs/troubleshooting.
 - more TMC2209 / TMC2240 (UART) printers
 - mainline Klipper on CoreXY printers
 - cartesian and bed-slinger printers
-- delta printers
+- more delta printers, also on mainline Klipper
 - other accelerometers (LIS2DW, MPU-xxxx, Beacon)
 - print comparisons (`tools/vfa_test.py`, [tools](docs/tools.md))
 

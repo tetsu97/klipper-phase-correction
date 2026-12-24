@@ -239,6 +239,28 @@ formula (the same as for the Trident above).
   1.9 → 1.8 µm): the calibration reported a weak response of H1/H2 there,
   so the tables at the lowest speed are less certain.
 
+## V400 (delta), 24 Dec 2026
+
+The first delta: a V400 with a 300 mm round bed, 345 mm arms, LDO
+42STH48-2504AC motors (1.8°, 0.81 mm electrical period), TMC5160 at 32
+microsteps with interpolation, 1.8 A with autotune, and an ADXL345 on the
+effector; Kalico v2026.12.00. Verified after a calibration: ON/OFF pairs, 3
+repeats, 15–280 mm/s motor speed with `MAX_SPEED=400`, one tower at a time
+near the centre of the bed.
+
+| | motor vibration removed | average | per speed (weakest … best) | all vibration ≥20 Hz |
+|---|---|---|---|---|
+| tower A (`stepper_a`) | **−88 %** | 2.19 → 0.25 µm | −43 % (280 mm/s) … −97 % | −38 % |
+| tower B (`stepper_b`) | **−87 %** | 1.54 → 0.21 µm | −15 % (280 mm/s) … −94 % | −30 % |
+| tower C (`stepper_c`) | **−88 %** | 1.08 → 0.13 µm | −73 % (15 mm/s) … −93 % | −21 % |
+
+* From 30 to 121 mm/s every tower improves by 84–97 %.
+* Without the correction the vibration is largest at the lowest speeds:
+  tower A 7.4 µm at 15 mm/s (0.8 µm with it) and 2.6 µm at 30 mm/s (0.5 µm).
+* At 280 mm/s there is little to remove (0.06–0.13 µm without the
+  correction), which is why the percentages there are small.
+* CoolStep was on, which the plugin advises against. No print comparison yet.
+
 ## Repeatability
 
 Voron Trident:
@@ -258,8 +280,9 @@ driver settings ([when to recalibrate](calibration.md#when-to-recalibrate)).
 
 ## Test coverage
 
-* **Kalico:** tested on two real printers (the Voron Trident on
-  v2026.11.00 and the Voron 2.4 on v2026.12.00, above) and offline.
+* **Kalico:** tested on three real printers (the Voron Trident on
+  v2026.11.00, the Voron 2.4 and the V400 delta on v2026.12.00, above) and
+  offline.
 * **Klipper:** tested on a printer (Phoenix MINI, hybrid CoreXY IDEX with
   AWD, Klipper v0.14.0-8: verification with 3 repeats, motor harmonics
   a0+a1 −89 %, b0+b1 −91 %, y0+y1 −86 %; the report is not in this

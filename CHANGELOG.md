@@ -6,9 +6,10 @@
   the three tower motors. One tower moves while the other two hold still;
   the toolhead follows the arc that belongs to it, in short straight moves
   within the limits of the kinematics. `steppers` defaults to `stepper_a,
-  stepper_b, stepper_c` there. Checked on the real Klipper and Kalico
-  kinematics with a simulated accelerometer, not on a machine yet;
-  docs/hardware.md (delta).
+  stepper_b, stepper_c` there. Tested on one printer (V400,
+  Kalico): 87-88 % of the motor vibration removed on every tower
+  (docs/results.md). On mainline Klipper only checked with its real
+  kinematics and a simulated accelerometer; docs/hardware.md (delta).
 
 ## 0.16.1 (2026-12-18)
 

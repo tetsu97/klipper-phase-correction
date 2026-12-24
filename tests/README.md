@@ -125,5 +125,7 @@ in `/tmp/pc-delta`). `delta_sim.py` rebuilds the nozzle position from the
 generated steps, adds a known motor error to every tower and reports the
 acceleration as an accelerometer would. The errors must come back (3 um at
 a tower is about 3.9 um at the nozzle) and be gone in the verification.
+The measurement on a real delta (Kalico) is in
+[results](../docs/results.md#v400-delta-24-dec-2026).
 `CAL=` and `VER=` replace the commands, e.g. `CAL="PHASE_CORRECTION_CALIBRATE
 SPEEDS=60"`.

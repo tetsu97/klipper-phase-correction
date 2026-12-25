@@ -455,7 +455,10 @@ class Verification(Runner):
         speed: the median tx_bytes of a stroke with it minus without it,
         over the stroke's cruise time, summed over the measured motors on
         that MCU.  {mcu: {kind, budget_kBs, speeds, kBs, warn_from}}"""
-        ref = self.arms[0]
+        # Only the off/on pair estimates what enabling correction costs.
+        # Reordering the arms or adding a control must not change this.
+        if "off" not in self.arms or "on" not in self.arms:
+            return {}
         per_mcu, mcus = {}, {}
         for name in self.leaders:
             try:
@@ -469,11 +472,11 @@ class Verification(Runner):
                 tx = {}
                 for r in rows:
                     if r["stepper"] == name and r["speed"] == v and \
+                            r["arm"] in ("off", "on") and \
                             r.get("tx_bytes") is not None:
-                        tx.setdefault(r["arm"] == ref, []).append(
-                            r["tx_bytes"])
-                if True in tx and False in tx and delta > 0:
-                    extra = float(np.median(tx[False]) - np.median(tx[True]))
+                        tx.setdefault(r["arm"], []).append(r["tx_bytes"])
+                if "off" in tx and "on" in tx and delta > 0:
+                    extra = float(np.median(tx["on"]) - np.median(tx["off"]))
                     rates[v] = max(0.0, extra) / (delta / v) / 1000.0
             if rates:
                 per_mcu.setdefault(mcu_name, []).append(rates)

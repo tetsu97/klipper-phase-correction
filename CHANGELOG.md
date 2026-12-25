@@ -2,17 +2,21 @@
 
 ## Unreleased
 
+* **Delta printers** (`kinematics: delta`) can now calibrate and verify all
+  three tower motors. Each stroke follows the arc of one tower using short
+  linear moves. The default steppers are `stepper_a`, `stepper_b` and
+  `stepper_c`. Measurements require `square_corner_velocity > 0`.
+  On a V400 running Kalico, the contributor measured 83–89% less motor
+  vibration across the three towers. Mainline Klipper was checked offline
+  with its real kinematics and a simulated accelerometer.
+  See [Delta](docs/hardware.md#delta) and [V400 results](docs/results.md#v400-delta-24-dec-2026).
+* VERIFY now estimates extra MCU traffic from OFF and ON only. Changing
+  their order or adding a control such as ZERO no longer hides warnings.
+  Without both OFF and ON, the report omits the estimate.
+* The experimental TMC5160 DIRECT_TEST now attempts to restore motion
+  limits even if restoring the correction state fails.
 * Reject non-finite motion parameters and VERIFY sweeps that round to zero
   or duplicate speeds. Keep panel settings fixed through measurement setup.
-
-* **Delta printers** (`kinematics: delta`): calibration and verification of
-  the three tower motors. One tower drives each measuring stroke.
-  The toolhead follows the arc that belongs to it, in short straight moves
-  within the limits of the kinematics. `steppers` defaults to `stepper_a,
-  stepper_b, stepper_c` there. Tested on one printer (V400,
-  Kalico): 83-89 % of the motor vibration removed on every tower
-  (docs/results.md). On mainline Klipper only checked with its real
-  kinematics and a simulated accelerometer; docs/hardware.md (delta).
 
 ## 0.16.1 (2026-12-18)
 

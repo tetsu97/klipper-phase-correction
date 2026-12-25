@@ -340,8 +340,10 @@ class DirectTest(Runner):
                         "SET_TMC_CURRENT STEPPER=%s CURRENT=%.4f "
                         "HOLDCURRENT=%.4f" % (self.name, run0, hold0))
                 finally:
-                    pc.set_enabled(was_enabled)
-                    self.end()
+                    try:
+                        pc.set_enabled(was_enabled)
+                    finally:
+                        self.end()
         out["time"] = time.strftime("%Y-%m-%d %H:%M:%S")
         path = self.write_json("direct", out)
         self.info("direct mode test done, report %s - home again (G28) "

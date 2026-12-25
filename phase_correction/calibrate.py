@@ -405,7 +405,7 @@ class Calibration(Runner):
         # probes
         dirs, chosen = {}, {}
         if self.axes3d:
-            along = [m.u[0], m.u[1], 0.0]
+            along = [float(x) for x in m.u]
             for h in fit:
                 A = np.array([[1.0, x] for x in probes[h]], dtype=complex)
                 (dv, Gv), *_ = np.linalg.lstsq(

@@ -117,6 +117,26 @@ if [ $FAILED -eq 0 ]; then
     for tree in "$CACHE/klipper" "$CACHE/kalico"; do
         "$PY" "$T/history_probe.py" --check "$tree" || FAILED=1
     done
+    echo "== delta calibration and verification at 60 mm/s"
+    for tree in "$CACHE/klipper" "$CACHE/kalico"; do
+        log="$CACHE/work/delta-$(basename "$tree").log"
+        if ! A="$tree" W="$CACHE/work" PY="$PY" \
+            CAL="PHASE_CORRECTION_CALIBRATE SPEEDS=60" \
+            VER="PHASE_CORRECTION_VERIFY SPEEDS=60" \
+            "$T/run_delta.sh" > "$log" 2>&1; then
+            tail -30 "$log"
+            FAILED=1
+            continue
+        fi
+        grep -E 'motor vibration -|DELTA_SIM cruise' "$log"
+        # Known synthetic error. Require at least 90% reduction per tower.
+        for tower in a b c; do
+            if ! grep -qE "stepper_$tower: motor vibration -(9[0-9]|100)%" "$log"; then
+                echo "FAIL $(basename "$tree") delta tower $tower"
+                FAILED=1
+            fi
+        done
+    done
 fi
 
 RES=$([ $FAILED -eq 0 ] && echo OK || echo FAIL)

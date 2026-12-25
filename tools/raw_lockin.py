@@ -7,6 +7,7 @@ written with RAW=1 or keep_raw: True).
 For every stroke: the motor harmonics in the cruise part (lock-in on the
 motor's electrical angle, the same method as the plugin) as displacement in
 um, along the motor's direction, plus the axes check (along / across / Z).
+On a delta the Z column is normal to the along and across directions.
 Strokes are grouped by stepper, speed and the caller's tag (verify: arm;
 calibration: probe corrections; live: state).  Needs numpy.
 """
@@ -75,10 +76,14 @@ def analyse(c, d, harmonics):
         return None
     th = d["theta"][idx]
     acc = d["acc"][idx].astype(float)
-    e = np.array(c["u"][:2], dtype=float)
+    # Match measure.axes_lockin, including delta tower motion in Z.
+    # Older captures can contain just the two planar components.
+    e = np.zeros(3)
+    e[:len(c["u"])] = c["u"]
     e /= np.linalg.norm(e)
-    dirs = {"along": acc[:, 0] * e[0] + acc[:, 1] * e[1],
-            "across": -acc[:, 0] * e[1] + acc[:, 1] * e[0], "z": acc[:, 2]}
+    side = np.array([-e[1], e[0], 0.0]) / math.hypot(e[0], e[1])
+    dirs = {"along": acc @ e, "across": acc @ side,
+            "z": acc @ np.cross(e, side)}
     fmax = FMAX_FRACTION * fs
     hs = [h for h in harmonics if h * v / period <= fmax]
     out = {"fs": fs, "samples": len(idx)}

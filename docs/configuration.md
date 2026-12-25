@@ -7,7 +7,8 @@ the hardware.
 [phase_correction]
 steppers: stepper_x, stepper_y
 #   Motion steppers to correct. Each needs a Trinamic driver with register
-#   access. Default: stepper_x, stepper_y
+#   access. Default: stepper_x, stepper_y (kinematics: delta: stepper_a,
+#   stepper_b, stepper_c)
 
 #groups: auto
 #   Motor groups: motors that always turn together (AWD: stepper_x and
@@ -295,6 +296,19 @@ steppers: stepper_x, stepper_y
 accel_chip: adxl345
 probe_points: 150, 150, 20
 ```
+
+## Example: delta (tested)
+
+```ini
+[phase_correction]
+steppers: stepper_a, stepper_b, stepper_c
+
+[resonance_tester]
+accel_chip: adxl345
+probe_points: 0, 0, 50
+```
+
+What differs on a delta: [supported hardware](hardware.md#delta).
 
 ## Example: bed-slinger (cartesian, untested)
 

@@ -113,6 +113,10 @@ class DirectTest(Runner):
         m = self.motors[self.name]
         steps = counts * self.st.phases() / 1024.0 / self.st.dir_sign()
         mm = steps * self.st.stepper.get_step_dist()
+        if m.arc is not None:         # delta: along the arc, from the centre
+            self.at_mm = getattr(self, "at_mm", 0.0) + mm
+            self.toolhead.manual_move(self.motor_point(m, self.at_mm), speed)
+            return mm
         pos = self.toolhead.get_position()
         self.toolhead.manual_move([pos[0] + m.u[0] * mm, pos[1] + m.u[1] * mm,
                                    None], speed)

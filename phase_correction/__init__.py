@@ -47,9 +47,12 @@ class PhaseCorrection:
     def __init__(self, config):
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
-        self.names = [n.strip() for n in
-                      config.get("steppers", "stepper_x, stepper_y").split(",")
-                      if n.strip()]
+        self.kinematics_name = config.getsection("printer").get(
+            "kinematics", None, note_valid=False)
+        self.names = [n.strip() for n in config.get(
+            "steppers", "stepper_a, stepper_b, stepper_c"
+            if self.kinematics_name == "delta"
+            else "stepper_x, stepper_y").split(",") if n.strip()]
         if not self.names or len(set(self.names)) != len(self.names):
             raise config.error("phase_correction: steppers must be a list of "
                                "distinct stepper names")
@@ -219,8 +222,6 @@ class PhaseCorrection:
         self._accel_chips = []        # filled at connect
         self._motor_axes = {}         # stepper -> "x" / "y" / "xy" (ready)
         self.apply_settings()
-        self.kinematics_name = config.getsection("printer").get(
-            "kinematics", None, note_valid=False)
         self.enabled = False          # user state
         self.user_choice = None       # last ENABLE/DISABLE (auto-enable
                                       # never overrides it)
@@ -511,8 +512,10 @@ class PhaseCorrection:
         for n in self.names:
             if not self.is_leader(n):
                 continue        # a group is measured with its leader's chip
-            axis = self._motor_axes.get(n) or ("xy" if "corexy" in str(
-                self.kinematics_name) else n[-1:] if n[-1:] in "xy" else "x")
+            xy = ("corexy" in str(self.kinematics_name)
+                  or self.kinematics_name == "delta")
+            axis = self._motor_axes.get(n) or (
+                "xy" if xy else n[-1:] if n[-1:] in "xy" else "x")
             chip, source = self.accel_for(n, axis)
             out[n] = {"chip": chip, "source": source,
                       "found": chip in self._accel_chips}
@@ -2110,7 +2113,8 @@ class PhaseCorrection:
         except Exception:
             vmax = None
         lim = min(ss.get("max_speed") or 250.0, vmax or 1e9)
-        guess = 0.7071 if "corexy" in str(self.kinematics_name) else 1.0
+        guess = 0.7071 if "corexy" in str(self.kinematics_name) else \
+            1.3 if self.kinematics_name == "delta" else 1.0
         out = {"motors": [" + ".join(self.group_of(n))
                           for n in self.names if self.is_leader(n)],
                "kinematics": self.kinematics_name}
@@ -2308,7 +2312,13 @@ class PhaseCorrection:
                           "profile (moves the printer, ~1 h): [PAIRS=2] "
                           "[WARMUP=1] [ESTIMATE=1] [MAX_SPEED=200] ...")
 
+    _DELTA_COMPARISON = (
+        "Shake&Tune and Wobblescope comparisons need planar motor "
+        "directions. Use PHASE_CORRECTION_VERIFY on a delta.")
+
     def cmd_SHAKETUNE(self, gcmd):
+        if self.kinematics_name == "delta":
+            raise gcmd.error(self._DELTA_COMPARISON)
         self._measure(gcmd, "shaketune", "ShakeTuneComparison")
 
     cmd_WOBBLESCOPE_help = ("OFF/ON comparison with Wobblescope's vibrations "
@@ -2317,6 +2327,8 @@ class PhaseCorrection:
                             "[ANGULAR_STEP=0|45|22.5|15] [CHIP=] [ESTIMATE=1] ...")
 
     def cmd_WOBBLESCOPE(self, gcmd):
+        if self.kinematics_name == "delta":
+            raise gcmd.error(self._DELTA_COMPARISON)
         # not _measure(): the command returns while the comparison runs
         # (Wobblescope moves the printer through the G-code queue); the
         # worker sets last_run when it ends
@@ -2336,6 +2348,9 @@ class PhaseCorrection:
         """{"shaketune"|"wobblescope": {"ok", "why", ...}}; quick, moves
         nothing (Wobblescope: one local HTTP request)."""
         from . import shaketune, wobblescope
+        if self.kinematics_name == "delta":
+            return {k: {"ok": False, "why": self._DELTA_COMPARISON}
+                    for k in ("shaketune", "wobblescope")}
         why = shaketune.unavailable(self.printer)
         return {"shaketune": {"ok": why is None, "why": why},
                 "wobblescope": wobblescope.probe(
@@ -2941,7 +2956,7 @@ class PhaseCorrection:
                 u = motor_vector(kin, n, center)
             except ValueError:
                 continue
-            out[n] = round(float(sum(x * x for x in u[:2]) ** 0.5), 4)
+            out[n] = round(float(sum(x * x for x in u) ** 0.5), 4)
         return out
 
 

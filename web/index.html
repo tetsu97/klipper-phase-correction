@@ -2579,7 +2579,7 @@ const SET_FIELDS = {
   calibration_margin: { label: "Margin to the axis limits", unit: "mm", step: 1, min: 0, hint: "The strokes keep this distance from the axis limits." },
   calibration_center: { label: "Centre X, Y", unit: "mm", auto: "[resonance_tester] probe point, else the middle of the bed",
     hint: "Where the strokes cross; the middle of the free bed area." },
-  calibration_z_height: { label: "Z height", unit: "mm", step: 1, min: 0, auto: "[resonance_tester] probe point Z, else 20",
+  calibration_z_height: { label: "Z height", unit: "mm", step: 1, min: 0, auto: "[resonance_tester] probe point Z, else 20; higher on a delta where the strokes need it",
     hint: "Z during the measurements." },
   calibration_model: { label: "Calibration model", options: ["table", "static"],
     hint: "table: one point per speed (recommended). static: H1/H2 constant per direction." },
@@ -2950,7 +2950,7 @@ async function calForm(f, af) {
   const motors = ch ? ch.motors : [];
   const maxPoints = Number(s.max_points) || 15, sps = s.sec_per_speed || {}, sec = sps.calibration || 30;
   const lim = Math.min(Number(s.max_speed) || 250, (S.status.toolhead || {}).max_velocity || Infinity);
-  const guess = s.kinematics === "corexy" ? Math.SQRT1_2 : 1;
+  const guess = s.kinematics === "corexy" ? Math.SQRT1_2 : s.kinematics === "delta" ? 1.3 : 1;
   // per motor: { why } it cannot be added to, or its merge target with
   // the calibrated speeds (plan) and the speeds to add
   const tg = {};
@@ -3058,7 +3058,7 @@ function spInfo(type) {
   const hwDef = (first[type] || def).slice().sort((a, b) => a - b);   // "automatic" for this motor
   // toolhead speed per motor speed of each motor running alone (from the
   // plugin's kinematics solution); none without numpy: CoreXY guess, else 1
-  const guess = s.kinematics === "corexy" ? Math.SQRT1_2 : 1;
+  const guess = s.kinematics === "corexy" ? Math.SQRT1_2 : s.kinematics === "delta" ? 1.3 : 1;
   const un = names.length ? names.map(n => d[n].un || guess) : [guess];
   const sec = (s.sec_per_speed || {})[type] || (type === "verify" ? 25 : 30);
   return { def, hwDef, configured: !!s[type], max: s.max_speed || 250, maxPoints: s.max_points || 15,
@@ -3536,7 +3536,7 @@ function guidePlan() {
   return `<div class="tiles" style="margin-bottom:12px">${tiles.join("")}</div>
     <div class="card"><ul class="hiw-txt" style="margin:0;padding-left:18px;line-height:1.55;font-size:13px">
       <li><b>Z moves to the calibration height</b> first, then the toolhead goes to the bed centre.</li>
-      <li><b>One motor${Object.keys(p.groups || {}).length ? " (or motor group)" : ""} at a time</b>, the toolhead runs fast strokes back and forth through the centre, as long as the bed allows, while the accelerometer records${diag ? `. On ${esc(kin)} one motor alone moves the toolhead ${kin === "corexy" ? "diagonally" : "along its own direction"}` : ""}.</li>
+      <li><b>One motor${Object.keys(p.groups || {}).length ? " (or motor group)" : ""} at a time</b>, the toolhead runs fast strokes back and forth through the centre, as long as the bed allows, while the accelerometer records${diag ? `. On ${esc(kin)} one motor alone moves the toolhead ${kin === "corexy" ? "diagonally" : "along its own direction"}` : kin === "delta" ? ". On a delta one tower drives the stroke. The toolhead follows an arc towards and away from that tower, up and down with it" : ""}.</li>
       <li>It goes through the speeds above, about ${fmt(sec, 0)} s per speed and motor. It is loud at the top speeds; that is normal.</li>
       <li>It can be stopped after the current point (<i>Stop</i> in the run card); the previous profile then stays. <i>Emergency stop</i> shuts Klipper down at once.</li>
       <li>At the end the <b>profile is saved and the correction switched on</b>. The Calibrate dialog offers <i>Verify afterwards</i> in the same run.</li></ul>

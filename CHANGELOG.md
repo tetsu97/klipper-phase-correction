@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0-beta.1 (2026-12-25)
 
 * **Delta printers** (`kinematics: delta`) can now calibrate and verify all
   three tower motors. Each stroke follows the arc of one tower using short

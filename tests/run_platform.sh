@@ -78,10 +78,25 @@ CFG
 # PC_EXTRA: more [phase_correction] options, e.g. "link_budget: 8000" (the
 # link guard then changes the tolerance in batch mode too)
 [ -n "${PC_EXTRA:-}" ] && printf "%s\n" "$PC_EXTRA" >> $W/plug.cfg
-complete() { # a complete file ends with the motor-off commands sent at exit
-  # (enable pins / driver toff), a truncated one in the middle of queue_step
-  ( cd $A && $PY -m klippy.parsedump $D $1 2>/dev/null ) | tail -1 | \
-      grep -qE "queue_digital_out|spi_send|tmcuart_send"
+complete() {
+  # Driver SPI traffic also occurs mid-move. For the standard fixture
+  # require both active-low XY enables to go high after the last step.
+  # Custom configurations may have other pins or no digital enables.
+  local dump=$W/last.dump
+  ( cd "$A" && "$PY" -m klippy.parsedump "$D" "$1" ) > "$dump" || return 1
+  if [ -n "${BATCH_CFG:-}" ] || [ "${HP:-0}" = 1 ] ||
+     [[ $2 != stock_* && $2 != skp_* && $2 != is_* && $2 != dis_* ]]; then
+    tail -1 "$dump" | grep -qE "queue_digital_out|spi_send|tmcuart_send"
+    return
+  fi
+  awk '
+    $1 == "config_digital_out" && $3 == "pin=PC14" { x = $2 }
+    $1 == "config_digital_out" && $3 == "pin=PE4" { y = $2 }
+    $1 == "queue_step" { moved = 1; offx = offy = 0 }
+    $1 == "queue_digital_out" && $2 == x { offx = ($4 == "on_ticks=1") }
+    $1 == "queue_digital_out" && $2 == y { offy = ($4 == "on_ticks=1") }
+    END { exit !(moved && offx && offy) }
+  ' "$dump"
 }
 run() { # klippy_dir gcode out [cfg]
   # Klipper's batch mode can exit before a large serial output file is fully
@@ -97,7 +112,7 @@ run() { # klippy_dir gcode out [cfg]
       grep -m3 -E "Invalid sequence|stepcompress o=|Internal error" $W/$3.log
       FAILED=1; return
     fi
-    complete $W/$3.serial && return
+    complete "$W/$3.serial" "$3" && return
     echo "note: $3 output truncated by batch mode, retry $try"
   done
   # home/res only check each run on its own (steps in order): the missing

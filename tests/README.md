@@ -72,13 +72,15 @@ HP=1 DICT=~/hp.dict A=~/kalico-be B=~/kalico-be tests/run_platform.sh
 `src/stepper.c`: `shift` fractional bits, `add2`). It also checks that the
 corrected steps stay in order (`min_intervals`).
 
-Klipper's batch mode occasionally exits before a large serial output file is
-completely written; the dense step stream of the corrected steppers (~85k
-messages) makes this more likely. The run then misses its last moves, which
-looks like lost steps. It is a race in batch mode only: the same run repeated
-is complete, and on a real printer the MCU flow control is different.
-`run_platform.sh` detects a truncated file (the motor-off commands sent at
-exit are missing) and retries. The test G-code also ends with a 3 s dwell.
+In batch mode Klipper can disconnect before the serial writer finishes.
+Missing the last moves looks like lost steps. For file input and output
+only, `batch_klippy.py` waits up to two seconds at disconnect for both
+serial queue byte counters to reach zero. A timeout fails the test.
+This does not change the firmware checkout or the plugin. As a second
+check, `run_platform.sh` requires both XY motor-off commands after the
+last step in the standard stock/skp/is/dis fixtures. SPI traffic alone
+also occurs mid-move. Custom configs, HP and other tests retain the
+last-command heuristic.
 
 Record: before the plugin, the private firmware-fork prototype was the
 reference; on 2026-11-30 the plugin's step streams matched it exactly in

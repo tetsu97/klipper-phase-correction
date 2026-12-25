@@ -103,8 +103,9 @@ run() { # klippy_dir gcode out [cfg]
   # written (a race in batch mode only); detect that and retry.
   local cfg=${4:-$W/plug.cfg}
   for try in 1 2 3 4 5; do
-    ( cd $1 && $PY klippy/klippy.py $cfg -i $2 -o $W/$3.serial -d $D -l $W/$3.log >/dev/null 2>&1 )
-    local rc=$?; [ $rc -ne 0 ] && { echo "FAIL $3 rc=$rc"; tail -20 $W/$3.log; FAILED=1; return; }
+    ( cd "$1" && "$PY" "$T/batch_klippy.py" "$cfg" -i "$2" -o "$W/$3.serial" \
+        -d "$D" -l "$W/$3.log" >"$W/$3.console" 2>&1 )
+    local rc=$?; [ $rc -ne 0 ] && { echo "FAIL $3 rc=$rc"; tail -n 20 "$W/$3.console" "$W/$3.log"; FAILED=1; return; }
     # a step compression error (issue #9) shuts klippy down without a
     # non-zero exit in batch mode
     if grep -qE "Invalid sequence|stepcompress o=|Internal error" $W/$3.log; then

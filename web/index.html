@@ -476,7 +476,9 @@ async function initKlippy() {
       S.error = "Klipper has no [phase_correction] section."; render(); return;
     }
     const r = await rpc("printer.objects.subscribe", { objects: {
-      phase_correction: null, print_stats: ["state"], toolhead: ["homed_axes", "max_velocity", "axis_minimum", "axis_maximum"],
+      phase_correction: null, print_stats: ["state"],
+      ...(list.objects.includes("pause_resume") ? { pause_resume: ["is_paused"] } : {}),
+      toolhead: ["homed_axes", "max_velocity", "axis_minimum", "axis_maximum"],
       idle_timeout: ["state"] } });
     S.status = r.status;
     await refreshFiles();
@@ -569,7 +571,7 @@ function onStatus(force) {
     S.lastReport = p.last_report;
   }
   const key = JSON.stringify([p.enabled, !!p.progress, p.profile_ok, p.broken, p.saved, p.active,
-    p.profile_problems, p.profile_notes, p.profile_error, p.forced, (S.status.print_stats || {}).state, (S.status.toolhead || {}).homed_axes,
+    p.profile_problems, p.profile_notes, p.profile_error, p.forced, printBlock(), (S.status.toolhead || {}).homed_axes,
     p.last_run, p.previous, p.tables_id, p.sources, p.checks, p.stuck, p.reversed, p.trim,
     Object.entries(p.link || {}).map(([n, l]) => [n, l.error_us, l.failed, l.holding, l.stats]),
     S.tab === "settings" ? [p.settings, p.speeds] : 0]);
@@ -976,18 +978,26 @@ function measBlock(p) {
   return ck.numpy === false ? "numpy is missing in Klipper's Python environment"
     : ck.accelerometer === false ? "No accelerometer in the configuration" : "";
 }
+// Match PhaseCorrection._print_block, including on older plugin versions.
+function printBlock() {
+  const state = (S.status.print_stats || {}).state;
+  if (state === "printing" || state === "paused")
+    return `Klipper reports an active job (print_stats.state=${state}). Finish or cancel the print first.`;
+  if ((S.status.pause_resume || {}).is_paused)
+    return "Klipper has a pause set (pause_resume.is_paused=True). Only use CLEAR_PAUSE if no print is running or paused on the printer or an external host.";
+  return "";
+}
 function runState() {
-  const p = pc(), st = (S.status.print_stats || {}).state;
-  const busy = !!p.progress, printing = st === "printing" || st === "paused";
+  const p = pc(), busy = !!p.progress, printReason = printBlock();
   const ha = (S.status.toolhead || {}).homed_axes || "";
   const homed = ["x", "y", "z"].every(a => ha.includes(a));
   const ok = S.connected && S.klippyReady && !S.error && !p.broken;
   const meas = ok ? measBlock(p) : "";
-  const why = !ok ? "Printer not ready" : busy ? "A measurement is running" : printing ? "Printer is printing" : meas || (!homed ? "Home all axes (G28) first" : "");
+  const why = !ok ? "Printer not ready" : busy ? "A measurement is running" : printReason || meas || (!homed ? "Home all axes (G28) first" : "");
   // every motor has a readable verification newer than its calibration and
   // the saved profile (worked out by fillOverview from the reports)
   const verified = !!S.verified;
-  return { p, busy, printing, homed, ok, meas, why, verified };
+  return { p, busy, printing: !!printReason, printReason, homed, ok, meas, why, verified };
 }
 // minutes of a run with the printer's current settings
 function estMin(type) {
@@ -1002,7 +1012,7 @@ function buttons() {
   bl.disabled = !!why;
   bt.textContent = p.enabled ? "Disable" : "Enable";
   bt.disabled = !ok || busy || printing || (!p.enabled && !p.saved);
-  bt.title = printing ? "Not while printing (it would pause the print)" : !p.enabled && !p.saved ? "Calibrate first" : p.enabled ? "Switch the correction off until the next restart" : "Switch the correction on";
+  bt.title = printing ? why : !p.enabled && !p.saved ? "Calibrate first" : p.enabled ? "Switch the correction off until the next restart" : "Switch the correction on";
   bv.disabled = !!why || !p.saved;
   bc.disabled = !!why;
   bv.title = why || (!p.saved ? "Calibrate first" : "Measure vibration with phase correction on vs off");
@@ -1047,7 +1057,7 @@ function readiness() {
   const r = runState(), p = r.p, ck = p.checks || {}, out = [];
   const add = (lvl, t, d) => out.push({ lvl, t, d });
   add(r.ok ? "ok" : "block", "Klipper and the plugin", r.ok ? `ready · phase_correction ${esc(p.version || "")}` : p.broken ? `plugin disabled: ${esc(p.broken)}` : "not ready");
-  add(r.busy || r.printing ? "block" : "ok", "Printer free", r.busy ? "a measurement is running" : r.printing ? "printing or paused: finish or cancel the job first" : "no print and no measurement running");
+  add(r.busy || r.printing ? "block" : "ok", "Printer free", r.busy ? "a measurement is running" : r.printing ? esc(r.printReason) : "no print and no measurement running");
   add(ck.numpy === false ? "block" : ck.numpy ? "ok" : "info", "numpy", ck.numpy === false ? `missing in Klipper's Python environment: install it (<a href="${DOC}installation.md" target="_blank" rel="noopener">installation</a>), then restart Klipper` : ck.numpy ? "installed in Klipper's Python environment" : "not reported by this plugin version");
   if (ck.accelerometer === false) add("block", "Accelerometer", "none in the configuration (adxl345, lis2dw, beacon, …): the calibration measures with one");
   else for (const [n, a] of Object.entries(ck.accel || {})) {
@@ -1096,7 +1106,7 @@ function nextStep() {
   if (ck.numpy === false) return `<div class="errbox"><b>numpy is missing</b> in Klipper's Python environment: measurements cannot start. Install it (<a href="https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/installation.md" target="_blank" rel="noopener">installation</a>), then restart Klipper.</div>`;
   if (ck.accelerometer === false) return `<div class="errbox"><b>No accelerometer</b> in the configuration (adxl345, lis2dw, beacon, …): measurements need one.</div>`;
   let msg, act = "";
-  if (r.printing) msg = "Measurements are available after the print ends.";
+  if (r.printing) msg = esc(r.printReason);
   else if (!p.saved || mism) {
     msg = `<b>${mism ? "Recalibrate" : "Next: calibrate"}</b> · about ${estMin("calibration")} min for ${leaders(p).length} motor${leaders(p).length > 1 ? "s" : ""}${Object.keys(p.groups || {}).length ? " (a motor group counts once)" : ""}. The toolhead runs fast strokes across the whole bed.`;
     act = "b-cal";
@@ -1886,7 +1896,7 @@ function confirmRun(title, body, onOpen, yes = "Start") {
 // the printer may have changed while the dialog was open
 function stillOk(noHoming) {
   const r = runState();
-  const why = noHoming ? (!r.ok ? r.why : r.busy ? "A measurement is running" : r.printing ? "Printer is printing" : "") : r.why;
+  const why = noHoming && r.ok && !r.busy ? r.printReason : r.why;
   if (why) { S.cmdError = { cmd: "Not started", msg: why }; setTab("overview"); return false; }
   return true;
 }

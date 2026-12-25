@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* The panel now detects a Klipper pause even when the print status shows
+  standby. The panel, console and `PHASE_CORRECTION_STATUS` identify the
+  state blocking calibration. The error no longer suggests `ALLOW_PRINT=1`
+  for calibration. See [Not while printing](docs/troubleshooting.md#not-while-printing).
+
 ## 0.17.0-beta.1 (2026-12-25)
 
 * **Delta printers** (`kinematics: delta`) can now calibrate and verify all

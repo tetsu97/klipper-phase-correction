@@ -1239,29 +1239,34 @@ class PhaseCorrection:
         self.toolhead.wait_moves()
         self.toolhead.flush_step_generation()
 
-    def is_printing(self):
+    def _print_block(self):
+        """Why a measurement is blocked. A job takes priority over PAUSE."""
         now = self.reactor.monotonic()
         pstats = self.printer.lookup_object("print_stats", None)
-        if pstats is not None and pstats.get_status(now)["state"] in (
-                "printing", "paused"):
-            return True
-        # a print streamed by the host (OctoPrint, no virtual SD card)
-        # leaves print_stats at standby, also when it is paused: PAUSE is
-        # still seen by [pause_resume]
+        if pstats is not None:
+            state = pstats.get_status(now)["state"]
+            if state in ("printing", "paused"):
+                return ("Klipper reports an active job (print_stats.state=%s). "
+                        "Finish or cancel the print first." % state)
+        # A host-streamed print (e.g. OctoPrint) can be paused while
+        # print_stats is at standby. Never clear that pause automatically.
         pr = self.printer.lookup_object("pause_resume", None)
-        return bool(pr is not None and pr.get_status(now).get("is_paused"))
+        if pr is not None and pr.get_status(now).get("is_paused"):
+            return ("Klipper has a pause set (pause_resume.is_paused=True). "
+                    "Only use CLEAR_PAUSE if no print is running or paused "
+                    "on the printer or an external host.")
+        return ""
+
+    def is_printing(self):
+        return bool(self._print_block())
 
     def check_not_printing(self, gcmd, allow=False):
-        # every switch waits for the motion queue to drain (a pause in the
-        # middle of a print), so refuse it while a print is running unless
-        # the caller explicitly accepts that pause (ALLOW_PRINT=1 from a
-        # layer-change macro, e.g. for an ON/OFF print comparison)
+        # Only ENABLE, DISABLE and a TRIM measurement allow this override.
         if allow and gcmd.get_int("ALLOW_PRINT", 0):
             return
-        if self.is_printing():
-            raise gcmd.error("phase correction: not while printing "
-                             "(ALLOW_PRINT=1 accepts a short pause, e.g. at "
-                             "a layer change)")
+        why = self._print_block()
+        if why:
+            raise gcmd.error("phase correction: %s" % why)
 
     def set_enabled(self, on):
         """Switch correction at a flushed standstill."""
@@ -1850,6 +1855,9 @@ class PhaseCorrection:
         lines = ["phase correction %s: %s%s, profile %s (saved %s)" % (
             VERSION, "ENABLED" if self.enabled else "disabled",
             " (FORCE)" if self.forced else "", self.profile_path, saved)]
+        why = self._print_block()
+        if why:
+            lines.append("Calibration blocked. " + why)
         if self.profile_error:
             lines.append("profile NOT loaded: %s" % self.profile_error)
         trims = [(n, self.trim_gain(n)) for n in self.names
@@ -2145,8 +2153,10 @@ class PhaseCorrection:
             out.append(("block", "plugin disabled: %s" % self.broken))
         if self.progress is not None or self.background is not None:
             out.append(("block", "a measurement is running"))
-        elif self.is_printing():
-            out.append(("block", "printing or paused: finish the job first"))
+        else:
+            why = self._print_block()
+            if why:
+                out.append(("block", why))
         out.append(("ok", "numpy installed") if self.has_numpy else
                    ("block", "numpy missing in Klipper's Python environment:"
                              " install it, then restart Klipper"))
@@ -2216,10 +2226,9 @@ class PhaseCorrection:
             gcmd.respond_raw("// action:prompt_end")
             # a pop-up opened before a print started can still be
             # confirmed: never home through a part
-            if self.is_printing() or self.progress is not None or \
-                    self.background is not None:
-                raise gcmd.error("not homing: a print or a measurement "
-                                 "is running")
+            self.check_not_printing(gcmd)
+            if self.progress is not None or self.background is not None:
+                raise gcmd.error("not homing: a measurement is running")
             gcode.run_script_from_command("G28")
             show(prompt.guide_messages(back, self.guide_plan(),
                                        self.guide_ready()))

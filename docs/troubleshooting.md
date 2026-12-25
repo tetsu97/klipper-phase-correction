@@ -698,13 +698,22 @@ These messages come from `PHASE_CORRECTION_CALIBRATE`,
 
 ### Not while printing
 
-> phase correction: not while printing
+Run `PHASE_CORRECTION_STATUS` without `MSCNT=1` to see which Klipper
+state blocks calibration. The web panel checks the same states.
 
-**What it means:** A print is running or paused.
+* **`print_stats.state=printing` or `print_stats.state=paused`** —
+  finish or cancel the job before calibrating.
+* **`pause_resume.is_paused=True`** — Klipper still has a pause set.
+  This can happen even when the axes are homed and the printer looks idle.
+  Check for a paused print on the printer and on any external host such as
+  OctoPrint. If there is a job, finish or cancel it first. Only if there
+  is no job to resume, run [`CLEAR_PAUSE`](https://www.klipper3d.org/G-Codes.html#clear_pause)
+  in the console to clear the leftover pause. Then check the bed is clear
+  before starting calibration.
 
-**Do you need to act?** Yes.
-
-**What to do:** Finish or cancel the print first.
+Older versions may say `phase correction: not while printing` and suggest
+`ALLOW_PRINT=1`. Calibration never accepts this override. Refusing to start
+a calibration leaves the existing profile unchanged.
 
 ### No accelerometer found
 

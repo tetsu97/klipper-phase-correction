@@ -31,6 +31,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .settings import finite_param
 from . import shaketune
 
 API = "http://127.0.0.1:7140/api"
@@ -239,11 +240,11 @@ class WobblescopeComparison:
             raise gcmd.error("phase correction measurement already running")
         self.pairs = gcmd.get_int("PAIRS", 2, minval=1, maxval=4)
         self.warmup = gcmd.get_int("WARMUP", 1, minval=0, maxval=1)
-        self.params = {k: gcmd.get_float(k, d, above=0.0)
+        self.params = {k: finite_param(gcmd, k, d, above=0.0)
                        for k, _, d in PARAMS}
         shaketune.check_steps(self.params, lo=self.params["MIN_SPEED"],
                               gcmd=gcmd)
-        self.angular = gcmd.get_float("ANGULAR_STEP", 0.0, minval=0.0)
+        self.angular = finite_param(gcmd, "ANGULAR_STEP", 0.0, minval=0.0)
         if self.angular not in ANGULAR_STEPS:
             raise gcmd.error("ANGULAR_STEP: 0 (the motors alone), 45, 22.5 "
                              "or 15")

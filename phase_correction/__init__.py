@@ -20,6 +20,7 @@ import importlib
 import importlib.util
 import json
 import logging
+import math
 import os
 import time
 
@@ -88,11 +89,18 @@ class PhaseCorrection:
         self.motor_harmonics = {
             n: list(self.harmonics_cfg.get(n, self.harmonics))
             for n in self.names}
-        self.speed_min = config.getfloat("speed_min", None, minval=0.0)
-        self.speed_full = config.getfloat("speed_full", None, minval=0.0)
-        self.fade_start = config.getfloat("fade_start", None, minval=0.0)
-        self.fade_end = config.getfloat("fade_end", None, minval=0.0)
-        self.blend_band = config.getfloat("blend_band", None, minval=0.0)
+
+        def finite_config(key, default, **limits):
+            value = config.getfloat(key, default, **limits)
+            if value is not None and not math.isfinite(value):
+                raise config.error("phase_correction: %s must be finite" % key)
+            return value
+
+        self.speed_min = finite_config("speed_min", None, minval=0.0)
+        self.speed_full = finite_config("speed_full", None, minval=0.0)
+        self.fade_start = finite_config("fade_start", None, minval=0.0)
+        self.fade_end = finite_config("fade_end", None, minval=0.0)
+        self.blend_band = finite_config("blend_band", None, minval=0.0)
         if self.speed_min is not None and self.speed_full is not None and \
                 self.speed_full <= self.speed_min:
             raise config.error("phase_correction: speed_full must be above "
@@ -105,7 +113,7 @@ class PhaseCorrection:
                 or self.fade_start == self.fade_end == 0.0):
             raise config.error("phase_correction: fade_end must be above "
                                "fade_start (both 0 disables the fade-out)")
-        self.compression_error = config.getfloat(
+        self.compression_error = finite_config(
             "compression_error", 0.000002, minval=0.0000005,
             maxval=STOCK_MAX_ERROR)
         # the link guard raises the tolerance up to this when an MCU's link
@@ -150,6 +158,8 @@ class PhaseCorrection:
             except ValueError:
                 raise config.error("phase_correction: %s must be numbers"
                                    % name)
+            if not all(math.isfinite(x) for x in vals):
+                raise config.error("phase_correction: %s must be finite" % name)
             if count is not None and len(vals) != count:
                 raise config.error("phase_correction: %s needs %d values"
                                    % (name, count))
@@ -172,15 +182,15 @@ class PhaseCorrection:
         base("verify_speeds", speed_list("verify_speeds"))
         base("calibration_center", floats("calibration_center", 2))
         base("calibration_z_height",
-             config.getfloat("calibration_z_height", None))
+             finite_config("calibration_z_height", None))
         base("calibration_max_speed",
-             config.getfloat("calibration_max_speed", 250.0, above=10.0))
+             finite_config("calibration_max_speed", 250.0, above=10.0))
         base("calibration_accel",
-             config.getfloat("calibration_accel", 4000.0, above=0.0))
+             finite_config("calibration_accel", 4000.0, above=0.0))
         base("calibration_travel_speed",
-             config.getfloat("calibration_travel_speed", 150.0, above=0.0))
+             finite_config("calibration_travel_speed", 150.0, above=0.0))
         base("calibration_margin",
-             config.getfloat("calibration_margin", 10.0, minval=0.0))
+             finite_config("calibration_margin", 10.0, minval=0.0))
         base("calibration_model",
              config.getchoice("calibration_model",
                               {m: m for m in models.MODELS}, "table"))
@@ -199,7 +209,7 @@ class PhaseCorrection:
         base("keep_raw", config.getboolean("keep_raw", False))
         # driver advice at startup in the console (always in klippy.log)
         base("startup_notes", config.getboolean("startup_notes", True))
-        base("live_speed", config.getfloat("live_speed", 40.0, above=0.0))
+        base("live_speed", finite_config("live_speed", 40.0, above=0.0))
         base("live_strokes",
              config.getint("live_strokes", 24, minval=2, maxval=400))
         # PHASE_CORRECTION_VIBRATION_TEST / the panel's Vibration test
@@ -430,8 +440,7 @@ class PhaseCorrection:
         """Set ({key: value}, None = automatic) and/or reset (keys, or
         True for all) panel overrides; validated as a whole, then saved.
         -> list of changed keys."""
-        if self.progress is not None or self.calibrating is not None \
-                or self.background is not None:
+        if self.measuring() or self.background is not None:
             raise settings.SettingsError(
                 "not while a measurement is running")
         new = dict(self.overrides)

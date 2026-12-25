@@ -138,7 +138,12 @@ class Verification(Runner):
         if unit == "fe":
             lo, hi, step = lo * m.period, hi * m.period, step * m.period
         n = int((hi - lo) / step + 1e-9) + 1
-        return [round(lo + i * step, 2) for i in range(n)]
+        speeds = [round(lo + i * step, 2) for i in range(n)]
+        if speeds[0] <= 0.0 or len(set(speeds)) != len(speeds):
+            raise self.gcmd.error(
+                "SWEEP: speeds must stay positive and distinct when rounded "
+                "to 0.01 mm/s")
+        return speeds
 
     @staticmethod
     def parse_lut(arm, gcmd):

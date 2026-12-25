@@ -24,6 +24,8 @@ import subprocess
 import sys
 import time
 
+from .settings import finite_param
+
 CMD = "CREATE_VIBRATIONS_PROFILE"
 COMPARE = os.path.join(os.path.dirname(os.path.realpath(__file__)),
                        "shaketune_compare.py")
@@ -165,7 +167,7 @@ class ShakeTuneComparison:
             raise gcmd.error("phase correction measurement already running")
         self.pairs = gcmd.get_int("PAIRS", 2, minval=1, maxval=4)
         self.warmup = gcmd.get_int("WARMUP", 1, minval=0, maxval=1)
-        self.params = {k: gcmd.get_float(k, v, above=0.0)
+        self.params = {k: finite_param(gcmd, k, v, above=0.0)
                        for k, v in PARAMS}
         check_steps(self.params, gcmd=gcmd)
         # the accelerometer (issue #25): CHIP= as for Wobblescope, else

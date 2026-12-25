@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Reject non-finite motion parameters and VERIFY sweeps that round to zero
+  or duplicate speeds. Keep panel settings fixed through measurement setup.
+
 * **Delta printers** (`kinematics: delta`): calibration and verification of
   the three tower motors. One tower drives each measuring stroke.
   The toolhead follows the arc that belongs to it, in short straight moves

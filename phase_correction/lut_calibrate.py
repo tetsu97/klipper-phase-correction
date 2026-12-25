@@ -27,6 +27,7 @@ import math
 
 import numpy as np
 
+from .settings import finite_param
 from . import mslut
 from .actuators import LutActuator, capabilities
 from .models import point_weight
@@ -95,7 +96,7 @@ class LutCalibration(Runner):
     def __init__(self, pc, gcmd):
         Runner.__init__(self, pc, gcmd)
         self.given_speeds = parse_speeds(gcmd, "SPEEDS", None)
-        self.step = gcmd.get_float("STEP", STEP, minval=0.002, maxval=0.02)
+        self.step = finite_param(gcmd, "STEP", STEP, minval=0.002, maxval=0.02)
         if any(len(g) > 1 for g in self.groups):
             raise gcmd.error("PHASE_CORRECTION_CALIBRATE_LUT: not supported "
                              "with motor groups (%s) yet" % ", ".join(

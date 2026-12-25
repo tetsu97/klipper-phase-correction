@@ -8,6 +8,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import math
 
+from .settings import finite_param
 from .measure import Runner, displacement_um
 
 # SPEED / STROKES defaults: live_speed (40 mm/s motor speed, the largest
@@ -59,7 +60,7 @@ class LiveView(Runner):
         self.groups = self.groups[:1]
         self.names = list(self.groups[0])
         self.leaders = [self.names[0]]
-        self.speed = gcmd.get_float("SPEED", pc.live_speed, above=0.0)
+        self.speed = finite_param(gcmd, "SPEED", pc.live_speed, above=0.0)
         self.strokes = gcmd.get_int("STROKES", pc.live_strokes, minval=2,
                                     maxval=400)
         self.switch = gcmd.get_int("SWITCH", LIVE_SWITCH, minval=1,

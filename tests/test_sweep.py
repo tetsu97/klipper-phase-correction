@@ -45,6 +45,14 @@ class Sweep(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.V.parse_sweep(GCmd(SWEEP=bad))
 
+    def test_resolution(self):
+        v = self.V.__new__(self.V)
+        for raw in ("0.001:1:0.1", "10:10.01:0.001"):
+            v.gcmd = GCmd(SWEEP=raw)
+            v.sweep = v.parse_sweep(v.gcmd)
+            with self.assertRaisesRegex(ValueError, "0.01"):
+                v.sweep_speeds(M())
+
     def test_default_speeds(self):
         v = self.V.__new__(self.V)
         v.sweep = self.V.parse_sweep(GCmd(SWEEP="1"))

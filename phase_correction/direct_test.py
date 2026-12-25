@@ -32,6 +32,7 @@ import time
 
 import numpy as np
 
+from .settings import finite_param
 from .measure import Runner
 
 JUMP = 64              # MSCNT counts per test jump (22.5 deg electrical)
@@ -56,8 +57,8 @@ class DirectTest(Runner):
         self.leaders = list(self.names)
         if not gcmd.get_int("CONFIRM", 0):
             raise gcmd.error("experimental driver test: add CONFIRM=1")
-        self.current = gcmd.get_float("CURRENT", 0.5, minval=0.2,
-                                      maxval=MAX_CURRENT)
+        self.current = finite_param(
+            gcmd, "CURRENT", 0.5, minval=0.2, maxval=MAX_CURRENT)
         self.name = self.names[0]
         self.st = pc.steppers[self.name]
         self.tmc = self.st.tmc

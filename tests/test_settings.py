@@ -14,6 +14,28 @@ E = settings.SettingsError
 
 
 class Validate(unittest.TestCase):
+    def test_finite_params(self):
+        class G:
+            error = ValueError
+
+            def get_float(self, name, default, **limits):
+                return default
+
+        self.assertIsNone(settings.finite_param(G(), "X", None))
+        self.assertEqual(settings.finite_param(G(), "ACCEL", 200), 200)
+        for val in (float("nan"), float("inf"), -float("inf")):
+            with self.assertRaisesRegex(ValueError, "ACCEL"):
+                settings.finite_param(G(), "ACCEL", val, above=0.)
+
+    def test_preflight_holds_settings(self):
+        from test_homing_mute import plugin_module
+        cls = plugin_module().PhaseCorrection
+        pc = cls.__new__(cls)
+        pc.progress = pc.calibrating = pc.background = None
+        pc._measuring = True
+        with self.assertRaisesRegex(ValueError, "measurement"):
+            pc.change_settings({"calibration_margin": 15})
+
     def test_speeds(self):
         self.assertEqual(settings.validate("calibration_speeds", "40, 20,20 280"),
                          [20.0, 40.0, 280.0])

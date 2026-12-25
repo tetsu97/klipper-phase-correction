@@ -22,6 +22,14 @@ class SettingsError(ValueError):
     pass
 
 
+def finite_param(gcmd, name, default, **limits):
+    """Klipper's bounds checks alone accept NaN. Check defaults too."""
+    value = gcmd.get_float(name, default, **limits)
+    if value is not None and not math.isfinite(value):
+        raise gcmd.error("%s must be a finite number" % name)
+    return value
+
+
 def _speeds(v):
     if isinstance(v, str):
         v = [x for x in v.replace(" ", ",").split(",") if x.strip()]

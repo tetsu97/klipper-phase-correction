@@ -16,6 +16,7 @@ import time
 
 import numpy as np
 
+from .settings import finite_param
 from . import accel, delta, groups, idex
 from .actuators import has_field
 from .plots import plot
@@ -536,11 +537,11 @@ class Runner:
         self.groups = [list(g) for g in pc.groups if g[0] in self.names]
         self.leaders = [g[0] for g in self.groups]
         self.session = time.strftime("%Y%m%d-%H%M%S")
-        self.max_speed = gcmd.get_float("MAX_SPEED", self.cfg["max_speed"],
-                                        above=10.0)
-        self.accel = gcmd.get_float("ACCEL", self.cfg["accel"], above=0.0)
-        self.travel_speed = gcmd.get_float(
-            "TRAVEL_SPEED", self.cfg["travel_speed"], above=0.0)
+        self.max_speed = finite_param(
+            gcmd, "MAX_SPEED", self.cfg["max_speed"], above=10.0)
+        self.accel = finite_param(gcmd, "ACCEL", self.cfg["accel"], above=0.0)
+        self.travel_speed = finite_param(
+            gcmd, "TRAVEL_SPEED", self.cfg["travel_speed"], above=0.0)
         # (stepper, speed) -> lowest CS_ACTUAL seen in a cruise (CoolStep)
         self.cs_min = {}
         # stepper -> speeds at which the driver reported stealthChop
@@ -763,6 +764,8 @@ class Runner:
                 cx, cy = point[0], point[1]
             else:
                 cx, cy = (lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0
+        if not all(math.isfinite(x) for x in (cx, cy, self.cfg["margin"])):
+            raise self.gcmd.error("calibration centre and margin must be finite")
         if self.delta:
             return self._center_z_delta(cx, cy, point)
         z = self.gcmd.get_float("Z_HEIGHT", None)
@@ -804,7 +807,12 @@ class Runner:
         z = self.gcmd.get_float("Z_HEIGHT", None)
         if z is None:
             z = self.cfg["z_height"]
+        if z_lo >= z_hi:
+            raise self.gcmd.error("no room for a delta stroke below the cone "
+                                  "with 10 mm bed clearance")
         if z is None:
+            if point is not None and not math.isfinite(point[2]):
+                raise self.gcmd.error("probe point Z must be finite")
             c = [cx, cy, (z_lo + z_hi) / 2.0]
             names = [g[0] for g in self.groups]
             z = delta.pick_z(point[2] if point is not None else 20.0,
@@ -1024,6 +1032,8 @@ class Runner:
     def plan(self, m, v, cruise_s=CRUISE_S):
         """Motor travel (mm) of one cruise at v, or (None, reason).
         cruise_s: seconds of cruise wanted (as far as the bed allows)."""
+        if not math.isfinite(v) or v <= 0.0:
+            return None, "motor speed must be positive and finite"
         kv = getattr(m, "vlim", None) or self.machine_velocity
         vlim = min(self.max_speed, kv)
         if v * m.un > vlim + 1e-6:

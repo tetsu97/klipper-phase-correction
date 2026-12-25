@@ -273,6 +273,19 @@ class Run(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Z_HEIGHT"):
             runner(Z_HEIGHT=5.0)._center_z()
 
+    def test_invalid_motion(self):
+        for v in (float("nan"), float("inf"), 0.):
+            r = runner()
+            self.assertIsNone(r.plan(motor(r), v)[0])
+        for r in (runner(CENTER_X=float("nan"), CENTER_Y=0.),
+                  runner([0., 0., float("nan")])):
+            with self.assertRaisesRegex(RuntimeError, "finite"):
+                r._center_z()
+        r = runner()
+        r.limits[1][2] = 8.
+        with self.assertRaisesRegex(RuntimeError, "no room"):
+            r._center_z()
+
     def test_round_bed(self):
         # inside the square of the axis limits, outside the round bed
         with self.assertRaisesRegex(RuntimeError, "radius"):

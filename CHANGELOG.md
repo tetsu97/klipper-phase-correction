@@ -6,6 +6,10 @@
   standby. The panel, console and `PHASE_CORRECTION_STATUS` identify the
   state blocking calibration. The error no longer suggests `ALLOW_PRINT=1`
   for calibration. See [Not while printing](docs/troubleshooting.md#not-while-printing).
+* RAW recording releases the original accelerometer buffer after saving
+  each stroke. Timestamps retain their full precision.
+* Calibration and verification reuse the same signal window and phase
+  vectors across axes. Existing profiles remain compatible.
 
 ## 0.17.0-beta.1 (2026-12-25)
 

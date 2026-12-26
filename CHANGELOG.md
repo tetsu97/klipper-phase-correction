@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0-beta.5 (2026-12-26)
 
 * Compare the current profile with the previous one in a single
   interleaved verification. The panel shows all three curves, paired

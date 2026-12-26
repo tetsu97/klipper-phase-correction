@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* [An experimental offline tool](docs/tools.md#extra-verification-speeds-experimental)
+  suggests additional verification speeds from previous calibrations of
+  one printer. The standard verification plan is unchanged.
+* Separated signal analysis, verification reporting, configuration parsing
+  and panel status handling. Existing profiles and reports remain compatible.
+
 ## 0.17.0-beta.3 (2026-12-26)
 
 * Repeated delta strokes reuse the calculated path within a measurement.

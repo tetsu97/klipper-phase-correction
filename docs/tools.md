@@ -10,6 +10,7 @@ measuring moves. Run them as
 
 | Script | Use |
 |---|---|
+| `verify_speeds.py <directory>` | Experimental ranking of extra diagnostic speeds from earlier calibrations of one printer. |
 | `diag_eval.py verify-*.json` | Tables from verification reports: mean displacement per arm and speed (total and per harmonic), every arm paired against the first arm and against `on`, the repeat-to-repeat scatter (noise floor), host→MCU bytes per arm, and the diagnostic checks below. Use it for verifications with more than two `ARMS=`. |
 | `mslut.py decode` / `mslut.py wave H4=0.008 H8=-0.004` | Decode the Trinamic microstep table (MSLUT) and generate `driver_MSLUT*` / `driver_W*` / `driver_X*` / `driver_START_SIN*` config lines for a static angle offset of H4/H8 (the only harmonics a quarter-wave table can carry, phase 0 or 180°). The offset is added to Klipper's default table; 1 LSB ≈ 4 mrad. It also prints the offset the rounded table really produces. A changed table invalidates the calibration (the fingerprint records it). Normally `PHASE_CORRECTION_CALIBRATE_LUT` prints these lines for you; try a table first with the verification arm `lut:h4=E` (see [calibration](calibration.md)). |
 | `static_fit.py calibration-*.json` | Per motor, harmonic and direction: the constant correction the `static` model makes from a calibration report, and on how many speeds it rests. `PHASE_CORRECTION_REFIT MODEL=static` applies the same on the printer. |
@@ -82,6 +83,29 @@ On the test printer (Trident, TMC5160, input shaper on) the correction
 lowered the vibration around reversals by 74 / 55 / 20 % at 3000 / 8000 /
 15000 mm/s² and on 100 mm/s circles by 51 %; a wider fade band
 (`speed_min: 5`, `speed_full: 60`) changed nothing.
+
+## Extra verification speeds (experimental)
+
+Run `python3 tools/verify_speeds.py ./reports --budget 2 --exclude 20 40 100`
+on a folder of `calibration-*.json` reports from **one printer**. Reports
+do not identify the machine. Keep different machines and sensor mountings
+in separate directories. `--exclude` omits speeds already in your standard
+comparison. The target is the latest calibration unless you select an
+earlier one with `--session YYYYMMDD-HHMMSS`.
+
+The tool ranks interior speeds in the target plan. For each earlier
+calibration it hides one speed, interpolates the coefficient from its
+neighbours and converts the difference to an estimated displacement using
+the measured response. `proxy_um` is the median of the largest such errors
+across harmonics and directions in each run. `runs` counts the sessions.
+
+It requires at least two earlier matching measurements per speed, including
+the same driver fingerprint, harmonics, sensor, acceleration and geometry.
+Warm starts, merged results and motor groups are excluded. An empty list
+means there is insufficient comparable history or no eligible speed.
+The estimate cannot tell you whether correction improves vibration at that
+speed. Use any suggestions in a separate diagnostic comparison. The script
+does not change the standard VERIFY plan or communicate with the printer.
 
 ## Diagnostic run
 

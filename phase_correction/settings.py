@@ -22,6 +22,117 @@ class SettingsError(ValueError):
     pass
 
 
+def finite_config(config, key, default, **limits):
+    value = config.getfloat(key, default, **limits)
+    if value is not None and not math.isfinite(value):
+        raise config.error("phase_correction: %s must be finite" % key)
+    return value
+
+
+def motion_limits(config, max_error):
+    """Fixed correction parameters from printer.cfg, never panel overrides."""
+    speed_min = finite_config(config, "speed_min", None, minval=0.0)
+    speed_full = finite_config(config, "speed_full", None, minval=0.0)
+    fade_start = finite_config(config, "fade_start", None, minval=0.0)
+    fade_end = finite_config(config, "fade_end", None, minval=0.0)
+    blend_band = finite_config(config, "blend_band", None, minval=0.0)
+    if speed_min is not None and speed_full is not None and \
+            speed_full <= speed_min:
+        raise config.error("phase_correction: speed_full must be above "
+                           "speed_min")
+    if (fade_start is None) != (fade_end is None):
+        raise config.error("phase_correction: set both fade_start and "
+                           "fade_end (or neither)")
+    if fade_start is not None and not (
+            fade_end > fade_start
+            or fade_start == fade_end == 0.0):
+        raise config.error("phase_correction: fade_end must be above "
+                           "fade_start (both 0 disables the fade-out)")
+    compression_error = finite_config(
+        config, "compression_error", 0.000002, minval=0.0000005,
+        maxval=max_error)
+    return (speed_min, speed_full, fade_start, fade_end, blend_band,
+            compression_error)
+
+
+def measurement_config(config, names):
+    """Read the base values and whether each was explicitly configured."""
+    def floats(name, count=None):
+        v = config.get(name, None)
+        if v is None:
+            return None
+        try:
+            vals = [float(x) for x in v.split(",") if x.strip()]
+        except ValueError:
+            raise config.error("phase_correction: %s must be numbers"
+                               % name)
+        if not all(math.isfinite(x) for x in vals):
+            raise config.error("phase_correction: %s must be finite" % name)
+        if count is not None and len(vals) != count:
+            raise config.error("phase_correction: %s needs %d values"
+                               % (name, count))
+        return vals
+
+    def speed_list(name):
+        v = floats(name)
+        if v is None:
+            return None
+        try:
+            return validate(name, v)
+        except SettingsError as e:
+            raise config.error("phase_correction: %s" % e)
+    # measurement settings: (printer.cfg value or default, set in
+    # printer.cfg); the web panel can override them (settings.py)
+    values = {}
+
+    def base(key, value):
+        values[key] = (value, config.get(key, None) is not None)
+    base("calibration_speeds", speed_list("calibration_speeds"))
+    base("verify_speeds", speed_list("verify_speeds"))
+    base("calibration_center", floats("calibration_center", 2))
+    base("calibration_z_height",
+         finite_config(config, "calibration_z_height", None))
+    base("calibration_max_speed",
+         finite_config(config, "calibration_max_speed", 250.0, above=10.0))
+    base("calibration_accel",
+         finite_config(config, "calibration_accel", 4000.0, above=0.0))
+    base("calibration_travel_speed",
+         finite_config(config, "calibration_travel_speed", 150.0, above=0.0))
+    base("calibration_margin",
+         finite_config(config, "calibration_margin", 10.0, minval=0.0))
+    base("calibration_model",
+         config.getchoice("calibration_model",
+                          {m: m for m in MODELS}, "table"))
+    base("accel_chip", config.get("accel_chip", None))
+    # per motor, e.g. accel_chip_stepper_y: adxl345 bed (bed slinger)
+    # ("stepper a0" of generic_cartesian: accel_chip_stepper_a0)
+    motor_chips = {}
+    for n in names:
+        for key in ("accel_chip_" + n.replace(" ", "_"),
+                    "accel_chip_" + n):
+            if config.get(key, None):
+                motor_chips[n] = config.get(key)
+                break
+    values["motor_accel_chips"] = (motor_chips, bool(motor_chips))
+    # keep every stroke's accelerometer data (raw-*.npz) by default
+    base("keep_raw", config.getboolean("keep_raw", False))
+    # driver advice at startup in the console (always in klippy.log)
+    base("startup_notes", config.getboolean("startup_notes", True))
+    base("live_speed", finite_config(config, "live_speed", 40.0, above=0.0))
+    base("live_strokes",
+         config.getint("live_strokes", 24, minval=2, maxval=400))
+    # PHASE_CORRECTION_VIBRATION_TEST / the panel's Vibration test
+    base("vibration_test",
+         config.getchoice("vibration_test",
+                          {t: t for t in VIBRATION_TOOLS},
+                          "auto"))
+    # colours of the report PNGs (light or dark page)
+    base("plot_theme",
+         config.getchoice("plot_theme",
+                          {t: t for t in PLOT_THEMES}, "light"))
+    return values
+
+
 def finite_param(gcmd, name, default, **limits):
     """Klipper's bounds checks alone accept NaN. Check defaults too."""
     value = gcmd.get_float(name, default, **limits)

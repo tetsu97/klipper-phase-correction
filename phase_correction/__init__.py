@@ -20,7 +20,6 @@ import importlib
 import importlib.util
 import json
 import logging
-import math
 import os
 import time
 
@@ -90,32 +89,9 @@ class PhaseCorrection:
             n: list(self.harmonics_cfg.get(n, self.harmonics))
             for n in self.names}
 
-        def finite_config(key, default, **limits):
-            value = config.getfloat(key, default, **limits)
-            if value is not None and not math.isfinite(value):
-                raise config.error("phase_correction: %s must be finite" % key)
-            return value
-
-        self.speed_min = finite_config("speed_min", None, minval=0.0)
-        self.speed_full = finite_config("speed_full", None, minval=0.0)
-        self.fade_start = finite_config("fade_start", None, minval=0.0)
-        self.fade_end = finite_config("fade_end", None, minval=0.0)
-        self.blend_band = finite_config("blend_band", None, minval=0.0)
-        if self.speed_min is not None and self.speed_full is not None and \
-                self.speed_full <= self.speed_min:
-            raise config.error("phase_correction: speed_full must be above "
-                               "speed_min")
-        if (self.fade_start is None) != (self.fade_end is None):
-            raise config.error("phase_correction: set both fade_start and "
-                               "fade_end (or neither)")
-        if self.fade_start is not None and not (
-                self.fade_end > self.fade_start
-                or self.fade_start == self.fade_end == 0.0):
-            raise config.error("phase_correction: fade_end must be above "
-                               "fade_start (both 0 disables the fade-out)")
-        self.compression_error = finite_config(
-            "compression_error", 0.000002, minval=0.0000005,
-            maxval=STOCK_MAX_ERROR)
+        (self.speed_min, self.speed_full, self.fade_start, self.fade_end,
+         self.blend_band, self.compression_error) = settings.motion_limits(
+             config, STOCK_MAX_ERROR)
         # the link guard raises the tolerance up to this when an MCU's link
         # cannot carry the corrected step stream (linkguard.py)
         self.max_compression_error = STOCK_MAX_ERROR
@@ -149,78 +125,7 @@ class PhaseCorrection:
         self.end_prompt = config.getboolean("end_prompt", True)
         self.prompt_lines = []        # short result lines for that pop-up
 
-        def floats(name, count=None):
-            v = config.get(name, None)
-            if v is None:
-                return None
-            try:
-                vals = [float(x) for x in v.split(",") if x.strip()]
-            except ValueError:
-                raise config.error("phase_correction: %s must be numbers"
-                                   % name)
-            if not all(math.isfinite(x) for x in vals):
-                raise config.error("phase_correction: %s must be finite" % name)
-            if count is not None and len(vals) != count:
-                raise config.error("phase_correction: %s needs %d values"
-                                   % (name, count))
-            return vals
-        def speed_list(name):
-            v = floats(name)
-            if v is None:
-                return None
-            try:
-                return settings.validate(name, v)
-            except settings.SettingsError as e:
-                raise config.error("phase_correction: %s" % e)
-        # measurement settings: (printer.cfg value or default, set in
-        # printer.cfg); the web panel can override them (settings.py)
-        self.cfg_base = {}
-
-        def base(key, value):
-            self.cfg_base[key] = (value, config.get(key, None) is not None)
-        base("calibration_speeds", speed_list("calibration_speeds"))
-        base("verify_speeds", speed_list("verify_speeds"))
-        base("calibration_center", floats("calibration_center", 2))
-        base("calibration_z_height",
-             finite_config("calibration_z_height", None))
-        base("calibration_max_speed",
-             finite_config("calibration_max_speed", 250.0, above=10.0))
-        base("calibration_accel",
-             finite_config("calibration_accel", 4000.0, above=0.0))
-        base("calibration_travel_speed",
-             finite_config("calibration_travel_speed", 150.0, above=0.0))
-        base("calibration_margin",
-             finite_config("calibration_margin", 10.0, minval=0.0))
-        base("calibration_model",
-             config.getchoice("calibration_model",
-                              {m: m for m in models.MODELS}, "table"))
-        base("accel_chip", config.get("accel_chip", None))
-        # per motor, e.g. accel_chip_stepper_y: adxl345 bed (bed slinger)
-        # ("stepper a0" of generic_cartesian: accel_chip_stepper_a0)
-        motor_chips = {}
-        for n in self.names:
-            for key in ("accel_chip_" + n.replace(" ", "_"),
-                        "accel_chip_" + n):
-                if config.get(key, None):
-                    motor_chips[n] = config.get(key)
-                    break
-        self.cfg_base["motor_accel_chips"] = (motor_chips, bool(motor_chips))
-        # keep every stroke's accelerometer data (raw-*.npz) by default
-        base("keep_raw", config.getboolean("keep_raw", False))
-        # driver advice at startup in the console (always in klippy.log)
-        base("startup_notes", config.getboolean("startup_notes", True))
-        base("live_speed", finite_config("live_speed", 40.0, above=0.0))
-        base("live_strokes",
-             config.getint("live_strokes", 24, minval=2, maxval=400))
-        # PHASE_CORRECTION_VIBRATION_TEST / the panel's Vibration test
-        base("vibration_test",
-             config.getchoice("vibration_test",
-                              {t: t for t in settings.VIBRATION_TOOLS},
-                              "auto"))
-        # colours of the report PNGs (light or dark page)
-        base("plot_theme",
-             config.getchoice("plot_theme",
-                              {t: t for t in settings.PLOT_THEMES}, "light"))
+        self.cfg_base = settings.measurement_config(config, self.names)
         self.settings_path = os.path.join(self.results_dir, settings.FILE)
         self.overrides, self.settings_problem = settings.load(
             self.settings_path)

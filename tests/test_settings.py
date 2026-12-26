@@ -1,6 +1,7 @@
 # Unit tests for phase_correction/settings.py (no klippy, no numpy):
 #   python3 -m unittest tests/test_settings.py
 import json
+import math
 import os
 import sys
 import tempfile
@@ -14,6 +15,21 @@ E = settings.SettingsError
 
 
 class Validate(unittest.TestCase):
+    def test_printer_config_limits(self):
+        class Config(dict):
+            error = ValueError
+
+            def getfloat(self, name, default, **limits):
+                return self.get(name, default)
+
+        limits = settings.motion_limits(Config(fade_start=0, fade_end=0), 1e-5)
+        self.assertEqual(limits, (None, None, 0, 0, None, 2e-6))
+        for bad in (dict(speed_min=3, speed_full=3), dict(fade_start=10),
+                    dict(fade_start=10, fade_end=5), dict(blend_band=math.inf),
+                    dict(compression_error=math.nan)):
+            with self.assertRaisesRegex(ValueError, "phase_correction"):
+                settings.motion_limits(Config(bad), 1e-5)
+
     def test_finite_params(self):
         class G:
             error = ValueError

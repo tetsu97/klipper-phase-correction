@@ -2,21 +2,45 @@
 
 ## Unreleased
 
-* Calibration checks for Stop between individual strokes, including probes
-  and retries at the same speed. The previous profile is kept.
-* CHECK remembers earlier verified profiles after RESTORE in the same
-  Klipper session. The panel shows tenths of a percent for small changes
-  and rounds near-zero differences without a sign.
+**Existing 0.16.x profiles remain compatible. No recalibration is required
+for this update.** This section summarizes all five 0.17.0 betas and the
+fixes that followed them.
 
-* Overview shows calibration estimates before the first verification,
-  including motors without an individual report after a move test.
-* CHECK and the panel match verifications to motor groups, joint moves
-  and TRIM gains. The panel can find a matching older move report.
-* Profile comparisons identify the previous profile in warnings. The
-  result dialog shows the paired change and leaves correction enabled
-  if it was enabled. The panel asks to repeat noisy comparisons.
-* Clarify print and sensor diagnostics and distinguish a parked motor
-  waiting for motion from a correction failure.
+### Calibration and verification
+
+* Delta printers can calibrate and verify all three tower motors. Each
+  stroke follows a tower arc through the normal motion planner. See
+  [Delta requirements](docs/hardware.md#delta).
+* Run `PHASE_CORRECTION_CHECK` for a read-only check of prerequisites,
+  motor state, driver diagnostics and matching verification since startup.
+  A printer without a profile can start its first calibration.
+* Compare the current profile, its backup and correction off in one
+  interleaved run with `PHASE_CORRECTION_VERIFY ARMS=off,on,previous`.
+  The panel shows paired changes, uncertainty and speeds worth checking
+  again. Switching profiles still requires `PHASE_CORRECTION_RESTORE`.
+* The panel shows estimates before the first verification. CHECK remembers
+  earlier verified profiles after RESTORE. Verification follows each
+  motor's tables and TRIM gain, including groups and coordinated moves.
+  Changing a gain requires matching evidence for the new setting.
+* A stop request during calibration now takes effect between individual
+  strokes, including repeated probes at one speed. Cleanup restores the
+  previous profile and can still move the toolhead.
+
+### Reliability and performance
+
+* The console and panel identify the print or pause state blocking a
+  measurement. The panel distinguishes parked motors from faults. An
+  advisory during a file print leaves the print running.
+* Invalid sensor samples are rejected before analysis. Failed sensor
+  cleanup still restores acceleration, and driver polling releases
+  partially registered timers. Improved MCU traffic estimates and
+  validation of motion parameters and verification sweeps.
+* Faster correction lookup on 32-bit ARM, reuse of delta paths and signal
+  windows, and reduced RAW buffer retention. The panel limits its cache
+  to 16 full reports and keeps compact verification summaries.
+* Improved installer and rollback tests, offline delta coverage and
+  experimental [verification speed suggestions](docs/tools.md#extra-verification-speeds-experimental).
+  The default verification plan is unchanged.
 
 ## 0.17.0-beta.5 (2026-12-26)
 

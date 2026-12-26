@@ -126,6 +126,25 @@ with a dashboard panel.
 
 ## Updates
 
+### Upgrading from 0.16.x or rolling back
+
+Version 0.17.0 reads existing 0.16.x profiles and settings. Updating alone
+does not require a new calibration. Keep a copy of the results directory
+and any separately configured profile before changing versions.
+
+After the update and service restart, run `PHASE_CORRECTION_CHECK`.
+It leaves the printer and any pause unchanged. After a restart a motor
+can wait for homing or its first movement. CHECK only remembers verification
+in the current Klipper session. The panel can also use saved reports.
+
+To return to 0.16.1 on an existing 0.16.x-compatible setup, wait until the
+printer is idle, remove any configuration options that need 0.17.0 and run
+`~/klipper-phase-correction/install.sh --version v0.16.1`. Restart the
+Klipper service and refresh the panel. This pins the plugin code. To
+return to 0.17.0 use `--version v0.17.0`. Use `--version main` to remove
+the pin and follow the newest commit, which can include development changes.
+`PHASE_CORRECTION_RESTORE` swaps saved calibration profiles only.
+
 ### With Moonraker
 
 1. Wait until the printer is **idle** (not printing, no measurement running).

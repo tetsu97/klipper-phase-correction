@@ -318,7 +318,11 @@ def harmonic_lockin(a, theta, hs, fe):
     """{h: complex lock-in amplitude} of the samples a (n, or n x 3) at the
     electrical angle theta, detrended; harmonics below WINDOW_BELOW_HZ also
     Hann weighted (unit mean, so the amplitude scale is unchanged)."""
-    ad = detrend(a)
+    return _harmonics(detrend(a), theta, hs, fe)
+
+
+def _harmonics(ad, theta, hs, fe):
+    """Harmonics of an already detrended channel or XYZ array."""
     col = (lambda x: x[:, None]) if ad.ndim == 2 else (lambda x: x)
     w = None
     out = {}
@@ -355,16 +359,21 @@ def axes_lockin(xyz, theta, u, harmonics, v, period, fmax):
     fe = v / period
     hs = [h for h in harmonics if h * fe <= fmax]
     qs = [q for q in NOISE_ORDERS if q * fe <= fmax]
-    out = {}
-    for name, a in dirs:
-        a = a - np.mean(a)
+    # All projections use the same phase. Keep just one vector at a time.
+    signals = [a - np.mean(a) for _, a in dirs]
 
-        def disp(order):
-            return displacement_um(2.0 * np.mean(a * np.exp(
-                -1j * order * theta)), order, v, period)
-        out[name] = float(math.sqrt(sum(disp(h) ** 2 for h in hs)))
+    def powers(orders):
+        for order in orders:
+            e = np.exp(-1j * order * theta)
+            yield [displacement_um(2.0 * np.mean(a * e), order, v, period)
+                   ** 2 for a in signals]
+
+    hp, qp = list(powers(hs)), list(powers(qs))
+    out = {}
+    for i, (name, _) in enumerate(dirs):
+        out[name] = float(math.sqrt(sum(row[i] for row in hp)))
         out[name + "_noise"] = float(math.sqrt(
-            len(hs) * np.mean([disp(q) ** 2 for q in qs]))) if qs else 0.0
+            len(hs) * np.mean([row[i] for row in qp]))) if qs else 0.0
     return out
 
 
@@ -1393,10 +1402,7 @@ class Runner:
                     return None
         return None
 
-    def lockin(self, m, cap, v, hs, axes=False):
-        """Lock-in of the harmonics hs in the cruise part of a stroke:
-        ({h: complex}, noise, sample indices).  axes: the stroke ran
-        without correction; also feed the axes check."""
+    def _cruise_indices(self, m, cap, v, axes):
         # cruise = samples at the commanded speed.  The speed comes from the
         # step position, averaged over at least half an electrical period:
         # at low speed a short window sees few steps (quantization) and the
@@ -1424,18 +1430,24 @@ class Runner:
                 "its wiring / bus load" % (m.label, m.chip_name, v,
                                            1000.0 * gap, 1000.0 * med)))
         cap.cs_scale = self.current_scale(m, v, cap, idx)
-        a = cap.acc[idx]
-        th = cap.theta[idx]
-        fe = v / m.period
-        out = harmonic_lockin(a, th, hs, fe)
-        ad = detrend(a)
-        noise = [abs(2.0 * np.mean(ad * np.exp(-1j * q * th)))
-                 for q in NOISE_ORDERS if q * fe <= m.fmax()] or [0.0]
         if axes:
-            pt = axes_lockin(cap.xyz[idx], th, m.u, self.pc.harmonics, v,
-                             m.period, m.fmax())
+            pt = axes_lockin(cap.xyz[idx], cap.theta[idx], m.u,
+                             self.pc.harmonics, v, m.period, m.fmax())
             pt["speed"] = v
             self.axes.setdefault(m.name, []).append(pt)
+        return idx
+
+    def lockin(self, m, cap, v, hs, axes=False):
+        """Lock-in of the harmonics hs in the cruise part of a stroke:
+        ({h: complex}, noise, sample indices).  axes: the stroke ran
+        without correction; also feed the axes check."""
+        idx = self._cruise_indices(m, cap, v, axes)
+        ad = detrend(cap.acc[idx])
+        th = cap.theta[idx]
+        fe = v / m.period
+        out = _harmonics(ad, th, hs, fe)
+        noise = [abs(2.0 * np.mean(ad * np.exp(-1j * q * th)))
+                 for q in NOISE_ORDERS if q * fe <= m.fmax()] or [0.0]
         return out, float(np.sqrt(np.mean(np.square(noise)))), idx
 
     def lockin3(self, m, cap, v, hs, axes=False, per_axis=False):
@@ -1443,12 +1455,12 @@ class Runner:
         noise per direction, sample indices).  For reading a harmonic along
         the direction the motor actually moves the accelerometer, whatever
         the axes_map is.  per_axis: the noise as an array (x, y, z)."""
-        _, _, idx = self.lockin(m, cap, v, hs, axes=axes)
+        idx = self._cruise_indices(m, cap, v, axes)
         xyz = np.asarray(cap.xyz, dtype=float)[idx]
         th = cap.theta[idx]
         fe = v / m.period
-        out = harmonic_lockin(xyz, th, hs, fe)
         xyz = detrend(xyz)
+        out = _harmonics(xyz, th, hs, fe)
         noise = [np.abs(2.0 * np.mean(
             xyz * np.exp(-1j * q * th)[:, None], axis=0)) ** 2
             for q in NOISE_ORDERS if q * fe <= m.fmax()] or [np.zeros(3)]

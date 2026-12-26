@@ -83,9 +83,16 @@ def detrend(a):
     a = np.asarray(a, dtype=float)
     if len(a) < 3:
         return a
-    x = np.arange(len(a), dtype=float)
-    k = np.polyfit(x, a, 1)
-    return a - (np.outer(x, k[0]) + k[1] if a.ndim == 2 else k[0] * x + k[1])
+    # Uniform sample indices, centred so the intercept is the mean.
+    # Solve the two orthogonal terms directly without starting BLAS
+    # workers for a two-column least-squares problem on every stroke.
+    n = len(a)
+    x = np.arange(n, dtype=float) - 0.5 * (n - 1)
+    y = a - a.mean(axis=0)
+    xx = n * (n * n - 1) / 12.0
+    slope = np.einsum("i,i...->...", x, y) / xx
+    y -= (x[:, None] if a.ndim == 2 else x) * slope
+    return y
 
 
 def harmonic_lockin(a, theta, hs, fe):

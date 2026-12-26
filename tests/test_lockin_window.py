@@ -33,6 +33,23 @@ class Window(unittest.TestCase):
             + drift * (x + 0.8 * np.cos(np.pi * x))
         return a, th
 
+    def test_detrend_matches_linear_fit(self):
+        rng = np.random.RandomState(317)
+        for n in (0, 1, 2, 3, 10, 639, 2048, 4097):
+            x = np.arange(n, dtype=float)
+            samples = rng.normal(size=(n, 6))[:, ::2] + 9800 + x[:, None]
+            for a in (samples, samples[:, 0]):
+                original = a.copy()
+                if n < 3:
+                    expected = original
+                else:
+                    slope, offset = np.polyfit(x, a, 1)
+                    t = x if a.ndim == 1 else x[:, None]
+                    expected = a - (slope * t + offset)
+                np.testing.assert_allclose(measure.detrend(a), expected,
+                                           rtol=0, atol=1e-9)
+                np.testing.assert_array_equal(a, original)
+
     def test_amplitude_and_drift(self):
         a, th = self.signal(30.0)
         z = measure.harmonic_lockin(a, th, [1, 2], 25.0)   # H1 25, H2 50 Hz

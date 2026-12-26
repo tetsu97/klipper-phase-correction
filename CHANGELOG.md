@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* Repeated delta strokes reuse the calculated path within a measurement.
+  Each segment still goes through the normal motion planner.
+* The panel now reloads replaced reports and drops removed files. It keeps
+  up to 16 full reports and a compact verification index for older runs.
+  A late response can no longer replace a newer report in the cache.
+
 ## 0.17.0-beta.2 (2026-12-26)
 
 * The panel now detects a Klipper pause even when the print status shows

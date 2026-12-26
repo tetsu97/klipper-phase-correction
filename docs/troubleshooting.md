@@ -696,6 +696,20 @@ These messages come from `PHASE_CORRECTION_CALIBRATE`,
 **What to do:** Home first. If the brackets say something else, see
 [Angle reference](#angle-reference).
 
+### This print has no correction
+
+Run `PHASE_CORRECTION_STATUS` and check the reason beside each motor.
+With automatic activation, a printer without calibration tables can
+print normally with correction off. Calibrate once the printer is idle,
+then use Verify to check the result. If the profile failed to load or
+the motor setup differs, resolve that cause before recalibrating.
+
+During a file print, a persistent problem can raise one advisory after
+ten seconds. It leaves the print running. Pauses, deliberate disable,
+homing, measurements and motors waiting for motion do not trigger it.
+The existing one-minute message for pending automatic activation still
+applies separately.
+
 ### Not while printing
 
 Run `PHASE_CORRECTION_STATUS` without `MSCNT=1` to see which Klipper

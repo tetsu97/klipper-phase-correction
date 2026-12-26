@@ -93,6 +93,15 @@ below).
   reports this is exact, by `tables_id`, older ones by date), plus an
   off/on graph.
   Only a verified reduction is shown in green.
+  The panel counts an off/on result as verified only with a usable
+  interval from at least two repeats at each measured speed. Two directions
+  in one repeat count as one block. Verification describes the evidence
+  available, even if vibration increased.
+* **Speeds to recheck** in a current single-motor off/on report lists
+  missing repeat intervals, increases and intervals that include zero.
+  Check the absolute levels and noise. Repeat the listed speeds with at
+  least three repeats before changing the profile. This is a suggestion
+  only. The panel starts no motion.
 * **Speed choice**: the Calibrate and Verify dialogs have a *Speeds*
   section (presets, motor speed range, toolhead limit, points to leave
   out, estimated time) that always starts from the printer's defaults

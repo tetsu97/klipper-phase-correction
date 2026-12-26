@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* Faster lookup of speed-dependent correction on 32-bit ARM hosts.
+  Signal analysis fits the linear drift directly and avoids starting
+  BLAS worker threads for three-axis projections on Raspberry Pi.
+* STATUS and the panel explain inactive motors. A file print can now
+  raise one advisory if correction is missing, including when a printer
+  has never been calibrated. The advisory leaves the print running.
+* Overview checks valid repeat blocks at every measured speed before
+  marking a motor verified. The verification report highlights speeds
+  worth checking again with the current profile.
 * [An experimental offline tool](docs/tools.md#extra-verification-speeds-experimental)
   suggests additional verification speeds from previous calibrations of
   one printer. The standard verification plan is unchanged.

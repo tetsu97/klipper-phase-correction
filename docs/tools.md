@@ -10,6 +10,7 @@ measuring moves. Run them as
 
 | Script | Use |
 |---|---|
+| `bench_phase_sk.py` | Build and time both C lookup paths with GCC, including a check for identical output on the workload. Runs offline with the supplied test stubs. |
 | `verify_speeds.py <directory>` | Experimental ranking of extra diagnostic speeds from earlier calibrations of one printer. |
 | `diag_eval.py verify-*.json` | Tables from verification reports: mean displacement per arm and speed (total and per harmonic), every arm paired against the first arm and against `on`, the repeat-to-repeat scatter (noise floor), host→MCU bytes per arm, and the diagnostic checks below. Use it for verifications with more than two `ARMS=`. |
 | `mslut.py decode` / `mslut.py wave H4=0.008 H8=-0.004` | Decode the Trinamic microstep table (MSLUT) and generate `driver_MSLUT*` / `driver_W*` / `driver_X*` / `driver_START_SIN*` config lines for a static angle offset of H4/H8 (the only harmonics a quarter-wave table can carry, phase 0 or 180°). The offset is added to Klipper's default table; 1 LSB ≈ 4 mrad. It also prints the offset the rounded table really produces. A changed table invalidates the calibration (the fingerprint records it). Normally `PHASE_CORRECTION_CALIBRATE_LUT` prints these lines for you; try a table first with the verification arm `lut:h4=E` (see [calibration](calibration.md)). |

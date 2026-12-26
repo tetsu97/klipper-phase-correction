@@ -595,6 +595,23 @@ class Verify(unittest.TestCase):
         v.finish(plans, rows, spec)
         return v, rows, v.reports[0], "\n".join(v.lines)
 
+    def test_report_independent_of_console_and_missing_pairs(self):
+        for missing in ("off", "on"):
+            v = self.make({Y: [1, 2]})
+            v.arms = ["off", "on", "zero"]
+            plans = {n: [(20.0, 10.0), (40.0, 10.0)] for n in v.leaders}
+            rows, spec = v.measure_arms(plans, {})
+            rows = [r for r in rows if r["arm"] != missing]
+            v.lines.clear()
+            report = v._report(plans, rows, spec)
+            self.assertFalse(v.lines or v.reports or v.pc.prompt_lines)
+            self.assertEqual(list(report["by_arm"]), ["on", "zero"])
+            on = report["by_arm"]["on"][X]["disp_harm"]["total"]
+            self.assertIsNone(on["change"])
+            v.finish(plans, rows, spec)
+            self.assertEqual(v.reports, [json.loads(json.dumps(report))])
+            self.assertIn("no valid pairs", v.lines[-1])
+
     def test_a_motor_counts_its_own_harmonics(self):
         v, rows, rep, text = self.run_it({Y: [1, 2]})
         rss = lambda hs: sum(self.OFF[h] ** 2 for h in hs) ** 0.5

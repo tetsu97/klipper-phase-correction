@@ -705,16 +705,9 @@ class Verification(Runner):
                           lambda: pc.set_enabled(was_enabled), self.end], ok)
         return rows, spec
 
-    def finish(self, plans, rows, spec):
-        """Paired comparison of every arm against the reference arm,
-        report and summary."""
-        pc = self.pc
-        arms, ref = self.arms, self.arms[0]
-
-        def pct(x):
-            return "%+.0f%%" % (100 * x) if x is not None else "n/a"
-        lines = []
-        # disturbed strokes: marked in the report, left out of the statistics
+    def _paired_rows(self, rows):
+        """Mark disturbed strokes in place and omit their pairs from statistics."""
+        pc, arms = self.pc, self.arms
         dist_out, drop = {}, set()
         for name in self.leaders:
             dist = disturbed(rows, name, list(pc.harmonics))
@@ -730,28 +723,13 @@ class Verification(Runner):
             count = {a: sum(1 for d in dist if d[3] == a) for a in arms}
             dist_out[name] = {"strokes": [list(d) for d in dist],
                               "kept_speeds": kept, "per_arm": count}
-            n_all = sum(1 for r in rows if r["stepper"] == name)
-            lines.append(
-                "%s: %d of %d strokes disturbed (%s far above the other "
-                "repeats, the other harmonics normal: a bump or sway, not the "
-                "motor; %s)%s" % (
-                    self.motors[name].label, len(dist), n_all,
-                    ", ".join(sorted({"H%d" % d[4] for d in dist})),
-                    ", ".join("%s %d" % (a, count[a]) for a in arms),
-                    "; left out of the comparison with their pairs"
-                    if keys else "") + (
-                    "; not left out at %s mm/s (too many there: run again)"
-                    % ", ".join("%g" % v for v in kept) if kept else ""))
-            for arm in arms[1:]:
-                if count[arm] >= 3 and count[arm] > 2 * count[ref]:
-                    lines.append(
-                        "WARNING %s: more disturbed strokes with %s (%d) "
-                        "than %s (%d): possibly the correction itself; run "
-                        "the verification again" % (
-                            self.motors[name].label, arm, count[arm], ref,
-                            count[ref]))
         srows = [r for r in rows if (r["stepper"], r["rep"], r["speed"],
                                      r["dir"]) not in drop]
+        return srows, dist_out
+
+    def _comparisons(self, plans, srows):
+        pc = self.pc
+        arms, ref = self.arms, self.arms[0]
         by_arm = {}       # every arm vs ref
         for name in self.leaders:
             speeds = [v for v, _ in plans[name]]
@@ -766,6 +744,113 @@ class Verification(Runner):
                     res["disp_harm_all"] = self.compare(
                         srows, name, speeds, "disp_harm_all", ref, arm)
                 by_arm.setdefault(arm, {})[name] = res
+        return by_arm
+
+    def _spectra(self, plans, spec):
+        pc, arms = self.pc, self.arms
+        spectra = {}
+        for name in self.leaders:
+            speeds = [v for v, _ in plans[name]]
+            per_arm = {}
+            for arm in arms:
+                per_arm[arm] = []
+                for v in speeds:
+                    sums, cnt = spec.get((name, v, arm), ([], []))
+                    per_arm[arm].append(
+                        [round(math.sqrt(x / c), 5) if c else None
+                         for x, c in zip(sums, cnt)])
+            spectra[name] = {
+                "edges": [round(float(e), 2) for e in SPEC_EDGES],
+                "speeds": speeds, "period_mm": self.motors[name].period,
+                "harmonics": list(pc.harmonics),
+                "arms": per_arm}
+        return spectra
+
+    def _report(self, plans, rows, spec):
+        """Build the report without formatting console or prompt text."""
+        arms, ref = self.arms, self.arms[0]
+        srows, dist_out = self._paired_rows(rows)
+        by_arm = self._comparisons(plans, srows)
+        unread, worse, sweep = {}, {}, {}
+        for name in self.leaders:
+            speeds = [v for v, _ in plans[name]]
+            hs = self.motor_hs(name)
+            u = unreadable(srows, name, speeds, hs, ref)
+            if u:
+                unread[name] = u
+            for arm in arms[1:]:
+                w = worse_harmonics(srows, name, speeds, hs, ref, arm)
+                if w:
+                    worse.setdefault(arm, {})[name] = w
+            if self.sweep:
+                cur = sweep_curves(rows, name, speeds, hs, arms)
+                cur["knots"] = self.knots_of(name)
+                sweep[name] = cur
+        link = self.link_report(plans, rows)
+        spectra = self._spectra(plans, spec)
+        return {
+            "rows": rows, "spectra": spectra,
+            "groups": {n: self.motors[n].members for n in self.leaders
+                       if len(self.motors[n].members) > 1},
+            "where": {n: self.motors[n].where() for n in self.leaders
+                      if self.motors[n].where()},
+            "moves": self.moves or None,
+            # per measured motor: the harmonics "disp_harm" counts
+            # (harmonics_<stepper>; rows: "disp_harm_all" with the rest)
+            "motor_harmonics": {n: self.motor_hs(n)
+                                for n in self.leaders},
+            "repeats": self.repeats, "arms": arms, "reference": ref,
+            "sweep": sweep or None,
+            "worse": worse or None,
+            "unreadable": unread or None,
+            "disturbed": dist_out or None,
+            "link": link or None,
+            "by_arm": by_arm}
+
+    def _disturbance_lines(self, report):
+        arms, ref = self.arms, self.arms[0]
+        rows = report["rows"]
+        lines = []
+        for name, result in (report["disturbed"] or {}).items():
+            dist = result["strokes"]
+            count = result["per_arm"]
+            kept = result["kept_speeds"]
+            dropped = any(d[1] not in kept for d in dist)
+            n_all = sum(1 for r in rows if r["stepper"] == name)
+            lines.append(
+                "%s: %d of %d strokes disturbed (%s far above the other "
+                "repeats, the other harmonics normal: a bump or sway, not the "
+                "motor; %s)%s" % (
+                    self.motors[name].label, len(dist), n_all,
+                    ", ".join(sorted({"H%d" % d[4] for d in dist})),
+                    ", ".join("%s %d" % (a, count[a]) for a in arms),
+                    "; left out of the comparison with their pairs"
+                    if dropped else "") + (
+                    "; not left out at %s mm/s (too many there: run again)"
+                    % ", ".join("%g" % v for v in kept) if kept else ""))
+            for arm in arms[1:]:
+                if count[arm] >= 3 and count[arm] > 2 * count[ref]:
+                    lines.append(
+                        "WARNING %s: more disturbed strokes with %s (%d) "
+                        "than %s (%d): possibly the correction itself; run "
+                        "the verification again" % (
+                            self.motors[name].label, arm, count[arm], ref,
+                            count[ref]))
+        return lines
+
+    def _comparison_lines(self, plans, by_arm):
+        pc = self.pc
+        arms, ref = self.arms, self.arms[0]
+
+        def pct(x):
+            return "%+.0f%%" % (100 * x) if x is not None else "n/a"
+        lines = []
+        for name in self.leaders:
+            speeds = [v for v, _ in plans[name]]
+            for arm in arms[1:]:
+                res = by_arm[arm][name]
+                mine = self.motor_hs(name)
+                left = [h for h in pc.harmonics if h not in mine]
                 head = "%s: %s" % (self.motors[name].label,
                                    "" if arms == ["off", "on"]
                                    else "%s vs %s: " % (arm, ref))
@@ -808,6 +893,12 @@ class Verification(Runner):
                                  % (c["speed"], c["off_um"], c["on_um"],
                                     pct(c["change"]), pct(c["ci"][0]),
                                     pct(c["ci"][1])))
+        return lines
+
+    def _warning_lines(self, plans, report):
+        pc = self.pc
+        arms, ref = self.arms, self.arms[0]
+        lines = []
         cal_range, outside = {}, {}
         for name in self.leaders:
             if not self.sweep:
@@ -829,13 +920,7 @@ class Verification(Runner):
                                 len(plans[name]),
                                 ", ".join("%g" % v for v in out),
                                 rng[0], rng[1]))
-        unread = {}
-        for name in self.leaders:
-            speeds = [v for v, _ in plans[name]]
-            u = unreadable(srows, name, speeds, self.motor_hs(name), ref)
-            if not u:
-                continue
-            unread[name] = u
+        for name, u in (report["unreadable"] or {}).items():
             byh = {}
             for c in u:
                 byh.setdefault(c["h"], []).append(c["speed"])
@@ -845,15 +930,12 @@ class Verification(Runner):
                     self.motors[name].label, "; ".join(
                         "H%d at %s mm/s" % (h, ", ".join("%g" % v for v in vs))
                         for h, vs in sorted(byh.items()))))
-        worse = {}
+        worse = report["worse"] or {}
         for name in self.leaders:
-            speeds = [v for v, _ in plans[name]]
             for arm in arms[1:]:
-                w = worse_harmonics(srows, name, speeds,
-                                    self.motor_hs(name), ref, arm)
+                w = worse.get(arm, {}).get(name)
                 if not w:
                     continue
-                worse.setdefault(arm, {})[name] = w
                 byh = {}
                 for c in w:
                     byh.setdefault(c["h"], []).append(c)
@@ -882,27 +964,30 @@ class Verification(Runner):
                     "speeds - see the console" % (
                         self.motors[name].label,
                         ", ".join("H%d" % h for h in sorted(byh))))
-        sweep = {}
-        if self.sweep:
-            for name in self.leaders:
-                speeds = [v for v, _ in plans[name]]
-                cur = sweep_curves(rows, name, speeds, self.motor_hs(name),
-                                   arms)
-                cur["knots"] = self.knots_of(name)
-                sweep[name] = cur
-                top = top_residuals(cur, ref, arms[1])
-                lines.append("%s sweep %g-%g mm/s, %d speeds: largest "
-                             "residuals (%s) %s" % (
-                                 self.motors[name].label, speeds[0],
-                                 speeds[-1], len(speeds), arms[1],
-                                 "; ".join(
-                                     "%g mm/s H%d %.2f um (%s %.2f)%s" % (
-                                         t["speed"], t["h"], t["on"], ref,
-                                         t["off"], ", between calibration "
-                                         "speeds %g and %g" % t["between"]
-                                         if t["between"] else "")
-                                     for t in top) or "none"))
-        link = self.link_report(plans, rows)
+        return lines
+
+    def _sweep_lines(self, plans, sweep):
+        arms, ref = self.arms, self.arms[0]
+        lines = []
+        for name, cur in sweep.items():
+            speeds = [v for v, _ in plans[name]]
+            top = top_residuals(cur, ref, arms[1])
+            lines.append("%s sweep %g-%g mm/s, %d speeds: largest "
+                         "residuals (%s) %s" % (
+                             self.motors[name].label, speeds[0],
+                             speeds[-1], len(speeds), arms[1],
+                             "; ".join(
+                                 "%g mm/s H%d %.2f um (%s %.2f)%s" % (
+                                     t["speed"], t["h"], t["on"], ref,
+                                     t["off"], ", between calibration "
+                                     "speeds %g and %g" % t["between"]
+                                     if t["between"] else "")
+                                 for t in top) or "none"))
+        return lines
+
+    def _link_lines(self, link):
+        pc = self.pc
+        lines = []
         for mcu_name, lk in sorted(link.items()):
             pts = ", ".join("%g KB/s at %g mm/s" % (k, v) for v, k in
                             zip(lk["speeds"], lk["kBs"]) if k is not None)
@@ -927,41 +1012,18 @@ class Verification(Runner):
                     "WARNING: the step data to MCU '%s' gets close to what "
                     "its %s link carries from about %g mm/s - see the console"
                     % (mcu_name, lk["kind"], lk["warn_from"]))
-        spectra = {}
-        for name in self.leaders:
-            speeds = [v for v, _ in plans[name]]
-            per_arm = {}
-            for arm in arms:
-                per_arm[arm] = []
-                for v in speeds:
-                    sums, cnt = spec.get((name, v, arm), ([], []))
-                    per_arm[arm].append(
-                        [round(math.sqrt(x / c), 5) if c else None
-                         for x, c in zip(sums, cnt)])
-            spectra[name] = {
-                "edges": [round(float(e), 2) for e in SPEC_EDGES],
-                "speeds": speeds, "period_mm": self.motors[name].period,
-                "harmonics": list(pc.harmonics),
-                "arms": per_arm}
+        return lines
+
+    def finish(self, plans, rows, spec):
+        """Summarize the same comparisons we save in the JSON report."""
+        report = self._report(plans, rows, spec)
+        lines = self._disturbance_lines(report)
+        lines.extend(self._comparison_lines(plans, report["by_arm"]))
+        lines.extend(self._warning_lines(plans, report))
+        lines.extend(self._sweep_lines(plans, report["sweep"] or {}))
+        lines.extend(self._link_lines(report["link"] or {}))
         try:
-            path = self.write_json("verify", {
-                "rows": rows, "spectra": spectra,
-                "groups": {n: self.motors[n].members for n in self.leaders
-                           if len(self.motors[n].members) > 1},
-                "where": {n: self.motors[n].where() for n in self.leaders
-                          if self.motors[n].where()},
-                "moves": self.moves or None,
-                # per measured motor: the harmonics "disp_harm" counts
-                # (harmonics_<stepper>; rows: "disp_harm_all" with the rest)
-                "motor_harmonics": {n: self.motor_hs(n)
-                                    for n in self.leaders},
-                "repeats": self.repeats, "arms": arms, "reference": ref,
-                "sweep": sweep or None,
-                "worse": worse or None,
-                "unreadable": unread or None,
-                "disturbed": dist_out or None,
-                "link": link or None,
-                "by_arm": by_arm})
+            path = self.write_json("verify", report)
             lines.append("report %s (+ .png)" % path)
         except self.printer.command_error as e:
             lines.append("report NOT WRITTEN (%s)" % e)

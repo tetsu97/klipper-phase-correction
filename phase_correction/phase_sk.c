@@ -20,8 +20,7 @@
 
 #define PS_MAXH 8            // harmonic slots  (Python: stepper.MAXH)
 // 32 since 9. 12. 2026 (16 before): room for speeds added to a calibration
-// later
-// (MERGE=1, the gap points).  A table is 776 bytes, 16 of them per motor.
+// later (MERGE=1, the gap points).
 #define PS_NSPD 32           // speed points per table (Python: profiles.NSPD)
 #define PS_2PI 6.283185307179586
 // Motor velocity window: a backward finite difference over this time on the
@@ -36,8 +35,23 @@
 #define PS_LUT_BITS 12
 #define PS_LUT_SIZE (1 << PS_LUT_BITS)
 
+// Measured on 32-bit Raspberry Pi OS (CM4). Other targets keep their
+// existing layout and math. Tests build both paths on the same host.
+#ifndef PS_ARM_FAST
+#if defined(__arm__) && defined(__ARM_ARCH) && __ARM_ARCH >= 6
+#define PS_ARM_FAST 1
+#else
+#define PS_ARM_FAST 0
+#endif
+#endif
+#define PS_BINS 128
+#define PS_BIN_MM_S 4.
+
 struct ps_table {
     int n;
+#if PS_ARM_FAST
+    unsigned char hint[PS_BINS]; // first right endpoint near each bin centre
+#endif
     double v[PS_NSPD], mag[PS_NSPD], pha[PS_NSPD];  // mm/s, mm, rad
 };
 
@@ -74,13 +88,18 @@ ps_sin(double x)
     int i;
     double f;
     if (fabs(u) < 4.e18) {
-        // floor() without libm (a call per use on x86-64 and 32-bit ARM
-        // with the default flags); the same values as the branch below
+#if PS_ARM_FAST
+        // Avoid a double -> int64 -> double round trip on 32-bit ARM.
+        f = floor(u);
+        i = (int)((long long)f & (PS_LUT_SIZE - 1));
+#else
+        // Avoid a libm call on x86-64 with default compiler flags.
         long long iu = (long long)u;
         if ((double)iu > u)
             iu--;
         f = (double)iu;
         i = (int)(iu & (PS_LUT_SIZE - 1));
+#endif
     } else {
         f = floor(u);
         i = (int)(f - PS_LUT_SIZE * floor(f / PS_LUT_SIZE));
@@ -123,6 +142,15 @@ ps_lookup(const struct ps_table *t, double av, double *mag, double *pha)
     // search, at most 5 steps for 32 points - this runs per harmonic and
     // direction for every position the step solver asks for
     int j = 1, hi = n - 1;
+#if PS_ARM_FAST
+    // A bin can straddle several knots. Use the hint only for a proven
+    // bracket, including the same equality rule as the binary search.
+    if (av < PS_BINS * PS_BIN_MM_S) {
+        int guess = t->hint[(int)(av / PS_BIN_MM_S)];
+        if (av > t->v[guess - 1] && av <= t->v[guess])
+            j = hi = guess;
+    }
+#endif
     while (j < hi) {
         int mid = (j + hi) / 2;
         if (av > t->v[mid])
@@ -457,6 +485,17 @@ phase_sk_set_table(struct stepper_kinematics *sk, int dir, int slot, int n
         t->mag[i] = mag_mm[i];
         t->pha[i] = pha[i];
     }
+#if PS_ARM_FAST
+    if (n > 1) {
+        int j = 1;
+        for (i = 0; i < PS_BINS; i++) {
+            double mid = (i + .5) * PS_BIN_MM_S;
+            while (j < n - 1 && mid > v[j])
+                j++;
+            t->hint[i] = j;
+        }
+    }
+#endif
     t->n = n;
     return 0;
 }

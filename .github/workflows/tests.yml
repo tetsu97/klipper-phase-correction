@@ -41,6 +41,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - name: Compare native position calculations (timings in log)
+        run: python3 tools/bench_phase_sk.py
       - name: Web panel script syntax
         run: |
           node -e '

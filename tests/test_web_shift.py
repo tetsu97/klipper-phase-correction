@@ -56,11 +56,11 @@ process.stdout.write(JSON.stringify(out));
 """
 
 
-def build():
+def build(*flags):
     """The harness without floating point contraction: C as written, so
     the comparison can be exact (clang fuses a * b + c on arm64)."""
     out = os.path.join(tempfile.mkdtemp(), "harness.so")
-    base = [CC, "-shared", "-fPIC", "-O2", "-Wall", "-o", out,
+    base = [CC, "-shared", "-fPIC", "-O2", "-Wall", *flags, "-o", out,
             "-I", os.path.join(HERE, "csk"),
             os.path.join(HERE, "csk", "harness.c"), "-lm"]
     strict = True
@@ -166,6 +166,27 @@ def queries(rng, ps):
     vs = rng.sample(vs, min(len(vs), 40)) + [rng.uniform(0, 450)
                                               for _ in range(12)]
     return [[rng.uniform(-400, 400), s * v] for v in vs for s in (1, -1)]
+
+
+@unittest.skipIf(CC is None, "needs a C compiler")
+class ArmLookup(unittest.TestCase):
+    def test_exact_fallback_and_knots(self):
+        old, _ = build("-DPS_ARM_FAST=0")
+        new, _ = build("-DPS_ARM_FAST=1")
+        rng = random.Random(104)
+        for _ in range(120):
+            ps = random_ps(rng)
+            q = queries(rng, ps)
+            self.assertEqual(c_shift(old, ps, q), c_shift(new, ps, q))
+        # Multiple knots in one bin and speeds beyond the last bin.
+        ps.update(vfade0=0., vfade1=0., vmin=0., vfull=0.)
+        vs = [1., 40., 40.1, 40.2, 41., 511., 512., 513., 800.]
+        for d in (0, 1):
+            ps["t"][d][0] = dict(n=len(vs), v=vs, mag=[.001] * len(vs),
+                                  pha=[i * .17 for i in range(len(vs))])
+        q = [(pos, sign * (v + dv)) for pos in (-25., 0., 80., 1.e15)
+             for v in vs for sign in (-1, 1) for dv in (-1e-10, 0., 1e-10)]
+        self.assertEqual(c_shift(old, ps, q), c_shift(new, ps, q))
 
 
 @unittest.skipIf(NODE is None, "no node")

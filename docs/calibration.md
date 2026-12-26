@@ -34,10 +34,12 @@
   `max_accel` / 0.71). The travel moves between the measuring strokes use
   at most 5000 mm/s² and `minimum_cruise_ratio` is set to 0 during the
   run; both are restored at the end.
-* A measurement cannot be paused. It can be stopped before its next point
-  (`POST /printer/phase_correction/stop`, the web panel's *Stop after this
-  point*; the G-code queue is busy meanwhile): a calibration then keeps the
-  previous tables, a verification writes no report. An emergency stop
+* A measurement cannot be paused. Use the panel's stop button or
+  `POST /printer/phase_correction/stop` while the G-code queue is busy.
+  Calibration finishes the current stroke, skips the remaining probes
+  and restores the previous tables. Verification finishes the current
+  point and writes no report. Cleanup may still move the toolhead or
+  restore a shifted motor to its starting position. An emergency stop
   ends it at once. The saved profile is only written at the end of a
   calibration; the one it replaces is kept as `profile.prev.json`
   (`PHASE_CORRECTION_RESTORE`).
@@ -1071,7 +1073,7 @@ across and in Z, their ratios and warnings).
 | `PHASE_CORRECTION_DISABLE [ALLOW_PRINT=1]` | Disable until the next restart (or `ENABLE`). The step output is then stock (see [how it works](how_it_works.md)). A microstep table in `printer.cfg` stays active. |
 | `PHASE_CORRECTION_VIBRATION_TEST [TOOL=auto\|shaketune\|wobblescope]` | OFF/ON comparison with Shake&Tune or Wobblescope (setting `vibration_test`), the other options as `PHASE_CORRECTION_SHAKETUNE` / `WOBBLESCOPE` ([docs](shaketune.md)) |
 | `PHASE_CORRECTION_PLOT [REPORT=calibration-...json] [THEME=light\|dark]` | Draw the PNG of a report in the background (default: the newest reports without a PNG). `THEME=` draws in that theme instead of `plot_theme`; without `REPORT=` it redraws the recent reports. Needs matplotlib in Klipper's Python; errors go to `report.log` in the results folder. The panel's *Draw PNG*. |
-| `PHASE_CORRECTION_STOP` | Stop the running measurement before its next point; a Wobblescope comparison after the running test. The same as the panel's stop button (`POST /printer/phase_correction/stop`); from the console it works only when the G-code queue is free (WOBBLESCOPE), the other measurements hold it. |
+| `PHASE_CORRECTION_STOP` | Stop after the current calibration stroke, verification point or comparison test. The same as the panel's stop button (`POST /printer/phase_correction/stop`); from the console it works only when the G-code queue is free (WOBBLESCOPE), the other measurements hold it. |
 | `PHASE_CORRECTION_GUIDE [STEP=0-4]` | The web panel's first calibration guide as a pop-up (`action:prompt`: Mainsail, Fluidd, KlipperScreen), text only: what the correction does, what the calibration will do on this printer (time, motors), a readiness check (numpy, accelerometer per motor, homing, nothing printing) and how to read the result. Moves nothing itself; its *Home all axes…* and *Calibrate…* buttons ask once more before `G28` / `PHASE_CORRECTION_CALIBRATE` (the buttons call it with `ACTION=` / `FROM=`, not meant to be typed). Without a profile Klipper's start prints a one-line hint to it. |
 | `PHASE_CORRECTION_PROMPT [ACTION=close\|verify\|disable]` | The buttons of the result pop-up shown after a calibration or verification (`end_prompt`): close it, and with `ACTION=` run the verification or disable the correction. |
 | `PHASE_CORRECTION_SAVE [ADOPT=1]` | Save the tables to the configured profile. Each motor keeps the driver fingerprint it was calibrated with. `ADOPT=1` records the current setup for **every** motor with tables (and the current angle between the motors of a pair, see [hardware](hardware.md#awd)); check all listed differences first, and recalibrate a motor that really changed (`CALIBRATE STEPPER=`). `ADOPT=1` is refused while printing (it can switch a motor's correction on). |

@@ -154,8 +154,9 @@ def guide_messages(step, plan, ready):
                 "bed centre. Then, one motor at a time, it runs fast strokes "
                 "back and forth through the centre while the accelerometer "
                 "records.",
-                "It is loud at the top speeds. PHASE_CORRECTION_STOP ends it "
-                "after the current point; the previous profile then stays.",
+                "It is loud at the top speeds. Stop in the phase correction "
+                "panel ends it after the current stroke and keeps the "
+                "previous profile.",
                 "At the end the profile is saved and the correction is "
                 "switched on."]
     elif step == 3:
@@ -218,7 +219,8 @@ def guide_confirm(action, back):
         text = ["The toolhead runs fast strokes across the whole bed, one "
                 "motor at a time; Z moves to the calibration height first.",
                 "Whole bed clear, nothing loose on the toolhead. "
-                "PHASE_CORRECTION_STOP ends it after the current point.",
+                "Use Stop in the phase correction panel to finish after "
+                "the current stroke.",
                 "The new profile is saved and enabled when it finishes."]
         yes = "Start calibration|%s ACTION=calibrate|primary" % GUIDE
     out = ["action:prompt_begin " + _clean(title)]

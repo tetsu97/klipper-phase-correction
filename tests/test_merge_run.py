@@ -21,6 +21,7 @@ import os
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pc import load  # noqa: E402
@@ -384,6 +385,38 @@ class Boundary(Base):
             cal.on_run = on_run
         cal = self.failing("accelerometer: no data", arrange)
         self.assertEqual(cal.moves[-1], "end")      # the way back still runs
+
+    def test_stop_between_probes_and_during_travel(self):
+        # Exercise the real cruise boundary in a MERGE, including a stop
+        # delivered by the reactor while waiting for the approach move.
+        for during_travel in (False, True):
+            with self.subTest(during_travel=during_travel):
+                def arrange(cal):
+                    def stop():
+                        cal.pc.stop_request = True
+
+                    cal.travel_speed = 90.
+                    cal.motor_point = lambda m, s: [s, 0., None]
+                    cal.toolhead = SimpleNamespace(
+                        manual_move=lambda *a: cal.moves.append("travel"),
+                        dwell=lambda t: None, wait_moves=stop)
+                    cal.tx_bytes = lambda m: self.fail("started acquisition")
+                    cal.pc.set_progress = lambda **kw: self.assertTrue(
+                        kw["stop_after_stroke"])
+
+                    def after_probe(m, v):
+                        stop()
+                        del cal.run_at  # use the real cruise for the next probe
+                    if during_travel:
+                        del cal.run_at
+                    else:
+                        cal.on_run = after_probe
+
+                cal = self.failing("stopped on request after 0 of 2",
+                                   arrange, names=(X,), merge_into=True,
+                                   speeds_by={X: [60.]})
+                self.assertEqual(cal.moves.count("travel"), int(during_travel))
+                self.assertEqual(cal.moves[-1], "end")
 
     def test_stop_in_the_last_gap_point_of_a_motor(self):
         # the stop arrives in X's last stroke: nothing checks it inside

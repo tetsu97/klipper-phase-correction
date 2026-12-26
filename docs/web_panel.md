@@ -30,9 +30,10 @@ below).
   verification starts only if the calibration succeeded).
 * **Errors and stopping**: a failed command stays on the Overview (with
   *dismiss*) instead of a browser alert. The run card has **Stop after
-  this point** (a calibration keeps the previous profile, a verification
-  writes no report and restores the correction state) and **Emergency
-  stop** (two clicks; Klipper then needs `FIRMWARE_RESTART`). After a run
+  this stroke** during calibration. It keeps the previous profile. During
+  verification, **Stop after this point** restores the correction state
+  without writing a report. **Emergency stop** takes two clicks and
+  requires `FIRMWARE_RESTART`. After a run
   the card says how it ended (finished, stopped, failed with the message),
   links the report and shows the run's warnings (status `last_run`).
 * **Previous profile**: the Profile card offers *Restore…* when a previous

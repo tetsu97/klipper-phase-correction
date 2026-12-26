@@ -107,14 +107,15 @@ class Previous(unittest.TestCase):
 class Panel(unittest.TestCase):
     def test_verdict_and_staleness(self):
         html = (HERE.parent / "web/index.html").read_text(encoding="utf-8")
-        code = html.split("// >>> profile comparison")[1].split(
+        code = html[html.index("const pct ="):html.index("const rms =")]
+        code += html.split("// >>> profile comparison")[1].split(
             "// <<< profile comparison")[0]
         code += html[html.index("function speedEvidence("):
                      html.index("function hasVerification(")]
         code += html[html.index("function fits("):html.index('// "...-YYYYMMDD')]
         code += html[html.index("function covered("):html.index("function isStale(")]
         subprocess.run(["node", "-"], text=True, check=True, input=code + r"""
-const assert = require("assert").strict, pct=String, esc=String, fmt=String;
+const assert = require("assert").strict, esc=String, fmt=String;
 const pc=()=>({previous:"then",tables_id:{x:"now"}}), css=String, legend=()=>"",
       chart=x=>{assert.equal(x.series.length,3);return "chart";};
 const cell={speed:20,pairs:6,blocks:3,ci:[.1,.3],change:.2,off_um:5,on_um:6};
@@ -144,4 +145,11 @@ assert(render().includes("Keep it"));
 d.cells[0].pairs=5;
 assert(render().includes("Incomplete"));
 assert.equal(profileComparison({},"x"),"");
+d.total.change=-.004102;
+assert(render().includes("Current vs previous · −0.4 %"));
+assert.equal(pct(.004102), "+0.4 %");
+assert.equal(pct(-.94683), "−95 %");
+assert.equal(pct(-0), "0 %");
+assert.equal(pct(-.00001), "0 %");
+assert.equal(pct(null), "–");
 """)

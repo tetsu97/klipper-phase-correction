@@ -111,7 +111,7 @@ class Readiness(unittest.TestCase):
         pc.broken = pc.background = pc.progress = pc.calibrating = None
         pc._measuring = pc.forced = False
         pc.enabled = pc.has_numpy = pc.auto_enable = True
-        pc._verification_ids = {}
+        pc._verification_ids = set()
         pc.kinematics_name = "delta"
         pc.user_choice = None
         pc.profile = pc.profile_error = None
@@ -155,12 +155,36 @@ class Readiness(unittest.TestCase):
         on = {"left": result}
         report = dict(arms=["off", "on"], moves=moves, by_arm={"on": on})
         diagnostics.record_verification(self.pc, report)
-        self.assertEqual(self.pc._verification_ids, {})
+        self.assertFalse(self.pc._verification_ids)
         on["right"] = result
         diagnostics.record_verification(self.pc, report)
         self.assertEqual(self.check().count("verified since restart"), 2)
+        self.ids["y"] = "new"
+        diagnostics.record_verification(self.pc, report)
+        self.ids["y"] = "b"
+        self.assertEqual(self.check().count("verified since restart"), 2)
         self.gains["x"] = 1.
         self.assertEqual(self.check().count("no matching VERIFY"), 2)
+
+    def test_restore_after_verifying_both_profiles(self):
+        self.ids.update(x="a", y="same")
+        result = {"disp_harm": {"cells": [
+            dict(blocks=3, pairs=6, change=-.4, ci=[-.6, -.2])]}}
+        on = {"x": result, "y": result}
+        report = dict(arms=["off", "on"], groups={}, by_arm={"on": on})
+        diagnostics.record_verification(self.pc, report)
+        self.ids["x"] = "b"
+        self.assertEqual(self.check().count("verified since restart"), 1)
+        del on["y"]
+        report["arms"].append("previous")
+        diagnostics.record_verification(self.pc, report)
+        for key in ("a", "b", "a"):
+            self.ids["x"] = key
+            self.assertEqual(self.check().count("verified since restart"), 2)
+        self.gains["x"] = .98
+        self.assertEqual(self.check().count("verified since restart"), 1)
+        self.gains["x"] = 1.
+        self.assertEqual(self.check().count("verified since restart"), 2)
 
     def test_check_warns_for_missing_selected_sensor(self):
         self.pc.accel_for = lambda n, axis: (
@@ -193,10 +217,12 @@ class Readiness(unittest.TestCase):
         report = dict(arms=["off", "on"], groups={"x": ["x", "y"]},
                       by_arm={"on": {"x": {"disp_harm": {"cells": [cell]}}}})
         diagnostics.record_verification(pc, report)
-        self.assertEqual(pc._verification_ids, {})
+        self.assertFalse(pc._verification_ids)
         cell.update(blocks=2, ci=[-.6, -.2])
         diagnostics.record_verification(pc, report)
-        self.assertEqual(pc._verification_ids["x"], {"x": ("a", 1.), "y": ("b", 1.)})
+        diagnostics.record_verification(pc, report)
+        self.assertEqual(len(pc._verification_ids), 1)
+        self.assertEqual(self.check().count("verified since restart"), 2)
         self.gains["y"] = .9
         self.assertEqual(self.check().count("no matching VERIFY"), 2)
         self.gains["y"] = 1.

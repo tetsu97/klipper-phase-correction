@@ -465,6 +465,8 @@ class Point:
     def block(self, state, wants, length=None):
         """wants: {sgn: [(c0, c1, kind)]} run at one angle, alternating the
         directions.  -> {sgn: [(D, z, noise, angle)]}"""
+        # Skip the next solo move on STOP. Cleanup still homes the shifter.
+        self.cal.check_stop()
         self.sh.go(state)
         out = {s: [] for s in wants}
         n = max(len(w) for w in wants.values())

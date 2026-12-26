@@ -433,6 +433,8 @@ class Runner:
         el = time.time() - self.p_t0
         eta = (el / self.p_done * (self.p_total - self.p_done)
                if self.p_done else None)
+        if self.p_mode == "calibration":
+            extra["stop_after_stroke"] = True
         self.pc.set_progress(mode=self.p_mode, stepper=stepper,
                              index=self.p_done + 1, total=self.p_total,
                              speed=speed, dir=sgn, elapsed=round(el, 1),
@@ -1054,6 +1056,10 @@ class Runner:
     def cruise(self, m, v, sgn, delta, tag=None):
         """Constant speed cruise of motor m at v (motor mm/s).  tag: what
         the caller measured (kept with the raw data, RAW=1)."""
+        # A calibration point spans multiple probes, sometimes retries.
+        # Stop between strokes, before any travel or sensor acquisition.
+        if self.p_mode == "calibration":
+            self.check_stop()
         s0, s1 = -sgn * delta / 2.0, sgn * delta / 2.0
         th = self.toolhead
         self.last_delta = delta
@@ -1066,6 +1072,8 @@ class Runner:
         th.manual_move(self.motor_point(m, s0), self.travel_speed)
         th.dwell(SETTLE_TRAVEL)
         th.wait_moves()
+        if self.p_mode == "calibration":
+            self.check_stop()  # a request may have arrived during travel
         tx0 = self.tx_bytes(m)
         mcu, drops0 = accel_mcu(m.chip), self._drops(m.chip)
         if mcu is not None and mcu_down(mcu):

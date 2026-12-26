@@ -70,5 +70,7 @@ A matching verification needs usable paired intervals at every measured
 speed. The tables and TRIM gains of all motors in the group must match.
 A MOVES report requires usable intervals for every move and matching
 tables and gains for every participating motor. A matching measurement
-can show increased vibration. The panel can also look up older
+can show increased vibration. CHECK remembers all matching combinations
+since startup, including a profile brought back by RESTORE after another
+profile was verified. The panel can also look up older
 reports on disk, so its coverage can survive a restart.

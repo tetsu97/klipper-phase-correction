@@ -166,11 +166,11 @@ class PhaseCorrection:
         # mutated, so that klippy's status diffing sees every change
         self.progress = None
         self.recent = []
-        self._verification_ids = {}
+        self._verification_ids = set()
         self.last_report = None
         self.live = None              # PHASE_CORRECTION_LIVE result
         # stop request (API phase_correction/stop): the running measurement
-        # ends before its next point
+        # finishes the current stroke (calibration) or point
         self.stop_request = False
         self.last_run = None          # outcome of the last measurement
         # a comparison that runs beside the G-code queue (WOBBLESCOPE)
@@ -2368,17 +2368,20 @@ class PhaseCorrection:
                 "wobblescope": {"%g" % a: round(wobblescope.run_seconds(
                     ws, a)) for a in wobblescope.ANGULAR_STEPS}}}))
 
-    cmd_STOP_help = ("Stop the running measurement before its next point "
-                     "(a Wobblescope comparison after the running test)")
+    cmd_STOP_help = ("Stop after the current calibration stroke, measurement "
+                     "point or comparison test")
 
     def cmd_STOP(self, gcmd):
         if not self.progress:
             gcmd.respond_info("no phase correction measurement is running")
             return
         self.stop_request = True
+        mode = self.progress.get("mode", "")
+        unit = "this stroke" if mode in ("calibration", "live") else "this point"
+        if self.background is not None:
+            unit = "the running test"
         gcmd.respond_info("phase correction %s: stopping after %s" % (
-            self.progress.get("mode", ""), "the running test"
-            if self.background is not None else "this point"))
+            mode, unit))
 
     cmd_LIVE_help = ("Live view of the motor harmonics, correction off/on "
                      "in turns (moves the printer): [STEPPER=] [SPEED=40] "
@@ -2388,8 +2391,8 @@ class PhaseCorrection:
         self._measure(gcmd, "live", "LiveView")
 
     def _handle_stop(self, web_request):
-        """Stop the running measurement before its next point (live view:
-        after the current stroke).  A calibration keeps the previous
+        """Stop before the next point (calibration and live view stop
+        between strokes).  A calibration keeps the previous
         tables, a verification restores the correction state."""
         running = bool(self.progress)
         if running:

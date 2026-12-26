@@ -205,7 +205,7 @@ Full list and recommendations (spreadCycle, `[autotune_tmc]`, microsteps):
 > [!WARNING]
 > The calibration moves the toolhead across the bed at up to 280 mm/s motor speed.
 > * Clear the **whole bed** first.
-> * It cannot be paused; the panel's *Stop after this point* (or an emergency stop) ends it and keeps the previous calibration.
+> * Calibration cannot be paused. Use *Stop after this stroke* in the panel to keep the previous calibration.
 > * It replaces the previous calibration (kept as a backup: `PHASE_CORRECTION_RESTORE`) and switches the correction on.
 
 4. **Calibrate:** open **Phase correction** in the Mainsail sidebar. The first time, a

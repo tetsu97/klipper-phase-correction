@@ -136,9 +136,10 @@ def record_verification(pc, report):
 
     def remember(members):
         if all(ids.get(m) for m in members):
-            snapshot = {m: (ids[m], pc.trim_gain(m)) for m in members}
-            for motor in members:
-                pc._verification_ids[motor] = snapshot
+            # RESTORE can bring back an earlier profile. Retain each
+            # distinct verified combination once, without the report.
+            pc._verification_ids.add(frozenset(
+                (m, ids[m], pc.trim_gain(m)) for m in members))
 
     if moves:
         # A single move cannot stand in for the other directions.
@@ -163,6 +164,10 @@ def readiness(pc):
     lines.extend("Check: " + text for text in warnings)
     off = inactive_reasons(pc)
     ids = pc.tables_ids()
+    current = {(n, ids.get(n), pc.trim_gain(n)) for n in pc.names}
+    # All members of a group or MOVES run must still match together.
+    verified = {n for snapshot in pc._verification_ids if snapshot <= current
+                for n, _, _ in snapshot}
     for name in pc.names:
         st = pc.steppers.get(name)
         if st is None:
@@ -173,11 +178,7 @@ def readiness(pc):
                  "setup mismatch" if name in pc.profile_problems else
                  "tables present")
         active = "attached" if st.attached else off.get(name, "detached")
-        snapshot = pc._verification_ids.get(name)
-        checked = ("verified" if snapshot and all(
-            (ids.get(n), pc.trim_gain(n)) == value
-            for n, value in snapshot.items())
-            else "no matching VERIFY")
+        checked = "verified" if name in verified else "no matching VERIFY"
         lines.append("%s: %s, phase %s, %s, %s since restart" %
                      (name, setup, phase, active, checked))
         detail = driver_context(st)

@@ -759,7 +759,12 @@ function driverFaults(p) {
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (x, d = 2) => x == null || !isFinite(x) ? "–" : Number(x).toFixed(d);
-const pct = x => x == null || !isFinite(x) ? "–" : (x >= 0 ? "+" : "−") + Math.abs(100 * x).toFixed(0) + " %";
+const pct = x => {
+  if (x == null || !isFinite(x)) return "–";
+  const value = Math.abs(100 * x);
+  const rounded = value.toFixed(value < 1 ? 1 : 0);
+  return Number(rounded) === 0 ? "0 %" : (x < 0 ? "−" : "+") + rounded + " %";
+};
 const rms = a => a.length ? Math.sqrt(a.reduce((s, x) => s + x * x, 0) / a.length) : NaN;
 const uniq = a => [...new Set(a)];
 const fmtTime = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
@@ -1392,11 +1397,15 @@ function viewLive(p, done) {
   let h = `<div class="card">`;
   if (!done) {
     const frac = pr.total ? (pr.index - 1) / pr.total : 0;
+    // Older plugins only check for a stop between complete points.
+    const unit = cmp ? "test" : pr.stop_after_stroke ? "stroke" : "point";
+    const stopTitle = cmp ? "The runs so far are compared" : mode === "calibration"
+      ? "The previous calibration is kept" : "No report is written and the correction state is restored";
     h += `<div class="row" style="justify-content:space-between"><div><h3>${title} running${cmp ? "" : " · " + esc(stepper)}</h3>
       <div class="sub" style="margin:0">${cmp ? `Run ${pr.index} of ${pr.total} · ${pr.stepper === "warm" ? "warm-up (correction on, not compared)" : `correction <b>${pr.stepper === "off" ? "OFF" : "ON"}</b>`}${mode === "wobblescope" ? " · the test itself runs in Wobblescope" : ""}` : `Point ${pr.index} of ${pr.total} · ${fmt(pr.speed, 0)} mm/s ${pr.dir > 0 ? "→ forward" : "← reverse"}`}${mode === "verification" ? ` · arm <b>${esc(pr.arm || (pr.on ? "on" : "off"))}</b> · repeat ${pr.repeat}/${pr.repeats}` : ""}</div></div>
       <div style="text-align:right"><div class="big">${pr.eta != null ? fmtTime(pr.eta) : "…"} <span class="muted small" style="font-weight:normal">remaining</span></div><div class="muted small">${fmtTime(pr.elapsed || 0)} elapsed</div></div></div>
       <div class="progress"><div style="width:${(100 * frac).toFixed(1)}%"></div></div>
-      ${mode === "live" ? "" : `<div class="row" style="justify-content:flex-end;margin-top:8px;gap:8px">${canStop() ? `<button class="btn" id="b-run-stop" ${S.stopping ? "disabled" : ""} title="${cmp ? "ends after the running test; the runs so far are compared" : mode === "calibration" ? "ends before the next point; the previous calibration is kept" : "ends before the next point; no report, the correction state is restored"}">${S.stopping ? (cmp ? "Stopping after this test…" : "Stopping after this point…") : cmp ? "Stop after this test" : "Stop after this point"}</button>` : `<span class="muted small">cannot be cancelled otherwise</span>`}<button class="btn crit" id="b-estop" title="Klipper shuts down at once and needs FIRMWARE_RESTART">${S.estopArm ? "Click again: emergency stop" : "Emergency stop"}</button></div>`}`;
+      ${mode === "live" ? "" : `<div class="row" style="justify-content:flex-end;margin-top:8px;gap:8px">${canStop() ? `<button class="btn" id="b-run-stop" ${S.stopping ? "disabled" : ""} title="${stopTitle}">${S.stopping ? `Stopping after this ${unit}…` : `Stop after this ${unit}`}</button>` : `<span class="muted small">cannot be cancelled otherwise</span>`}<button class="btn crit" id="b-estop" title="Klipper shuts down at once and needs FIRMWARE_RESTART">${S.estopArm ? "Click again: emergency stop" : "Emergency stop"}</button></div>`}`;
   } else {
     const out = runOutcome(p, mode);
     h += `<h3>${title} · last run · ${esc(stepper)}</h3><div class="sub">${items.length} measurements · ${out || (S.cmdError ? "<b>ended with an error</b> (above)" : `ended; the report is in the ${mode === "verification" ? "Verification" : mode === "lut" ? "console" : "Calibration"} tab when it was written`)}</div>`;
@@ -2121,7 +2130,7 @@ function stillOk(noHoming) {
   return true;
 }
 const NO_CANCEL = () => canStop()
-  ? "<li><b>Stop</b>: <i>Stop after this point</i> in the run card (a calibration then keeps the previous profile); <i>Emergency stop</i> shuts Klipper down at once</li>"
+  ? "<li><b>Stop</b>: use the stop button in the run card (a calibration then keeps the previous profile); <i>Emergency stop</i> shuts Klipper down at once</li>"
   : "<li><b>Cannot be paused or cancelled</b>: only an emergency stop ends it (button in the run card; Klipper then needs FIRMWARE_RESTART)</li>";
 // ---------------------------------------------------------------- past tests
 // Every report in the results folder, grouped by run (the JSON, its PNG and
@@ -3781,7 +3790,7 @@ function guidePlan() {
       <li><b>Z moves to the calibration height</b> first, then the toolhead goes to the bed centre.</li>
       <li><b>One motor${Object.keys(p.groups || {}).length ? " (or motor group)" : ""} at a time</b>, the toolhead runs fast strokes back and forth through the centre, as long as the bed allows, while the accelerometer records${diag ? `. On ${esc(kin)} one motor alone moves the toolhead ${kin === "corexy" ? "diagonally" : "along its own direction"}` : kin === "delta" ? ". On a delta one tower drives the stroke. The toolhead follows an arc towards and away from that tower, up and down with it" : ""}.</li>
       <li>It goes through the speeds above, about ${fmt(sec, 0)} s per speed and motor. It is loud at the top speeds; that is normal.</li>
-      <li>It can be stopped after the current point (<i>Stop</i> in the run card); the previous profile then stays. <i>Emergency stop</i> shuts Klipper down at once.</li>
+      <li>Use <i>Stop</i> in the run card to finish after the current stroke and keep the previous profile. <i>Emergency stop</i> shuts Klipper down at once.</li>
       <li>At the end the <b>profile is saved and the correction switched on</b>. The Calibrate dialog offers <i>Verify afterwards</i> in the same run.</li></ul>
       <p class="hiw-txt">The dialog behind <b>Calibrate…</b> shows all of this again, with the speeds and the accelerometer to use, before anything moves.</p></div>`;
 }

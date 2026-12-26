@@ -24,6 +24,7 @@ import random
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pc import load  # noqa: E402
@@ -123,6 +124,7 @@ class St:
 
 class Pc:
     def __init__(self, plant):
+        self.stop_request = False
         self.store = Store()
         self.plant = plant
         self.steppers = {LEAD: St(), MEMB: St()}
@@ -353,6 +355,16 @@ class SplitPlant(unittest.TestCase):
 
     def test_split_with_noise(self):
         self.check_split(1, noise=2e-3)
+
+    def test_stop_before_next_angle(self):
+        plant = unlike_plant()
+        cal = make_cal(plant)
+        cal.p_mode, cal.p_done, cal.p_total = "calibration", 0, 2
+        sh = SimpleNamespace(go=lambda state: self.fail("shifted after STOP"))
+        point = split_calibrate.Point(cal, motor(), sh, V, 10.)
+        cal.pc.stop_request = True
+        with self.assertRaisesRegex(RuntimeError, "stopped on request"):
+            point.block(1, {1: [({}, {}, "probe")]})
 
     def test_member_moved_back_on_error(self):
         plant = unlike_plant()

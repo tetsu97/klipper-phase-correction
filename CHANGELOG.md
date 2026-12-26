@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* Calibration checks for Stop between individual strokes, including probes
+  and retries at the same speed. The previous profile is kept.
+* CHECK remembers earlier verified profiles after RESTORE in the same
+  Klipper session. The panel shows tenths of a percent for small changes
+  and rounds near-zero differences without a sign.
+
 * Overview shows calibration estimates before the first verification,
   including motors without an individual report after a move test.
 * CHECK and the panel match verifications to motor groups, joint moves

@@ -17,15 +17,30 @@ import time
 import numpy as np
 
 from .settings import finite_param
-from . import accel, delta, groups, idex
+from . import accel, delta, groups, idex, signal_analysis
 from .actuators import has_field
 from .plots import plot
 from .raw import RawStore
 from .speeds import MAX_SPEEDS, default_speeds
 
-# noise floor of the lock-in: the same demodulation at orders between the
-# motor harmonics, where the motor itself puts nothing
-NOISE_ORDERS = (1.5, 2.5, 3.5, 5.5, 7.5)
+# Keep existing imports from measure working for plugins and replay tools.
+NOISE_ORDERS = signal_analysis.NOISE_ORDERS
+WINDOW_BELOW_HZ = signal_analysis.WINDOW_BELOW_HZ
+AXES_ACROSS_WARN = signal_analysis.AXES_ACROSS_WARN
+AXES_Z_WARN = signal_analysis.AXES_Z_WARN
+AXES_SNR = signal_analysis.AXES_SNR
+AXES_MIN_POINTS = signal_analysis.AXES_MIN_POINTS
+response_axis = signal_analysis.response_axis
+project = signal_analysis.project
+fit_line = signal_analysis.fit_line
+sample_gap = signal_analysis.sample_gap
+detrend = signal_analysis.detrend
+harmonic_lockin = signal_analysis.harmonic_lockin
+_harmonics = signal_analysis._harmonics
+displacement_um = signal_analysis.displacement_um
+axes_lockin = signal_analysis.axes_lockin
+axes_verdict = signal_analysis.axes_verdict
+
 FMAX_FRACTION = 0.375  # usable accelerometer band (1200 Hz @ 3200 Hz ODR)
 FMAX_DEFAULT = 1200.0
 CRUISE_S = 1.0         # s of cruise wanted
@@ -47,32 +62,11 @@ SETTLE_PRE = 0.1       # s in the capture before the stroke (sensor start)
 SETTLE_POST = 0.05     # s in the capture after the stroke
 SPEC_EDGES = np.geomspace(15.0, 1500.0, 101)  # log bins of saved spectra
 VEL_HALF_WINDOW = 0.005  # s, speed estimate for the cruise detection
-# Harmonics below this frequency are read with a linear detrend and a Hann
-# window: with only 20-40 cycles in a cruise, slow motion of the toolhead
-# (start transient, frame sway) leaks into a rectangular lock-in.  Replayed
-# on raw strokes (black2): H1 at 20 / 30 mm/s (25 / 38 Hz) scatters 3.5x /
-# 1.8x less between the two halves of a cruise; above ~45 Hz the window
-# only costs noise bandwidth.  The noise estimate stays rectangular (the
-# gates stay conservative).
-WINDOW_BELOW_HZ = 45.0
 CS_POLL = 0.025       # s between DRV_STATUS reads while a cruise runs
 MODE_POLL = 0.25      # s between reads when only the chopper mode is read
                       # (no CoolStep possible: the current cannot change)
 PREFLIGHT_S = 0.4     # s of accelerometer data read before a measurement
 PREFLIGHT_MIN_RATE = 400.0   # samples/s below which the data is unusable
-
-# axes check: the motor error moves the toolhead along the motor's direction,
-# so its harmonics show up mostly along it.  Much more of them across that
-# direction, or in Z, points to a wrong axes_map of the accelerometer
-# Ratios of the displacement over all usable strokes (RSS, so the strong
-# low-speed strokes count most).  On the test printer every correct map gave
-# at most 0.92, every one of the 40 wrong maps that matter at least 1.62 on
-# one motor
-AXES_ACROSS_WARN = 1.5   # across/along ratio that warns
-AXES_Z_WARN = 1.5        # z/along ratio that warns
-AXES_SNR = 3.0           # a point counts when a direction stands above noise
-AXES_MIN_POINTS = 3
-
 
 # report format: 3 is the first public one.  Readers check it: a verify
 # report needs exactly 3; calibration reports are unchanged since 2
@@ -84,39 +78,6 @@ REPORT_SCHEMA = 3
 # stays below FIT_RMS_MAX x that response
 SNR_PROBE = 4.0
 FIT_RMS_MAX = 0.5
-
-
-def response_axis(d, G, u):
-    """Unit vector (complex, 3 axes) to read a harmonic along: the direction
-    the probes moved the accelerometer (G = response per rad of correction,
-    3 axes), phased so the projected G keeps the phase it has along the
-    motor direction u (continuity with the 1-axis reports).  None if the
-    probes did not move it."""
-    G = np.asarray(G, dtype=complex)
-    n = float(np.linalg.norm(G))
-    if n <= 0.0:
-        return None
-    uu = np.zeros(3)
-    uu[:len(u)] = u
-    nu = float(np.linalg.norm(uu))
-    along = complex(np.dot(uu / nu, G)) if nu > 0 else 0j
-    rot = along / abs(along) if abs(along) > 0 else 1.0
-    return G / n * np.conj(rot)
-
-
-def project(z, e):
-    """A 3-axis lock-in value read along the unit vector e."""
-    return complex(np.vdot(e, z))
-
-
-def fit_line(xs, zs):
-    """Least squares z = a + G*x over probe offsets x (real or complex),
-    complex z: (a, G, rms residual)."""
-    A = np.array([[1.0, x] for x in xs], dtype=complex)
-    b = np.array(zs, dtype=complex)
-    (a, G), *_ = np.linalg.lstsq(A, b, rcond=None)
-    rms = float(np.sqrt(np.mean(np.abs(b - A @ np.array([a, G])) ** 2)))
-    return a, G, rms
 
 
 def _finite_json(x):
@@ -181,17 +142,6 @@ def accel_mcu(chip):
 def mcu_down(mcu):
     return bool(getattr(mcu, "non_critical_disconnected", False)
                 or getattr(mcu, "_reconnecting", False))
-
-
-def sample_gap(t, lo, hi):
-    """Largest gap between accelerometer samples in [lo, hi] against the
-    usual sample interval -> (gap s, median s)."""
-    t = np.asarray(t)
-    s = t[(t >= lo) & (t <= hi)]
-    if len(s) < 3:
-        return 0.0, 0.0
-    d = np.diff(s)
-    return float(d.max()), float(np.median(d))
 
 
 def past_positions(stepper, t, v, convention):
@@ -298,107 +248,6 @@ def move_vector(rows, name):
         raise ValueError("%s does not move with X or Y" % name)
     (dx, dy), r = best
     return np.array([dx / r, dy / r, 0.0])
-
-
-def detrend(a):
-    """Samples (n, or n x 3) minus their straight-line fit: the offset
-    (gravity on Z: ~9.8 m/s^2) leaks into a lock-in over a non-integer
-    number of periods; on raw black2 strokes it was 2/3 of the Z harmonic
-    value (median) above 45 Hz, 8x the half-to-half scatter (audit #19).
-    Along the motor's direction it changes the values by ~0.1 noise."""
-    a = np.asarray(a, dtype=float)
-    if len(a) < 3:
-        return a
-    x = np.arange(len(a), dtype=float)
-    k = np.polyfit(x, a, 1)
-    return a - (np.outer(x, k[0]) + k[1] if a.ndim == 2 else k[0] * x + k[1])
-
-
-def harmonic_lockin(a, theta, hs, fe):
-    """{h: complex lock-in amplitude} of the samples a (n, or n x 3) at the
-    electrical angle theta, detrended; harmonics below WINDOW_BELOW_HZ also
-    Hann weighted (unit mean, so the amplitude scale is unchanged)."""
-    return _harmonics(detrend(a), theta, hs, fe)
-
-
-def _harmonics(ad, theta, hs, fe):
-    """Harmonics of an already detrended channel or XYZ array."""
-    col = (lambda x: x[:, None]) if ad.ndim == 2 else (lambda x: x)
-    w = None
-    out = {}
-    for h in hs:
-        e = np.exp(-1j * h * theta)
-        if h * fe < WINDOW_BELOW_HZ and len(ad) > 2:
-            if w is None:
-                w = np.hanning(len(ad) + 2)[1:-1]
-                w = w / w.mean()
-            out[h] = 2.0 * np.mean(ad * col(w * e), axis=0)
-        else:
-            out[h] = 2.0 * np.mean(ad * col(e), axis=0)
-    return out
-
-
-def displacement_um(z, h, v, period):
-    f = h * v / period
-    return 1000.0 * abs(z) / (2 * math.pi * f) ** 2
-
-
-def axes_lockin(xyz, theta, u, harmonics, v, period, fmax):
-    """The measurable motor harmonics in three directions: along the
-    toolhead motion of the motor, across it in the XY plane, and Z (on a
-    delta, whose motors also move Z: square to both others).
-    -> {"along", "across", "z": displacement RSS over the harmonics [um],
-    "<dir>_noise": the same at the in-between orders}"""
-    e = np.zeros(3)
-    e[:len(u)] = u
-    e = e / np.linalg.norm(e)
-    side = np.array([-e[1], e[0], 0.0]) / math.hypot(e[0], e[1])
-    xyz = np.asarray(xyz, dtype=float)
-    dirs = (("along", xyz @ e), ("across", xyz @ side),
-            ("z", xyz @ np.cross(e, side)))
-    fe = v / period
-    hs = [h for h in harmonics if h * fe <= fmax]
-    qs = [q for q in NOISE_ORDERS if q * fe <= fmax]
-    # All projections use the same phase. Keep just one vector at a time.
-    signals = [a - np.mean(a) for _, a in dirs]
-
-    def powers(orders):
-        for order in orders:
-            e = np.exp(-1j * order * theta)
-            yield [displacement_um(2.0 * np.mean(a * e), order, v, period)
-                   ** 2 for a in signals]
-
-    hp, qp = list(powers(hs)), list(powers(qs))
-    out = {}
-    for i, (name, _) in enumerate(dirs):
-        out[name] = float(math.sqrt(sum(row[i] for row in hp)))
-        out[name + "_noise"] = float(math.sqrt(
-            len(hs) * np.mean([row[i] for row in qp]))) if qs else 0.0
-    return out
-
-
-def axes_verdict(points):
-    """Summary of axes_lockin() points of uncorrected strokes of one motor,
-    None with too few usable points.  "warn": the directions that point to
-    a wrong axes_map ("across", "z")."""
-    use = [p for p in points
-           if any(p[k] > AXES_SNR * p[k + "_noise"]
-                  for k in ("along", "across", "z"))]
-    if len(use) < AXES_MIN_POINTS:
-        return None
-
-    def rms(k):
-        return float(math.sqrt(sum(p[k] ** 2 for p in use) / len(use)))
-    along = max(rms("along"), 1e-9)
-    r_across, r_z = rms("across") / along, rms("z") / along
-    warn = [k for k, r, lim in (("across", r_across, AXES_ACROSS_WARN),
-                                ("z", r_z, AXES_Z_WARN)) if r > lim]
-    return {"points": len(use),
-            "along_um": round(rms("along"), 4),
-            "across_um": round(rms("across"), 4),
-            "z_um": round(rms("z"), 4),
-            "across_ratio": round(r_across, 3), "z_ratio": round(r_z, 3),
-            "warn": warn}
 
 
 def current_source(tmc):
@@ -1408,7 +1257,7 @@ class Runner:
         # at low speed a short window sees few steps (quantization) and the
         # correction's own velocity ripple, and no sample would pass
         vel = cap.velocity(max(VEL_HALF_WINDOW, 0.5 * m.period / v))
-        ok = np.flatnonzero(np.abs(np.abs(vel) - v) < 0.02 * v)
+        ok = signal_analysis.steady_samples(vel, v)
         if len(ok) < 40:
             hint = (" - check square_corner_velocity and try a lower "
                     "motor speed on this delta" if getattr(m, "arc", None)
@@ -1442,13 +1291,9 @@ class Runner:
         ({h: complex}, noise, sample indices).  axes: the stroke ran
         without correction; also feed the axes check."""
         idx = self._cruise_indices(m, cap, v, axes)
-        ad = detrend(cap.acc[idx])
-        th = cap.theta[idx]
-        fe = v / m.period
-        out = _harmonics(ad, th, hs, fe)
-        noise = [abs(2.0 * np.mean(ad * np.exp(-1j * q * th)))
-                 for q in NOISE_ORDERS if q * fe <= m.fmax()] or [0.0]
-        return out, float(np.sqrt(np.mean(np.square(noise)))), idx
+        out, noise = signal_analysis.lockin(
+            cap.acc[idx], cap.theta[idx], hs, v / m.period, m.fmax())
+        return out, noise, idx
 
     def lockin3(self, m, cap, v, hs, axes=False, per_axis=False):
         """lockin() on all three accelerometer axes: ({h: complex[3]},
@@ -1457,17 +1302,9 @@ class Runner:
         the axes_map is.  per_axis: the noise as an array (x, y, z)."""
         idx = self._cruise_indices(m, cap, v, axes)
         xyz = np.asarray(cap.xyz, dtype=float)[idx]
-        th = cap.theta[idx]
-        fe = v / m.period
-        xyz = detrend(xyz)
-        out = _harmonics(xyz, th, hs, fe)
-        noise = [np.abs(2.0 * np.mean(
-            xyz * np.exp(-1j * q * th)[:, None], axis=0)) ** 2
-            for q in NOISE_ORDERS if q * fe <= m.fmax()] or [np.zeros(3)]
-        sig = np.sqrt(np.mean(noise, axis=0))
-        if per_axis:
-            return out, sig, idx
-        return out, float(np.sqrt(np.mean(sig ** 2))), idx
+        out, noise = signal_analysis.lockin(
+            xyz, cap.theta[idx], hs, v / m.period, m.fmax(), per_axis)
+        return out, noise, idx
 
     def log_run(self, m, v, sgn, cap, idx, cs, nz, kind=None, **extra):
         """Keep one cruise: corrections per stepper {name: {h: c}}, the

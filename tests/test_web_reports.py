@@ -65,6 +65,9 @@ async function test() {
   ++version;
   maybeRefreshFiles({item:{root:"config",path:"a/"+name}});
   assert.equal((await loadReport(name)).version,version);
+  ++version;
+  await refreshFiles(true);
+  assert.equal((await loadReport(name)).version,version);
   dir = "config/b";
   await refreshFiles();
   assert.equal((await loadReport(name)).url, dir+"/"+name);

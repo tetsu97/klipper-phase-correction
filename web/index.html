@@ -481,8 +481,7 @@ async function initKlippy() {
       toolhead: ["homed_axes", "max_velocity", "axis_minimum", "axis_maximum"],
       idle_timeout: ["state"] } });
     S.status = r.status;
-    resetReports(resultsDir());
-    await refreshFiles();
+    await refreshFiles(true);
     onStatus(true);
   } catch (e) { S.error = String(e.message || e); render(); }
 }
@@ -536,9 +535,9 @@ function indexReports(files) {
       if (!versions.has(name) || versions.get(name) !== reportVersions.get(name)) forgetReport(name);
   reportVersions = versions;
 }
-async function refreshFiles() {
+async function refreshFiles(reconnect = false) {
   const dir = resultsDir();
-  if (dir !== reportDir) {
+  if (reconnect || dir !== reportDir) {
     resetReports(dir);
     S.files = []; S.allFiles = []; S.labels = {};
   }

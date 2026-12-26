@@ -137,6 +137,15 @@ class Live(unittest.TestCase):
 
 @unittest.skipIf(np is None, "numpy not installed")
 class Raw(unittest.TestCase):
+    def test_time_column_does_not_retain_capture(self):
+        samples = np.ones((1024, 4), dtype=np.float64)
+        st = raw.RawStore()
+        st.add({}, samples[:, 0], samples[:, 1:], np.zeros(1024),
+               np.zeros(1024))
+        for a in st.arrays.values():
+            self.assertFalse(np.shares_memory(a, samples))
+        self.assertEqual(st.size, sum(a.nbytes for a in st.arrays.values()))
+
     def test_roundtrip_and_limit(self):
         st = raw.RawStore(limit=3 * 1000 * raw.BYTES_PER_SAMPLE)
         for i in range(4):

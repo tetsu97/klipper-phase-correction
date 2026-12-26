@@ -47,7 +47,9 @@ class RawStore:
             self.truncated = True
             return False
         i = len(self.cruises)
-        self.arrays["t%d" % i] = np.asarray(t, dtype=np.float64)
+        # Runner.cruise passes arr[:, 0]. A view keeps all four float64
+        # columns alive in addition to the float32 acceleration copy.
+        self.arrays["t%d" % i] = np.array(t, dtype=np.float64, copy=True)
         self.arrays["acc%d" % i] = np.asarray(acc, dtype=np.float32)
         self.arrays["theta%d" % i] = np.asarray(theta, dtype=np.float64)
         self.arrays["pos%d" % i] = np.asarray(pos, dtype=np.float32)

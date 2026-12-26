@@ -10,13 +10,7 @@ linear_pos(struct stepper_kinematics *sk, struct move *m, double t)
 static struct phase_sk ps;
 static struct stepper_kinematics inner = { .calc_position_cb = linear_pos };
 
-#if defined(__GNUC__) && !defined(__clang__)
-#define ENTRY __attribute__((externally_visible))
-#else
-#define ENTRY __visible
-#endif
-
-int ENTRY
+int __visible
 fixture(int nh, int len)
 {
     ps_lut_init();
@@ -39,7 +33,7 @@ fixture(int nh, int len)
     return PS_ARM_FAST;
 }
 
-void ENTRY
+void __visible
 positions(int n, const double *x, const double *v, double *out)
 {
     struct move m = { .move_t = .1 };

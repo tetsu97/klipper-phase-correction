@@ -5,6 +5,11 @@ the Klipper/Kalico host software (klippy).
 
 ## Requirements
 
+* Run the installer as the regular account that owns Klipper. Root-only
+  vendor firmware is unsupported, including stock K1 Max setups that
+  only provide a root shell. The installer expects a regular account,
+  a compatible Klipper checkout and its Python environment. Keep the
+  root check in place.
 * **Kalico v2026.11.00+** or **Klipper v0.14.0+** (Klipper `master` works
   from `v0.13.0-283`). Both have the `motion_queuing`/`syncemitter` step
   generator the plugin attaches to. On older versions Klipper stops at start

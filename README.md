@@ -255,6 +255,7 @@ live from your own profile. [Web panel](docs/web_panel.md) ·
 | `PHASE_CORRECTION_CALIBRATE` | Measure, save the profile, enable the correction |
 | `PHASE_CORRECTION_VERIFY` | Randomised ON/OFF check with graphs |
 | `PHASE_CORRECTION_TRIM` | Experimental: a 2-minute check of the correction's size, e.g. warm in `PRINT_START` (`ALLOW_PRINT=1`); keeps a new gain only if it measurably helps |
+| `PHASE_CORRECTION_CHECK` | [Readiness, motor state and verification since restart](docs/status.md#quick-check) |
 | `PHASE_CORRECTION_STATUS` | State, tables, speed range, driver checks |
 | `PHASE_CORRECTION_ENABLE` / `DISABLE` | Switch on / off until the next restart |
 | `PHASE_CORRECTION_RESTORE` | Bring back the previous calibration |

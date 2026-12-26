@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+* Compare the current profile with the previous one in a single
+  interleaved verification. The panel shows all three curves, paired
+  changes and intervals per speed. Restore remains a separate action.
+* `PHASE_CORRECTION_CHECK` shows calibration prerequisites, attachment,
+  group angles, cached driver diagnostics and matching verification
+  since restart. The guide recognizes explicitly selected custom sensors.
+* Shared paired statistics now reuse the same data for per-speed and
+  overall results. Existing profiles, reports and defaults still work.
+* Expanded installer, rollback and simulated delta tests. The installer
+  explains why root-only firmware is unsupported.
+
 ## 0.17.0-beta.4 (2026-12-26)
 
 * Faster lookup of speed-dependent correction on 32-bit ARM hosts.

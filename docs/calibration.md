@@ -845,6 +845,7 @@ How to read the numbers:
 | `on` | the loaded tables |
 | `h1+h2`, `h4`, ... | the loaded tables, only these harmonics (ablation) |
 | `zero` | a negligible correction (1e-5 rad): only the finer step compression of a corrected motor, no correction |
+| `previous` | The backup used by RESTORE. Only in `ARMS=off,on,previous` without SWEEP. The plugin checks the backup before the first stroke, even with `FORCE=1`. |
 | `file:NAME` | the tables of another profile file in the results directory, e.g. one written by `PHASE_CORRECTION_REFIT OUT=`. The file needs tables for every verified motor (use `STEPPER=` for a one-motor file); a file calibrated on another driver setup is refused unless `FORCE=1` |
 | `lut:h4=E` / `lut:h4=E+h8=F` | experimental, drivers with `lut_static` (TMC5160/2160/5262/2130/2240): correction off, the driver's microstep table (MSLUT) gets Klipper's **default** table plus `E·sin(4θ)` (+ `F·sin(8θ)`) rad. Absolute, not added to a custom table already in `printer.cfg`; `lut:h4=0` is the stock table. Written at run time only for this arm and restored afterwards. \|E\| ≤ 0.05 rad; the table resolution is ~4 mrad. To keep a table, use `PHASE_CORRECTION_CALIBRATE_LUT`. |
 
@@ -854,6 +855,28 @@ table and the static model against no correction in one run. In the report
 `spectra.<stepper>.arms` the spectrum of every arm. The web panel and the
 PNG show the second arm against the first; for more arms use the JSON or
 `tools/diag_eval.py`.
+
+### Compare with the previous profile
+
+```text
+PHASE_CORRECTION_VERIFY ARMS=off,on,previous
+```
+
+This measures all selected motors in three interleaved states, about 50 %
+more strokes than a normal verification. Use `STEPPER=` for a single
+motor or group. The previous profile must have compatible tables for
+every selected motor. Neither profile is written. As with file arms,
+a temporary TRIM on the active tables does not scale the backup.
+
+The panel plots all three curves and shows the direct change from the
+previous profile to the current one. A negative value means less motor
+vibration with the current profile. The report adds `previous_saved` and
+`current_vs_previous`. Each direct comparison uses pairs from the same
+speed, direction and repeat, with a 95 % interval across repeat blocks.
+In these direct results, `off_um` is the previous value and `on_um` is
+the current value. The ordinary `by_arm` entries still use off as the
+reference. Look at individual speeds as well as the average. A gain at
+one speed can mask a loss at another.
 
 Reports carry a format number (`schema`, 3 since 0.9.0). Verification
 reports must be format 3 (the panel, the PNG and `tools/diag_eval.py`

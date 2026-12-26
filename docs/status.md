@@ -36,6 +36,7 @@
 | `tables_id` | per motor: a short identity of the tables in use (the same tables give the same id after a save or a restart), null without tables. Reports from 0.11 on carry the same `tables_id` (calibration: the new tables, verification: the tables its `on` arm measured), so a panel can tell whether a report belongs to the tables in use. The id names the unscaled tables: a report made with a `PHASE_CORRECTION_TRIM` gain has it in `meta.steppers.<motor>.trim` |
 | `tables_id_profile` | per motor (only where it differs): the `tables_id` of the loaded profile's tables over all the harmonics the profile was made with, when the config leaves some out (e.g. a profile with H8 under the 0.13 default `harmonics: 1, 2, 4`). Reports made before the change carry this id; the panel counts them as measuring the tables in use |
 | `previous` | saved time of the previous profile (`profile.prev.json`, kept when a calibration or `SAVE` changes the tables; `PHASE_CORRECTION_RESTORE` swaps it in), or null |
+| `compare_previous` | Host supports `VERIFY ARMS=off,on,previous`. The backup timestamp is in `previous`. |
 | `checks` | `numpy` (measurements possible), `accelerometer` (one is configured), `auto_enable`, and `accel`: per motor (group leader) the accelerometer the measurements use: `chip`, `source` (how it was chosen), `found` |
 | `plots` | PNG graphs (0.12.2): `matplotlib` (installed in Klipper's Python), `why` (if not: the reason and the `pip install` command), `drawing` (report names being drawn now), `error` (the last failed drawing, the last line of `report.log`, or null) |
 | `sources` | per stepper the calibration session its tables come from (the `calibration-<session>.json` that `MERGE=1` merges into), or null |
@@ -49,3 +50,21 @@ Example macro condition:
 ```
 {% if printer.phase_correction.active.stepper_x %} ... {% endif %}
 ```
+
+## Quick check
+
+Run `PHASE_CORRECTION_CHECK` to see the calibration prerequisites, the
+phase reference and attachment of each motor, and whether the current
+tables have a matching off/on measurement since Klipper started. A first
+calibration can start without tables. The command leaves the printer,
+profile and any pause unchanged. Driver and sensor checks at the start
+of a measurement still apply.
+
+The command uses the same checks as the calibration guide. It also shows
+the current relative angle in motor groups, plus cached driver temperature
+and fault flags when Klipper exposes them. These values are a snapshot.
+Check the Klipper log for events that happened earlier.
+
+A matching verification needs usable paired intervals at every measured
+speed. It can show increased vibration. The panel can also look up older
+reports on disk, so its coverage can survive a restart.

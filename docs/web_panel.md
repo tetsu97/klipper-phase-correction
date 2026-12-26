@@ -144,9 +144,14 @@ below).
   link to `report.log` after a failed drawing.
 * **Verification reports**: off vs on, change per speed with 95 % confidence
   whiskers, the vibration **spectrum** at any measured speed with the motor
-  harmonics marked, and an on/off map in dB over speed and frequency. With
-  `ARMS=` of more than two arms the panel shows the first two as "off/on";
-  use the JSON or `tools/diag_eval.py` for the others. *Send this result*
+  harmonics marked, and an on/off map in dB over speed and frequency. In
+  **Overview → Profile**, choose **Compare with previous** to [measure
+  three states](calibration.md#compare-with-the-previous-profile).
+  The panel highlights changes by speed and only suggests a winner with
+  at least three complete repeats per speed and a clear overall interval.
+  Review every motor before using Restore, which swaps the entire profile.
+  For other multi-arm runs the panel shows the first two arms. Use the
+  JSON or `tools/diag_eval.py` for the others. *Send this result*
   opens the report dialog (below) with this test; a link opens
   the public GitHub test report form prefilled with the versions, motors
   and result of the report (they reach GitHub with the link).

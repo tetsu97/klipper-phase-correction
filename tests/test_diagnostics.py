@@ -63,6 +63,7 @@ class Diagnostics(unittest.TestCase):
         pc.store.has = lambda n=None: True
         pc.enabled = True
         self.assertIsNone(self.tick(1))
+        self.assertIsNone(self.tick(12))  # parked motors
         for st in pc.steppers.values():
             st.attached = True
         self.assertIsNone(self.tick(15))

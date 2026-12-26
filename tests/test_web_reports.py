@@ -33,10 +33,28 @@ const fetch = async url => {
   ++calls;
   const data = {url, version, type:"verify", schema:3, repeats:"2",
     arms:["off","on"], rows:[{speed:"42"}], tables_id:{x:"id",xy:url.endsWith("/verify-0.json") ? "current" : "old"},
-    moves:{xy:[["x",1],["y",1]]}, by_arm:{on:{xy:{}}}};
+    moves:{xy:[["x",1],["y",1]]}, by_arm:{on:{xy:{disp_harm:{cells:[good]}}}}};
   return queue.length ? queue.shift() : Promise.resolve({ok:true, json:async () => data});
 };
+const good = {speed:40, pairs:4, blocks:2, change:-0.8, ci:[-0.9,-0.6]};
 async function test() {
+  const report = {arms:["off","on"], repeats:2, tables_id:{xy:"current"},
+    by_arm:{on:{xy:{disp_harm:{cells:[good]}}}}};
+  assert(hasVerification(report,"xy"));
+  assert.equal(repeatAdvice(report,"xy"),"");
+  for (const bad of [{blocks:1}, {pairs:1}, {ci:[null,null]}, {ci:[2,1]}, {ci:[0,Infinity]}, {change:null}])
+    assert.equal(speedEvidence({...good,...bad}),"missing");
+  report.by_arm.on.xy.disp_harm.cells.push({...good,speed:30,ci:[-1,0]},
+    {...good,speed:60,change:.3,ci:[.1,.4]});
+  assert(hasVerification(report,"xy"));
+  report.by_arm.on.xy.disp_harm.cells.push({...good,speed:90,blocks:1});
+  assert(!hasVerification(report,"xy"));
+  const advice = repeatAdvice(report,"xy");
+  for (const v of [30,60,90]) assert(advice.includes(v+" mm/s"));
+  assert(!advice.includes("40 mm/s"));
+  for (const skip of [{moves:{xy:[["x",1]]}}, {sweep:true}, {tables_id:{}},
+                      {tables_id:{xy:"old"}}, {arms:["off","on","zero"]}])
+    assert.equal(repeatAdvice({...report,...skip},"xy"),"");
   files = Array.from({length:200}, (_,i) => ({filename:"verify-"+i+".json", modified:i, size:123}));
   await refreshFiles();
   const name = files[0].filename;

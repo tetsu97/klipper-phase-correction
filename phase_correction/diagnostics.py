@@ -2,6 +2,9 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
 
+WAIT_MOTION = "waiting for motion on this motor"
+
+
 def inactive_reasons(pc):
     """Explain inactive motors, including a blocker elsewhere in their group.
 
@@ -47,7 +50,7 @@ def _unit_reason(pc, name):
             return prefix + "waiting for motor phase reference"
     if not pc.enabled:
         return "waiting for automatic activation"
-    return "waiting for motion on this motor"
+    return WAIT_MOTION
 
 
 class PrintWarning:
@@ -79,7 +82,9 @@ class PrintWarning:
                 or pc.homing_muted()):
             self.since = None
             return
-        off = inactive_reasons(pc)
+        # A parked motor may stay detached for a whole print.
+        off = {k: v for k, v in inactive_reasons(pc).items()
+               if v != WAIT_MOTION}
         if not off:
             self.since = None
             return

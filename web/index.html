@@ -581,11 +581,42 @@ function maybeRefreshFiles(p) {
   }
   if (changed) refreshFiles().then(render);
 }
+// A repeat is the independent unit. Two directions in a single repeat
+// can supply two pairs but cannot establish a repeat interval.
+function speedEvidence(c) {
+  const ci = c?.ci;
+  if (!Number.isFinite(c?.speed) || c.speed <= 0 ||
+      !Number.isInteger(c.blocks) || c.blocks < 2 ||
+      !Number.isInteger(c.pairs) || c.pairs < c.blocks ||
+      !Number.isFinite(c.change) || !Array.isArray(ci) || ci.length !== 2 ||
+      !ci.every(Number.isFinite) || ci[0] > ci[1]) return "missing";
+  return ci[0] > 0 ? "higher" : ci[1] < 0 ? "lower" : "uncertain";
+}
+function hasVerification(data, motor) {
+  if (!verifies(data)) return false;
+  const cells = verSummary(data)?.[motor]?.disp_harm?.cells;
+  return Array.isArray(cells) && cells.length > 0 && cells.every(c => speedEvidence(c) !== "missing");
+}
+function repeatAdvice(data, motor) {
+  if (!verifies(data) || data.arms.length !== 2 || data.moves?.[motor] ||
+      fits(data, motor) !== true) return "";
+  const groups = {missing: [], higher: [], uncertain: []};
+  for (const c of verSummary(data)[motor].disp_harm.cells) {
+    if (!Number.isFinite(c?.speed) || c.speed <= 0) continue;
+    groups[speedEvidence(c)]?.push(c.speed);
+  }
+  const labels = {missing: "Insufficient repeats", higher: "Higher with correction",
+                  uncertain: "95 % interval includes zero"};
+  const lines = Object.entries(groups).filter(([, a]) => a.length)
+    .map(([k, a]) => labels[k] + " at " + a.join(", ") + " mm/s.");
+  return lines.length ? `<div class="card"><b>Speeds to recheck</b><br>${lines.join("<br>")}
+    <div class="sub">Use Verify with these speeds and at least three repeats. Check the absolute vibration before recalibrating.</div></div>` : "";
+}
 function verificationSummary(name, data) {
   // Motor keys, coverage and table identities suffice for historical
   // verification. Do not retain the measurements or per-speed results.
   const { type, schema, arms, sweep, repeats, moves, tables_id } = data;
-  const keys = verifies(data) && readable(data) ? Object.keys(verSummary(data)) : [];
+  const keys = verifies(data) && readable(data) ? Object.keys(verSummary(data)).filter(n => hasVerification(data, n)) : [];
   const summary = { type, schema, arms, sweep, repeats, moves, tables_id, keys };
   if (reportVersions.has(name)) verificationIndex.set(name, summary);
   return summary;
@@ -652,7 +683,7 @@ async function latestReports(type, want, coverage = false) {
 // <<< report store
 // report values that end up in HTML (speed, harmonic, ...) are numbers; a
 // hand-edited or foreign report must not bring markup into the panel
-const NUM_KEYS = new Set(["speed", "h", "dir", "rep", "v", "repeats", "period_mm", "disp_um", "resid_um", "off_um", "on_um", "change", "kBs", "budget_kBs", "warn_from"]);
+const NUM_KEYS = new Set(["speed", "h", "dir", "rep", "v", "repeats", "blocks", "pairs", "ci", "period_mm", "disp_um", "resid_um", "off_um", "on_um", "change", "kBs", "budget_kBs", "warn_from"]);
 function numbers(x, key) {
   if (Array.isArray(x)) return x.map(v => numbers(v, key === "speeds" ? "speed" : key === "harmonics" ? "h" : key));
   if (x && typeof x === "object") { for (const k of Object.keys(x)) x[k] = numbers(x[k], k); return x; }
@@ -1462,10 +1493,11 @@ async function fillOverview() {
       // saved profile) measured other tables: show it, but not as the result
       const stale = vers[n] && isStale(vers[n], cals[n], n);
       const ci = kh && kh.ci && kh.ci[0] != null ? kh.ci : null;
-      const clear = ci ? ci[1] < 0 : kh && kh.change < 0;
+      const verified = hasVerification(vers[n].data, n);
+      const clear = ci && ci[1] < 0;
       const ciTxt = ci ? ` · 95 % ${pctRange(ci[0], ci[1])}` : "";
-      if (kh && !stale) h += tile(`${n} · ${verifies(vers[n].data) ? "verified" : vers[n].data.sweep ? "sweep" : armNames(vers[n].data).join(" vs ")} ${kh.lo}–${kh.hi} mm/s · ${reportDate(vers[n].file)}`, clear ? pct(kh.change) : ci && ci[0] > 0 ? `higher ${pct(kh.change)}` : `no clear change`,
-        `motor vibration${ciTxt} · per speed ${pctRange(kh.worst.change, kh.best.change)}${kb ? ` · all vibration ${pct(kb.change)}` : ""}`, clear);
+      if (kh && !stale) h += tile(`${n} · ${verified ? "verified" : vers[n].data.sweep ? "sweep" : armNames(vers[n].data).join(" vs ")} ${kh.lo}–${kh.hi} mm/s · ${reportDate(vers[n].file)}`, clear ? pct(kh.change) : ci && ci[0] > 0 ? `higher ${pct(kh.change)}` : `no clear change`,
+        `motor vibration${ciTxt} · per speed ${pctRange(kh.worst.change, kh.best.change)}${kb ? ` · all vibration ${pct(kb.change)}` : ""}`, verified && clear);
       else if (k) h += tile(`${n} · calibration estimate ${k.lo}–${k.hi} mm/s · ${reportDate(cals[n].file)}`, pct(k.change),
         `weakest ${k.worst.speed} mm/s ${pct(k.worst.change)}${fits(cals[n].data, n) === false ? " · not the tables in use" : ""} · ${stale ? `last verification (${reportDate(vers[n].file)}) measured other tables: verify again` : "not verified yet: press Verify"}`, false);
       else if (kh) h += tile(`${n} · older verification · ${reportDate(vers[n].file)}`, pct(kh.change), `measured other tables than the ones in use: verify again${ciTxt}`, false);
@@ -1840,6 +1872,7 @@ function viewVerify(data, n) {
   h += `</div>`;
   const ml = metaLine(data);
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
+  h += repeatAdvice(data, n);
   h += verifyHelp(an);
   const cats = s.disp_harm.cells.map(c => String(c.speed));
   const bar = (metric, color, label) => ({ name: label, color, values: s[metric].cells.map(c => {
@@ -1902,7 +1935,7 @@ function viewVerify(data, n) {
   } else {
     h += `<div class="card muted small">No spectrum for this motor (no valid measurement).</div>`;
   }
-  h += `<details><summary>Table</summary><table class="data"><tr><th>speed</th><th>off µm</th><th>on µm</th><th>change</th><th>95 % CI</th><th>all vib. change</th></tr>${s.disp_harm.cells.map((c, i) => { const b = s.disp_band.cells[i]; return `<tr><td>${c.speed}</td><td>${fmt(c.off_um)}</td><td>${fmt(c.on_um)}</td><td>${pct(c.change)}</td><td>${pct(c.ci[0])} … ${pct(c.ci[1])}</td><td>${b ? pct(b.change) : "–"}</td></tr>`; }).join("")}</table></details>`;
+  h += `<details><summary>Table</summary><table class="data"><tr><th>speed</th><th>pairs</th><th>repeats used</th><th>off µm</th><th>on µm</th><th>change</th><th>95 % CI</th><th>all vib. change</th></tr>${s.disp_harm.cells.map((c, i) => { const b = s.disp_band.cells[i]; return `<tr><td>${c.speed}</td><td>${esc(c.pairs ?? "–")}</td><td>${esc(c.blocks ?? "–")}</td><td>${fmt(c.off_um)}</td><td>${fmt(c.on_um)}</td><td>${pct(c.change)}</td><td>${pct(c.ci[0])} … ${pct(c.ci[1])}</td><td>${b ? pct(b.change) : "–"}</td></tr>`; }).join("")}</table></details>`;
   const rk = runKey(S.sel.verify || "");
   h += `<div class="sub" style="margin-top:10px">Help the project: ${rk ? (REPORT_API ? `<a href="#" data-repsend="${esc(rk)}">send this result</a> to the developer, privately or for publishing (no account needed; you see every file first), or ` : `<a href="#" data-repsend="${esc(rk)}">save this result as one ZIP</a> (you see every file first) and `) : ""}<a href="${esc(issueUrl(data, n))}" target="_blank" rel="noopener">open a GitHub test report</a> yourself (a public form prefilled with the versions, motors and result of this report, which go to GitHub with the link; attach the JSON / PNG, not your config folder).</div>`;
   return h;

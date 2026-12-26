@@ -227,6 +227,17 @@ class Path(unittest.TestCase):
                 self.assertEqual((d, t), (e, u))
         self.assertEqual(len(arc._paths), 2)
 
+    def test_path_cache_period_and_size_limit(self):
+        arc = delta.Arc(DeltaKinematics(), "stepper_a", [0., 0., 60.])
+        a = arc.stroke_path(-5., 5., 25., .8, [1])
+        b = arc.stroke_path(-5., 5., 25., .4, [1])
+        self.assertIsNot(a, b)
+        from unittest.mock import patch
+        with patch.object(delta, "pieces", return_value=[None] * 1025) as f:
+            for _ in range(2):
+                arc.stroke_path(5., -5., 25., .4, [1])
+            self.assertEqual(f.call_count, 2)
+
     def test_segments_miss_the_orders(self):
         for v in (5.0, 20.0, 50.0, 100.0, 150.0, 190.0, 280.0):
             orders = [o for o in (1, 2, 4, 8) + measure.NOISE_ORDERS

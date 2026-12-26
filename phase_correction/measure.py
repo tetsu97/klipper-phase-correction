@@ -1107,7 +1107,7 @@ class Runner:
         theta = ref[1] + sign * 2.0 * math.pi * (mcu - ref[0]) / \
             m.st.phases()
         pos = (mcu - mcu[0]) * stepper.get_step_dist()
-        acc = arr[:, 1:4] @ np.asarray(m.u, dtype=float) / m.un
+        acc = signal_analysis.project_xyz(arr[:, 1:4], m.u) / m.un
         cap = CaptureData(t, acc, theta, pos)
         cap.xyz = arr[:, 1:4]
         cap.cs = cs

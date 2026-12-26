@@ -50,6 +50,13 @@ class Window(unittest.TestCase):
                                            rtol=0, atol=1e-9)
                 np.testing.assert_array_equal(a, original)
 
+    def test_projection_of_strided_xyz_includes_z(self):
+        rows = np.random.RandomState(3).normal(size=(5213, 4))
+        for xyz in (rows[:, 1:], rows[:5, 1:].copy()):
+            for u in ([0.5, -0.5, 0.0], [-0.12, 0.37, 1.08]):
+                projected = measure.signal_analysis.project_xyz(xyz, u)
+                np.testing.assert_allclose(projected, xyz @ u, atol=1e-14)
+
     def test_amplitude_and_drift(self):
         a, th = self.signal(30.0)
         z = measure.harmonic_lockin(a, th, [1, 2], 25.0)   # H1 25, H2 50 Hz

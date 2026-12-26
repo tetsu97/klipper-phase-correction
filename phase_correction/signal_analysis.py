@@ -124,6 +124,15 @@ def displacement_um(z, h, v, period):
     return 1000.0 * abs(z) / (2 * math.pi * f) ** 2
 
 
+def project_xyz(xyz, direction):
+    """Project a stroke onto one axis, including Z for delta kinematics.
+
+    A tall matrix with just three columns can start several BLAS workers
+    for each stroke on a Pi. Contract the rows directly instead.
+    """
+    return np.einsum("ij,j->i", xyz, direction)
+
+
 def axes_lockin(xyz, theta, u, harmonics, v, period, fmax):
     """The measurable motor harmonics in three directions: along the
     toolhead motion of the motor, across it in the XY plane, and Z (on a
@@ -135,8 +144,8 @@ def axes_lockin(xyz, theta, u, harmonics, v, period, fmax):
     e = e / np.linalg.norm(e)
     side = np.array([-e[1], e[0], 0.0]) / math.hypot(e[0], e[1])
     xyz = np.asarray(xyz, dtype=float)
-    dirs = (("along", xyz @ e), ("across", xyz @ side),
-            ("z", xyz @ np.cross(e, side)))
+    dirs = (("along", project_xyz(xyz, e)), ("across", project_xyz(xyz, side)),
+            ("z", project_xyz(xyz, np.cross(e, side))))
     fe = v / period
     hs = [h for h in harmonics if h * fe <= fmax]
     qs = [q for q in NOISE_ORDERS if q * fe <= fmax]

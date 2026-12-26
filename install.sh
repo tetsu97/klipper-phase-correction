@@ -103,7 +103,9 @@ case "${CHANNEL}" in
 esac
 
 if [ "$(id -u)" -eq 0 ]; then
-    echo "[ERROR] do not run as root"; exit 1
+    echo "[ERROR] Run install.sh as the account that owns Klipper."
+    echo "Root-only printer firmware is unsupported. See docs/installation.md."
+    exit 1
 fi
 if [ ! -f "${KLIPPER_PATH}/klippy/klippy.py" ]; then
     echo "[ERROR] no Klipper/Kalico checkout at ${KLIPPER_PATH}" \

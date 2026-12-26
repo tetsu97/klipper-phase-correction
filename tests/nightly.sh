@@ -117,12 +117,12 @@ if [ $FAILED -eq 0 ]; then
     for tree in "$CACHE/klipper" "$CACHE/kalico"; do
         "$PY" "$T/history_probe.py" --check "$tree" || FAILED=1
     done
-    echo "== delta calibration and verification at 60 mm/s"
+    echo "== delta first calibration, previous profile and verification"
     for tree in "$CACHE/klipper" "$CACHE/kalico"; do
         log="$CACHE/work/delta-$(basename "$tree").log"
         if ! A="$tree" W="$CACHE/work" PY="$PY" \
-            CAL="PHASE_CORRECTION_CALIBRATE SPEEDS=60" \
-            VER="PHASE_CORRECTION_VERIFY SPEEDS=60" \
+            CAL=$'PHASE_CORRECTION_CHECK\nPHASE_CORRECTION_CALIBRATE SPEEDS=60\nPHASE_CORRECTION_CALIBRATE SPEEDS=60,85' \
+            VER=$'PHASE_CORRECTION_VERIFY SPEEDS=60,85 ARMS=off,on,previous\nPHASE_CORRECTION_CHECK' \
             "$T/run_delta.sh" > "$log" 2>&1; then
             tail -30 "$log"
             FAILED=1
@@ -131,7 +131,10 @@ if [ $FAILED -eq 0 ]; then
         grep -E 'motor vibration -|DELTA_SIM cruise' "$log"
         # Known synthetic error. Require at least 90% reduction per tower.
         for tower in a b c; do
-            if ! grep -qE "stepper_$tower: motor vibration -(9[0-9]|100)%" "$log"; then
+            if ! grep -qE "stepper_$tower: on vs off: motor vibration -(9[0-9]|100)%" "$log" ||
+               ! grep -q "stepper_$tower: previous vs off:" "$log" ||
+               ! grep -q "stepper_$tower: missing tables" "$log" ||
+               ! grep -q "stepper_$tower: .*attached, verified since restart" "$log"; then
                 echo "FAIL $(basename "$tree") delta tower $tower"
                 FAILED=1
             fi

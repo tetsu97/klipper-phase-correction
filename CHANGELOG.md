@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0-beta.4 (2026-12-26)
 
 * Faster lookup of speed-dependent correction on 32-bit ARM hosts.
   Signal analysis fits the linear drift directly and avoids starting

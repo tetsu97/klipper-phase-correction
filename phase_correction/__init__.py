@@ -23,8 +23,8 @@ import logging
 import os
 import time
 
-from . import (accel, core, groups, linkguard, models, plots, profiles,
-               panel_status, prompt, settings, tables)
+from . import (accel, core, diagnostics, groups, linkguard, models,
+               panel_status, plots, profiles, prompt, settings, tables)
 from .actuators import capabilities
 from .plain import plain
 from .webhook import safe_webhook
@@ -714,6 +714,23 @@ class PhaseCorrection:
         self.auto_deadline = self.reactor.monotonic() + AUTO_SETTLE_S
         self.reactor.register_timer(self._auto_enable,
                                     self.reactor.monotonic() + 1.5)
+
+        stats = self.printer.lookup_object("print_stats", None)
+        if stats is not None:
+            warning = diagnostics.PrintWarning()
+
+            def watch_print(eventtime):
+                try:
+                    msg = warning.update(self, stats.get_status(eventtime),
+                                         eventtime)
+                    if msg:
+                        logging.warning(msg)
+                        self._respond(msg)
+                except Exception:
+                    logging.exception("phase_correction: print advisory")
+                return eventtime + WATCH_S
+            self.reactor.register_timer(watch_print,
+                                        self.reactor.monotonic() + WATCH_S)
 
     def _plot_missing(self, eventtime):
         # a restart right after CALIBRATE/VERIFY kills the plot process;
@@ -1804,6 +1821,7 @@ class PhaseCorrection:
                                  "%s %s frame" % (m, frames[m][0])
                                  for m in g[1:])))
         lines += self.group_notes
+        reasons = diagnostics.inactive_reasons(self)
         for n in self.names:
             st = self.steppers[n]
             ref = st.reference()
@@ -1819,6 +1837,8 @@ class PhaseCorrection:
                 ref_txt = "unknown (motor never enabled)"
             line = "%s: %s, reference %s" % (
                 n, "active" if st.attached else "inactive", ref_txt)
+            if n in reasons:
+                line += " (%s)" % reasons[n]
             vmin, vfull, f0, f1, band = st.speed_params()
             line += (", period %.3f mm, fade-in %.1f..%.1f mm/s, "
                      "fade-out %.0f..%.0f mm/s" % (st.period(), vmin,

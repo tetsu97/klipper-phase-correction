@@ -677,7 +677,7 @@ function onStatus(force) {
     S.lastReport = p.last_report;
   }
   const key = JSON.stringify([p.enabled, !!p.progress, p.profile_ok, p.broken, p.saved, p.active,
-    p.profile_problems, p.profile_notes, p.profile_error, p.forced, printBlock(), (S.status.toolhead || {}).homed_axes,
+    p.profile_problems, p.profile_notes, p.profile_error, p.inactive_reasons, p.forced, printBlock(), (S.status.toolhead || {}).homed_axes,
     p.last_run, p.previous, p.tables_id, p.sources, p.checks, p.stuck, p.reversed, p.trim,
     Object.entries(p.link || {}).map(([n, l]) => [n, l.error_us, l.failed, l.holding, l.stats]),
     S.tab === "settings" ? [p.settings, p.speeds] : 0]);
@@ -1066,7 +1066,7 @@ function statusPill() {
     else if (Object.keys(driverFaults(p)).length) { txt = `on · driver fault`; cls = "crit"; }
     else if (on && on === act.length) { txt = act.length > 1 ? `on · ${on}/${act.length} motors` : "on"; cls = "good"; }
     else if (Object.keys(p.profile_problems || {}).length || on) { txt = `on · ${on} of ${act.length} motors`; cls = "warn"; }
-    else txt = "on · motors off";
+    else { txt = "enabled · no active motors"; cls = "warn"; }
   }
   else if (p.profile_ok === false) { txt = "profile mismatch"; cls = "warn"; }
   else if (!p.saved) { txt = "not calibrated"; cls = "warn"; }
@@ -1242,15 +1242,26 @@ function linkGuardHtml(p) {
   if (!out.length) return "";
   return `<div class="card small"><b>Link guard:</b> ${out.join("<br>")} (<a href="${REPO}/blob/main/docs/troubleshooting.md#while-printing" target="_blank" rel="noopener">why</a>)</div>`;
 }
+// >>> correction diagnostics
+function correctionDiagnostics(p, printing) {
+  if (p.progress || p.broken) return "";
+  const off = Object.entries(p.inactive_reasons || {});
+  if (!off.length) return "";
+  const title = printing ? "Correction inactive during this print" : "Inactive correction";
+  const detail = off.map(([motor, reason]) => esc(motor) + " · " + esc(reason)).join("<br>");
+  return '<div class="warnbox"><b>' + title + '</b><br>' + detail + '</div>';
+}
+// <<< correction diagnostics
 function viewOverview() {
   const p = pc();
   let h = "";
   if (p.broken) h += `<div class="errbox"><b>Plugin disabled:</b> ${esc(p.broken)}</div>`;
   if (S.cmdError) h += `<div class="errbox"><b>${esc(S.cmdError.cmd)} failed:</b> ${esc(S.cmdError.msg)} <a href="#" id="err-x" style="float:right">dismiss</a></div>`;
+  h += correctionDiagnostics(p, (S.status.print_stats || {}).state === "printing");
   const probs = Object.entries(p.profile_problems || {});
   if (p.profile_error) h += `<div class="warnbox"><b>Profile not loaded:</b> ${esc(p.profile_error)}</div>`;
   const notes = Object.entries(p.profile_notes || {});
-  if (notes.length) h += `<div class="warnbox"><b>Correction on, worth a look:</b><br>${notes.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}</div>`;
+  if (notes.length) h += `<div class="warnbox"><b>Profile notes</b><br>${notes.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}</div>`;
   h += linkGuardHtml(p);
   if (probs.length) h += `<div class="warnbox"><b>Profile does not match the current driver setup</b> – ${p.forced ? "correction forced on (FORCE=1)" : "correction stays off"}.<br>${probs.map(([n, d]) => `${esc(n)}: ${esc(d.join(", "))}`).join("<br>")}<br>Run a new calibration, or restore the settings.</div>`;
   const faults = Object.entries(driverFaults(p));

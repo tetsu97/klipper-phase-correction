@@ -1,6 +1,6 @@
 # Status fields shared with Moonraker and the web panel.
 # This file may be distributed under the terms of the GNU GPLv3 license.
-from . import plots, speeds
+from . import diagnostics, plots, speeds
 
 
 def speed_options(cfg, kinematics, periods, factors):
@@ -33,6 +33,7 @@ def snapshot(pc, version):
     return {"version": version,
             "enabled": pc.enabled,
             "active": {n: st.attached for n, st in pc.steppers.items()},
+            "inactive_reasons": diagnostics.inactive_reasons(pc),
             "steppers": list(pc.names),
             "harmonics": list(pc.harmonics),
             # per stepper: harmonics, or its group's harmonics_<leader>

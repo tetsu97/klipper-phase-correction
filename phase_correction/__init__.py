@@ -34,7 +34,7 @@ from .stepper import (MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper,
                       merge_motor_notes)
 from .links import trouble
 
-VERSION = "0.17.0-beta.1"
+VERSION = "0.17.0-beta.2"
 
 
 # a profile that does not match the drivers at startup is checked again

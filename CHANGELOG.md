@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0-beta.2 (2026-12-26)
 
 * The panel now detects a Klipper pause even when the print status shows
   standby. The panel, console and `PHASE_CORRECTION_STATUS` identify the

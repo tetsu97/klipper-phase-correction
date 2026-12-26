@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 (2026-12-26)
 
 **Existing 0.16.x profiles remain compatible. No recalibration is required
 for this update.** This section summarizes all five 0.17.0 betas and the

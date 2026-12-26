@@ -24,7 +24,7 @@ import os
 import time
 
 from . import (accel, core, groups, linkguard, models, plots, profiles,
-               prompt, settings, speeds, tables)
+               panel_status, prompt, settings, tables)
 from .actuators import capabilities
 from .plain import plain
 from .webhook import safe_webhook
@@ -2733,63 +2733,7 @@ class PhaseCorrection:
         return plain(self._status())
 
     def _status(self):
-        root, rel = self.results_root
-        return {"version": VERSION,
-                "enabled": self.enabled,
-                "active": {n: st.attached for n, st in self.steppers.items()},
-                "steppers": list(self.names),
-                "harmonics": list(self.harmonics),
-                # per stepper: harmonics, or its group's harmonics_<leader>
-                "motor_harmonics": {n: self.harmonics_of(n)
-                                    for n in self.names},
-                "calibrating": self.calibrating,
-                "groups": {g[0]: list(g) for g in self.groups if len(g) > 1},
-                "trim": {n: round(self.trim_gain(n), 4) for n in self.names
-                         if self.trim_gain(n) != 1.0},
-                "group_notes": list(self.group_notes),
-                "profile": self.profile_path,
-                "profile_ok": not self.profile_problems,
-                "profile_problems": {n: list(v) for n, v in
-                                     self.profile_problems.items()},
-                "profile_notes": {n: list(v) for n, v in
-                                  self.profile_notes.items()},
-                "profile_error": self.profile_error,
-                "forced": self.forced,
-                "models": {n: (self.store.provenance[n] or {}).get("model")
-                           for n in self.names},
-                "capabilities": self.caps,
-                "reversed": [n for n, st in self.steppers.items()
-                             if st.reversed],
-                "stuck": {n: st.stuck for n, st in self.steppers.items()
-                          if st.stuck},
-                "saved": (self.profile or {}).get("saved"),
-                "broken": self.broken,
-                "link": self.guard.status() if self.guard else {},
-                "progress": self.progress,
-                "recent": self.recent,
-                "live": self.live,
-                "last_report": self.last_report,
-                "last_run": self.last_run,
-                "tables_id": self.tables_ids(),
-                "tables_id_profile": self.status_profile_ids(),
-                # the calibration session each motor's tables come from
-                # (the report MERGE=1 merges into), or None
-                "sources": {n: (self.store.provenance.get(n) or {}).get(
-                    "source") for n in self.names},
-                # per motor (group leader): what its tables are and
-                # whether MERGE=1 / SPLIT=1 are possible (the panel's
-                # Calibrate dialog)
-                "calibrate": self.calibrate_status(),
-                "previous": self.previous_status(),
-                "checks": {"numpy": self.has_numpy,
-                           "accelerometer": bool(self._accel_chips),
-                           "accel": self.accel_status(),
-                           "auto_enable": self.auto_enable},
-                "results_root": root,
-                "results_path": rel,
-                "plots": plots.status(),
-                "speeds": self.speed_status(),
-                "settings": self.settings_status()}
+        return panel_status.snapshot(self, VERSION)
 
     def calibrate_status(self):
         """{leader: {"tables": "none" / "single" / "shared" / "split" /
@@ -2837,29 +2781,10 @@ class PhaseCorrection:
         if self._speed_status is not None or not self.steppers:
             return self._speed_status
         uns = self._motor_speed_factors()
-        defaults = {}
-        for n, st in self.steppers.items():
-            if not self.is_leader(n):
-                continue        # a group is measured once, by its leader
-            per = st.period()
-            defaults[n] = {
-                "calibration": speeds.default_speeds(per, speeds.CAL_FE),
-                "verify": speeds.default_speeds(per, speeds.VER_FE),
-                "period_mm": round(per, 4), "un": uns.get(n)}
-        self._speed_status = {
-            "calibration": self.cal_cfg["speeds"],
-            "verify": self.cal_cfg["verify_speeds"],
-            "max_speed": self.cal_cfg["max_speed"],
-            "max_points": speeds.MAX_SPEEDS,
-            "merge": True,      # CALIBRATE MERGE=1 (the panel's button)
-            "kinematics": self.kinematics_name,
-            "sec_per_speed": {
-                "calibration": speeds.CAL_SEC_PER_SPEED,
-                # a pair with SPLIT=1 (an estimate)
-                "split": speeds.SPLIT_SEC_PER_SPEED,
-                # default VERIFY: 2 directions x 2 arms x 3 repeats
-                "verify": round(12 * speeds.VER_SEC_PER_RUN, 1)},
-            "defaults": defaults}
+        periods = {n: st.period() for n, st in self.steppers.items()
+                   if self.is_leader(n)}
+        self._speed_status = panel_status.speed_options(
+            self.cal_cfg, self.kinematics_name, periods, uns)
         return self._speed_status
 
     def _motor_speed_factors(self):

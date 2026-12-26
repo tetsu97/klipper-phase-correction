@@ -401,7 +401,7 @@ const SERIES = () => [1,2,3,4,5,6,7,8].map(i => css("--s" + i));
 // ---------------------------------------------------------------- state
 const S = {
   ws: null, connected: false, klippyReady: false, rpcId: 1, pending: new Map(),
-  status: {}, files: [], allFiles: [], labels: {}, cache: new Map(), log: [],
+  status: {}, files: [], allFiles: [], labels: {}, log: [],
   tab: "overview", sel: { calibration: null, verify: null },
   stepper: {}, specSpeed: {}, lastReport: null, error: null,
   histView: "list", galList: [],
@@ -481,6 +481,7 @@ async function initKlippy() {
       toolhead: ["homed_axes", "max_velocity", "axis_minimum", "axis_maximum"],
       idle_timeout: ["state"] } });
     S.status = r.status;
+    resetReports(resultsDir());
     await refreshFiles();
     onStatus(true);
   } catch (e) { S.error = String(e.message || e); render(); }
@@ -508,20 +509,59 @@ function resultsDir() {
   if (!p.results_root) return null;
   return p.results_root + "/" + (p.results_path === "." ? "" : p.results_path);
 }
+// >>> report store
+// Scope by Moonraker root + path. Keep the eight newest reports of each
+// kind used by Overview, plus a small index for its deeper VERIFY search.
+const REPORT_LIMIT = 16;
+const reports = new Map(), pendingReports = new Map(), verificationIndex = new Map();
+let reportDir, reportVersions = new Map(), listing = 0;
+function resetReports(dir) {
+  ++listing;
+  reportDir = dir;
+  reportVersions.clear();
+  reports.clear();
+  pendingReports.clear();
+  verificationIndex.clear();
+  S.verified = false;
+}
+function forgetReport(name) {
+  reports.delete(name);
+  pendingReports.delete(name);
+  verificationIndex.delete(name);
+}
+function indexReports(files) {
+  const versions = new Map(files.map(f => [f.filename, JSON.stringify([f.modified, f.size])]));
+  for (const map of [reports, pendingReports, verificationIndex])
+    for (const name of map.keys())
+      if (!versions.has(name) || versions.get(name) !== reportVersions.get(name)) forgetReport(name);
+  reportVersions = versions;
+}
 async function refreshFiles() {
   const dir = resultsDir();
+  if (dir !== reportDir) {
+    resetReports(dir);
+    S.files = []; S.allFiles = []; S.labels = {};
+  }
   if (!dir) return;
+  const id = ++listing;
   try {
     const r = await rpc("server.files.get_directory", { path: dir.replace(/\/$/, ""), extended: false });
-    S.allFiles = (r.files || []).slice().sort((a, b) => b.modified - a.modified);
-    S.files = S.allFiles.filter(f => /^(calibration|verify)-.*\.json$/.test(f.filename));
-    await loadLabels();
+    if (listing !== id || dir !== resultsDir()) return;
+    const files = (r.files || []).slice().sort((a, b) => b.modified - a.modified);
+    const labels = await loadLabels(files);
+    if (listing !== id || dir !== resultsDir()) return;
+    S.labels = labels;
+    S.allFiles = files;
+    S.files = files.filter(f => /^(calibration|verify)-.*\.json$/.test(f.filename));
+    indexReports(S.files);
     for (const t of ["calibration", "verify"])
       if (!S.sel[t] || !S.files.some(f => f.filename === S.sel[t]))
         S.sel[t] = (S.files.find(f => f.filename.startsWith(t + "-")) || {}).filename || null;
     S.filesError = null;
   } catch (e) {
-    S.files = []; S.allFiles = [];
+    if (listing !== id || dir !== resultsDir()) return;
+    S.files = []; S.allFiles = []; S.labels = {};
+    indexReports([]);
     const msg = String(e.message || e);
     // no directory yet: nothing measured so far, not an error
     S.filesError = /does not exist/i.test(msg) ? null : msg;
@@ -529,21 +569,67 @@ async function refreshFiles() {
 }
 function maybeRefreshFiles(p) {
   const dir = resultsDir();
-  const path = p && p.item && (p.item.root + "/" + p.item.path);
-  if (dir && path && path.startsWith(dir.replace(/\/$/, ""))) refreshFiles().then(render);
+  if (!dir || !p) return;
+  const base = dir.replace(/\/$/, "");
+  let changed = false;
+  for (const item of [p.item, p.source_item]) {
+    if (!item) continue;
+    const path = item.root + "/" + item.path;
+    if (path === base) resetReports(dir);
+    else if (path.startsWith(base + "/")) forgetReport(path.slice(base.length + 1));
+    else continue;
+    changed = true;
+  }
+  if (changed) refreshFiles().then(render);
 }
-async function loadReport(name) {
+function verificationSummary(name, data) {
+  // Motor keys, coverage and table identities suffice for historical
+  // verification. Do not retain the measurements or per-speed results.
+  const { type, schema, arms, sweep, repeats, moves, tables_id } = data;
+  const keys = verifies(data) && readable(data) ? Object.keys(verSummary(data)) : [];
+  const summary = { type, schema, arms, sweep, repeats, moves, tables_id, keys };
+  if (reportVersions.has(name)) verificationIndex.set(name, summary);
+  return summary;
+}
+async function loadReport(name, summaryOnly = false) {
   if (!name) return null;
-  if (S.cache.has(name)) return S.cache.get(name);
-  const url = "/server/files/" + resultsDir().replace(/\/?$/, "/") + encodeURIComponent(name);
-  const p = fetch(url, { cache: "no-store" }).then(r => {
-    if (!r.ok) throw new Error(`HTTP ${r.status} for ${name}`);
-    return r.json();
-  }).then(numbers);
-  S.cache.set(name, p);
-  p.catch(() => S.cache.delete(name));
-  return p;
+  const dir = resultsDir();
+  if (dir !== reportDir) resetReports(dir);
+  if (summaryOnly && verificationIndex.has(name)) return verificationIndex.get(name);
+  if (reports.has(name)) {
+    const data = reports.get(name);
+    if (summaryOnly) return verificationSummary(name, data);
+    reports.delete(name);
+    reports.set(name, data);
+    return data;
+  }
+  let entry = pendingReports.get(name);
+  if (!entry) {
+    entry = {};
+    entry.promise = fetch(fileHref(name), { cache: "no-store" }).then(r => {
+      if (!r.ok) throw new Error("HTTP " + r.status + " for " + name);
+      return r.json();
+    }).then(numbers).then(data => {
+      if (pendingReports.get(name) !== entry || dir !== resultsDir())
+        throw new Error("Report changed while loading");
+      pendingReports.delete(name);
+      if (entry.full) {
+        reports.set(name, data);
+        if (reports.size > REPORT_LIMIT) reports.delete(reports.keys().next().value);
+      }
+      if (entry.summary) entry.index = verificationSummary(name, data);
+      return data;
+    }).finally(() => {
+      if (pendingReports.get(name) === entry) pendingReports.delete(name);
+    });
+    pendingReports.set(name, entry);
+  }
+  if (summaryOnly) entry.summary = true;
+  else entry.full = true;
+  const data = await entry.promise;
+  return summaryOnly ? entry.index : data;
 }
+// <<< report store
 // report values that end up in HTML (speed, harmonic, ...) are numbers; a
 // hand-edited or foreign report must not bring markup into the panel
 const NUM_KEYS = new Set(["speed", "h", "dir", "rep", "v", "repeats", "period_mm", "disp_um", "resid_um", "off_um", "on_um", "change", "kBs", "budget_kBs", "warn_from"]);
@@ -1341,7 +1427,7 @@ async function fillOverview() {
       // the newest report per motor; one of the tables in use wins over newer ones of other tables
       for (const f of all ? files : files.slice(0, 8)) {
         if (want.length && want.every(n => out[n] && fits(out[n].data, n) !== false)) break;
-        let d; try { d = await loadReport(f.filename); } catch (e) { continue; }
+        let d; try { d = await loadReport(f.filename, all); } catch (e) { continue; }
         if (!readable(d)) continue;
         for (const n of names(d)) if (!out[n] || (fits(out[n].data, n) === false && fits(d, n) === true)) out[n] = { file: f.filename, data: d };
       }
@@ -1351,7 +1437,7 @@ async function fillOverview() {
     // newest one that counts as verified (a later sweep or other arm
     // comparison does not undo a verification of the same tables)
     const [cals, vers, vok] = await Promise.all([latest("calibration", d => Object.keys(d.steppers)), latest("verify", d => Object.keys(verSummary(d))),
-      latest("verify", d => verifies(d) ? Object.keys(verSummary(d)) : [], true)]);
+      latest("verify", d => d.keys, true)]);
     if (!document.body.contains(el)) return;
     let h = `<div class="tiles" style="margin-bottom:12px">`;
     const names = uniq(Object.keys(vers).concat(Object.keys(cals))).sort();
@@ -1929,9 +2015,9 @@ async function readLabels() {
     if (typeof v === "string" && /^[\w-]+$/.test(k)) out[k] = v.slice(0, 80);
   return out;
 }
-async function loadLabels() {
-  if (!S.allFiles.some(f => f.filename === LABELS)) { S.labels = {}; return; }
-  try { S.labels = await readLabels(); } catch (e) { S.labels = {}; }
+async function loadLabels(files) {
+  if (!files.some(f => f.filename === LABELS)) return {};
+  try { return await readLabels(); } catch (e) { return {}; }
 }
 // one name changed: read-modify-write of the current file, so another tab's
 // names (or a failed load here) are not overwritten
@@ -3485,7 +3571,7 @@ function hiwModel(tables, hs, period, sign, cfg) {
 // <<< phase_sk port
 
 const HIW = S.hiw = { load: null, profile: null, cfg: null, err: null, missing: false,
-  motor: null, dir: 1, v: null, pos: 0, zoom: null, measH: null, ver: new Map(), model: null, geo: null,
+  motor: null, dir: 1, v: null, pos: 0, zoom: null, measH: null, model: null, geo: null,
   // paused until Play: a moving chart is hard to read at first sight
   play: false };
 const HIW_DOCS = "https://github.com/tetsu97/klipper-phase-correction/blob/main/docs/how_it_works.md";
@@ -4089,15 +4175,13 @@ async function hiwMeasured() {
   if (HIW.demo) v = HIW.demoVerify ? { file: String((HIW.demoVerify.demo || {}).report || "verify.json"), data: HIW.demoVerify } : null;
   else {
     const files = S.files.filter(f => f.filename.startsWith("verify-"));
-    const ck = key + "|" + files.map(f => f.filename).join(",");
-    if (!HIW.ver.has(ck)) HIW.ver.set(ck, (async () => {
-      for (const f of files.slice(0, 8)) {
-        let d; try { d = await loadReport(f.filename); } catch (e) { continue; }
-        if (d && d.type === "verify" && Array.isArray(d.rows) && d.rows.some(r => r && r.stepper === key && r.disp_h && typeof r.disp_h === "object")) return { file: f.filename, data: d };
+    for (const f of files.slice(0, 8)) {
+      let d; try { d = await loadReport(f.filename); } catch (e) { continue; }
+      if (d && d.type === "verify" && Array.isArray(d.rows) && d.rows.some(r => r && r.stepper === key && r.disp_h && typeof r.disp_h === "object")) {
+        v = { file: f.filename, data: d };
+        break;
       }
-      return null;
-    })());
-    v = await HIW.ver.get(ck);
+    }
   }
   if (!document.body.contains(box) || HIW.mkey !== mkey) return;
   const head = `<h3>5 · Measured: vibration off vs on <span class="src cfg" style="margin-left:6px">measured</span>${HIW.demo ? HIW_EX : ""}</h3>`;

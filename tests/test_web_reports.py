@@ -1,0 +1,98 @@
+"""Run the inline report loader with controlled Moonraker replies."""
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import unittest
+
+NODE = shutil.which("node") or shutil.which("nodejs")
+HTML = Path(__file__).resolve().parents[1] / "web/index.html"
+
+
+@unittest.skipUnless(NODE, "requires Node")
+class Reports(unittest.TestCase):
+    def test_loader(self):
+        html = HTML.read_text(encoding="utf-8")
+        code = html.split("// >>> report store\n")[1].split("// <<< report store")[0]
+        for name in ("numbers", "readable", "verifies", "verSummary"):
+            code += re.search(r"^function %s\([^\n]*?(?: \}$|\n.*?^\})" % name,
+                              html, re.M | re.S).group() + "\n"
+        code += re.search(r"^const NUM_KEYS = .*", html, re.M).group()
+        subprocess.run([NODE, "-"], input=code + TEST, text=True,
+                       check=True, timeout=15)
+
+
+TEST = r"""
+const assert = require("assert").strict, S = { sel: {} };
+let dir = "config/a", files = [], calls = 0, queue = [], version = 0;
+const resultsDir = () => dir, fileHref = name => dir + "/" + name;
+const render = () => {}, loadLabels = async () => ({});
+let rpc = async () => ({files});
+const fetch = async url => {
+  ++calls;
+  const data = {url, version, type:"verify", schema:3, repeats:"2",
+    arms:["off","on"], rows:[{speed:"42"}], tables_id:{x:"id"},
+    moves:{xy:[["x",1],["y",1]]}, by_arm:{on:{xy:{}}}};
+  return queue.length ? queue.shift() : Promise.resolve({ok:true, json:async () => data});
+};
+async function test() {
+  files = Array.from({length:200}, (_,i) => ({filename:"verify-"+i+".json", modified:i, size:123}));
+  await refreshFiles();
+  const name = files[0].filename;
+  const [a,b,c] = await Promise.all([loadReport(name),loadReport(name),loadReport(name,true)]);
+  assert.equal(calls,1);
+  assert.equal(a,b);
+  assert.equal(a.rows[0].speed,42);
+  assert.deepEqual(c.keys,["xy"]);
+  assert.deepEqual(c.moves,a.moves);
+  assert.deepEqual(c.tables_id,a.tables_id);
+  for (const f of files) await loadReport(f.filename);
+  assert.equal(reports.size,16);
+  assert(!reports.has(name));
+  for (const f of files) await loadReport(f.filename,true);
+  const count = calls;
+  for (const f of files) await loadReport(f.filename,true);
+  assert.equal(calls,count);
+  assert.equal(verificationIndex.size,200);
+  for (const d of verificationIndex.values()) assert(!d.rows && !d.by_arm);
+  for (const field of ["modified","size"]) {
+    version++;
+    files[0][field]++;
+    await refreshFiles();
+    assert(!verificationIndex.has(name));
+    assert.equal((await loadReport(name)).version,version);
+  }
+  ++version;
+  maybeRefreshFiles({item:{root:"config",path:"a/"+name}});
+  assert.equal((await loadReport(name)).version,version);
+  dir = "config/b";
+  await refreshFiles();
+  assert.equal((await loadReport(name)).url, dir+"/"+name);
+  for (const fail of [false,true]) {
+    let finish;
+    queue.push(new Promise(res => finish=res));
+    forgetReport(name);
+    const old = loadReport(name);
+    maybeRefreshFiles({source_item:{root:"config",path:"b/"+name}});
+    const fresh = await loadReport(name);
+    finish({ok:!fail,status:500,json:async () => a});
+    await assert.rejects(old,fail ? /HTTP 500/ : /changed/);
+    assert.equal(await loadReport(name),fresh);
+  }
+  forgetReport(name);
+  queue.push({ok:false,status:404});
+  await assert.rejects(loadReport(name),/404/);
+  assert(await loadReport(name));
+  await loadReport(name,true);
+  let slow;
+  rpc = () => new Promise(resolve => slow=resolve);
+  const older = refreshFiles();
+  rpc = async () => ({files:[]});
+  await refreshFiles();
+  slow({files});
+  await older;
+  assert.equal(S.files.length,0);
+  assert.equal(reports.size+verificationIndex.size+pendingReports.size,0);
+}
+test().catch(e => { console.error(e); process.exitCode = 1; });
+"""

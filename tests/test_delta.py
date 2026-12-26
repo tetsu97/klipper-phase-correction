@@ -211,6 +211,22 @@ class Path(unittest.TestCase):
                                         - arc.heights[st.name]), 1e-3)
             prev = p
 
+    def test_path_cache_preserves_direction_and_partial_segments(self):
+        arc = delta.Arc(DeltaKinematics(), "stepper_a", [0., 0., 60.])
+        for a, b, speed, orders in [(-8., 7., 60., [1, 2]),
+                                     (7., -8., 60., [1, 2])] * 2 + [
+                (-8., 7., 60., [1, 4]), (-8., 7., 90., [1, 4]),
+                (-8., 7.1, 90., [1, 4])]:
+            seg = delta.segment(speed, .81, orders)
+            expected = delta.pieces(arc, a, b, seg)
+            path = arc.stroke_path(a, b, speed, .81, orders)
+            self.assertIs(path, arc.stroke_path(a, b, speed, .81, orders))
+            self.assertEqual(len(expected), len(path))
+            for (p, d, t), (q, e, u) in zip(path, expected):
+                np.testing.assert_array_equal(p, q)
+                self.assertEqual((d, t), (e, u))
+        self.assertEqual(len(arc._paths), 2)
+
     def test_segments_miss_the_orders(self):
         for v in (5.0, 20.0, 50.0, 100.0, 150.0, 190.0, 280.0):
             orders = [o for o in (1, 2, 4, 8) + measure.NOISE_ORDERS

@@ -1172,8 +1172,8 @@ class Runner:
             return
         orders = [o for o in tuple(self.pc.harmonics) + NOISE_ORDERS
                   if m.measurable(o, v)]
-        seg = delta.segment(v, m.period, orders)
-        for p, dist, travel in delta.pieces(m.arc, s0, s1, seg):
+        path = m.arc.stroke_path(s0, s1, v, m.period, orders)
+        for p, dist, travel in path:
             th.manual_move([float(x) for x in p], v * dist / travel)
 
     def reseed(self, m, s0, sgn, span):

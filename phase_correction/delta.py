@@ -47,6 +47,7 @@ class Arc:
     def __init__(self, kin, name, center):
         self.kin = kin
         self.heights = {}
+        self._paths = {}
         self.rail = None
         for rail in kin.rails:
             steppers = rail.get_steppers()
@@ -66,6 +67,22 @@ class Arc:
         if not all(math.isfinite(float(x)) for x in p[:3]):
             raise ValueError("outside the arms' reach")
         return np.array([float(x) for x in p[:3]])
+
+    def stroke_path(self, s0, s1, v, period, orders):
+        """One recent path per direction on this measurement's fixed arc.
+
+        A partial last segment makes the return path different. Cache
+        geometry only. Every point still passes through manual_move.
+        """
+        direction = s1 > s0
+        key = (s0, s1, v, period, tuple(orders))
+        cached = self._paths.get(direction)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        path = pieces(self, s0, s1, segment(v, period, key[-1]))
+        if len(path) <= 1024:
+            self._paths[direction] = (key, path)
+        return path
 
     def tangent(self, s=0.0, d=0.01):
         """Toolhead displacement (x, y, z) per mm of carriage travel."""

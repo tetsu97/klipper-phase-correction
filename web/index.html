@@ -478,7 +478,7 @@ async function initKlippy() {
     const r = await rpc("printer.objects.subscribe", { objects: {
       phase_correction: null, print_stats: ["state"],
       ...(list.objects.includes("pause_resume") ? { pause_resume: ["is_paused"] } : {}),
-      toolhead: ["homed_axes", "max_velocity", "axis_minimum", "axis_maximum"],
+      toolhead: ["homed_axes", "max_velocity", "square_corner_velocity", "axis_minimum", "axis_maximum"],
       idle_timeout: ["state"] } });
     S.status = r.status;
     await refreshFiles(true);
@@ -1113,7 +1113,9 @@ function statusPill() {
 function measBlock(p) {
   const ck = p.checks || {};
   return ck.numpy === false ? "numpy is missing in Klipper's Python environment"
-    : ck.accelerometer === false ? "No accelerometer in the configuration" : "";
+    : ck.accelerometer === false ? "No accelerometer in the configuration"
+    : p.speeds?.kinematics === "delta" && S.status.toolhead?.square_corner_velocity === 0
+      ? "Delta needs square_corner_velocity > 0" : "";
 }
 // Match PhaseCorrection._print_block, including on older plugin versions.
 function printBlock() {
@@ -1205,7 +1207,16 @@ function readiness() {
   add(r.homed ? "ok" : "block", "Axes homed", r.homed ? "X, Y and Z" : `not homed: ${miss.join(", ").toUpperCase()} · <i>Home all axes…</i> sends G28`);
   const L = leaders(p), gn = p.group_notes || [];
   add(gn.length ? "warn" : "ok", "Motors", (L.map(n => esc(glabel(p, n))).join(" · ") || "none") + (Object.keys(p.groups || {}).length ? " · a motor group is measured as one" : "") + gn.map(x => `<br>${esc(x)}`).join(""));
+  if (p.tables_id) {
+    for (const n of p.steppers || []) {
+      const reason = (p.inactive_reasons || {})[n];
+      const state = !p.tables_id[n] ? "No calibration yet" : (p.profile_problems || {})[n] ?
+        "Driver setup mismatch" : p.active?.[n] ? "Correction attached" : reason || "Correction inactive";
+      add(p.active?.[n] && !p.profile_problems?.[n] ? "ok" : "info", esc(n), esc(state));
+    }
+  }
   const kin = (p.speeds || {}).kinematics;
+  if (kin === "delta" && S.status.toolhead?.square_corner_velocity === 0) add("block", "Delta", "Set square_corner_velocity above zero");
   if (kin) add(/^(corexy|hybrid_corexy)$/.test(kin) ? "ok" : "info", "Kinematics", /^(corexy|hybrid_corexy)$/.test(kin) ? `${esc(kin)} · tested` : `${esc(kin)} · see <a href="${DOC}hardware.md#kinematics" target="_blank" rel="noopener">what is tested</a>`);
   const rev = p.reversed || [];
   if (rev.length) add("block", "Driver phase", `${esc(rev.join(", "))}: the driver's microstep counter runs against the steps · the [tmc] section reads another driver (<code>cs_pin</code> / <code>uart_pin</code> swapped, e.g. within an AWD pair) or the driver direction is inverted (<code>shaft</code>) · <a href="${DOC}troubleshooting.md" target="_blank" rel="noopener">how to fix</a>`);
@@ -1302,9 +1313,9 @@ function viewOverview() {
   const r = runState(), calNext = !p.saved || probs.length;
   if (!p.saved && r.ok && !r.busy && !guideDone()) h += `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px"><div><b>First time here?</b> A short guide (5 steps, about 2 minutes) shows what the correction does, what the calibration will do to your printer and how to read the result. It does not move the printer.</div><div class="row" style="gap:6px"><button class="btn" data-guide="no">Not now</button><button class="btn primary" data-guide="0">Start the guide</button></div></div></div>`;
   h += `<div id="ov-next">${nextStep()}</div>`;
-  if (calNext && r.ok && !r.busy) {
+  if (r.ok && !r.busy) {
     const rd = readyHtml(false);
-    h += `<details class="card" id="ov-ready"${rd.nb ? " open" : ""}><summary><b>Before calibrating</b> · ${rd.nb ? `<span style="color:var(--crit)">${rd.nb} to fix</span>` : "nothing blocks it"}${rd.nw ? ` · ${rd.nw} to check` : ""}</summary>${rd.html}
+    h += `<details class="card" id="ov-ready"${rd.nb && calNext ? " open" : ""}><summary><b>Before calibrating</b> · ${rd.nb ? `<span style="color:var(--crit)">${rd.nb} to fix</span>` : "nothing blocks it"}${rd.nw ? ` · ${rd.nw} to check` : ""}</summary>${rd.html}
       <div class="row" style="justify-content:flex-end;margin-top:6px"><a href="#" class="small" data-guide="0">Open the first calibration guide</a></div></details>`;
   }
   h += `<div id="live">${liveHtml()}</div>`;
@@ -1313,7 +1324,8 @@ function viewOverview() {
     <span class="k">Steppers</span><span>${esc((p.steppers || []).join(", ") || "–")}</span>
     <span class="k">Harmonics</span><span>${esc(hsText(p.harmonics) || "–")}${hsOwn(p) ? `<br><span class="muted">per motor:</span> ${esc(hsOwnText(p))}` : ""}</span>
     <span class="k">Profile saved</span><span>${esc(p.saved || "never")}</span>
-    ${p.previous ? `<span class="k">Previous</span><span>saved ${esc(p.previous)} <button class="btn" id="b-restore" style="margin-left:8px;padding:2px 10px" ${runState().busy || runState().printing ? "disabled" : ""} title="swap the current profile with the previous one (again swaps back)">Restore…</button></span>` : ""}
+    ${p.previous ? `<span class="k">Previous</span><span>saved ${esc(p.previous)} <button class="btn" id="b-restore" style="margin-left:8px;padding:2px 10px" ${runState().busy || runState().printing ? "disabled" : ""} title="swap the current profile with the previous one (again swaps back)">Restore…</button>
+    ${p.compare_previous ? `<button class="btn" id="b-compare" ${r.why ? "disabled" : ""} title="${esc(r.why || "Compare without swapping profiles")}">Compare with previous…</button>` : ""}</span>` : ""}
     <span class="k">Correction</span><span>${p.enabled ? "on" : "off"}${Object.entries(p.active || {}).length ? " (" + Object.entries(p.active).map(([n, a]) => `${esc(n)} ${a ? "attached" : "idle"}`).join(", ") + ")" : ""}</span>
     ${Object.keys((p.checks || {}).accel || {}).length ? `<span class="k">Accelerometer</span><span>${Object.entries(p.checks.accel).map(([n, a]) => `${esc(n)} <b>${esc(a.chip || "none")}</b> <span class="muted">(${esc(a.source)})</span>${/, also (possible|present):/.test(a.source || "") ? ' <span style="color:var(--warn)">chosen by the config order</span>' : ""}${a.chip && !a.found ? ' <span style="color:var(--crit)">not in the config</span>' : ""}`).join("<br>")} <a href="?tab=settings" class="small">change</a></span>` : ""}
     <span class="k">Results</span><span class="muted">${esc(resultsDir() || p.profile || "–")}</span>
@@ -1852,6 +1864,53 @@ function verifyHelp(an) {
     <li><b>Input shaper:</b> the correction is added after the input shaper, to the motor position the shaper already produced, so both work together; calibrate the input shaper first. The test moves here are steady cruises where the shaper does not change the motion. A controlled print / ringing test with the shaper and the correction on and off has not been done yet.</li>
   </ul></details>`;
 }
+// >>> profile comparison
+function comparisonVerdict(data, n, current) {
+  const d = data.current_vs_previous[n], ci = d.total.ci;
+  if (!current) return "Historical result. Compare again before changing profiles.";
+  if (!d.cells.length || !Array.isArray(ci) || ci.length !== 2 ||
+      !ci.every(Number.isFinite) || ci[0] > ci[1] ||
+      d.cells.some(c => speedEvidence(c) === "missing" || c.blocks < 3 || c.pairs !== 2 * c.blocks))
+    return "Incomplete comparison. Repeat with at least three complete repeats.";
+  const up = d.cells.some(c => speedEvidence(c) === "higher");
+  const down = d.cells.some(c => speedEvidence(c) === "lower");
+  if (up && down) return "Mixed result. Check the speeds you print at before switching.";
+  if (ci[1] < 0 && !up) return "Current profile has lower vibration overall on this motor. Keep it.";
+  if (ci[0] > 0 && !down) return "Previous profile has lower vibration overall on this motor. Review all motors before using Restore.";
+  return "No clear overall winner. Keep the current profile pending more measurements.";
+}
+function profileComparison(data, n) {
+  const d = data.current_vs_previous?.[n];
+  if (!d || !Array.isArray(d.cells) || !d.total) return "";
+  const off = data.by_arm.on[n].disp_harm.cells;
+  const prev = data.by_arm.previous[n].disp_harm.cells;
+  const series = [
+    {name:"Off", color:css("--off"), points:off.map(c => [c.speed,c.off_um])},
+    {name:"Previous", color:css("--s3"), points:prev.map(c => [c.speed,c.on_um])},
+    {name:"Current", color:css("--on"), points:off.map(c => [c.speed,c.on_um])}
+  ];
+  const p = pc(), members = data.groups?.[n] || [n];
+  const current = !data.moves && !p.forced && !p.profile_error && data.previous_saved && data.previous_saved === p.previous &&
+    members.every(m => !p.profile_problems?.[m] && data.tables_id?.[m] && data.tables_id[m] === p.tables_id?.[m]);
+  const overall = d.total.ci?.length === 2 && d.total.ci.every(Number.isFinite)
+    ? " · paired 95 % CI " + pct(d.total.ci[0]) + " … " + pct(d.total.ci[1]) : "";
+  const range = c => speedEvidence(c) === "missing" ? "Insufficient data" :
+    pct(c.ci[0]) + " … " + pct(c.ci[1]);
+  const rows = d.cells.map(c => {
+    const verdict = speedEvidence(c), up = verdict === "higher";
+    const text = up ? "Higher" : verdict === "lower" ? "Lower" : "Unclear";
+    return `<tr><td>${esc(c.speed)}</td><td>${fmt(c.off_um)}</td><td>${fmt(c.on_um)}</td>
+      <td>${pct(c.change)}</td><td>${range(c)}</td><td${up ? ' style="color:var(--crit);font-weight:bold"' : ""}>${text}</td></tr>`;
+  }).join("");
+  return `<div class="card"><h3>Current vs previous · ${pct(d.total.change)}</h3>
+    <div class="sub">Previous saved ${esc(data.previous_saved || "unknown")} · negative means lower motor vibration with the current profile${overall}</div>
+    ${legend(series.map(s => ({label:s.name,color:s.color})))}
+    ${chart({series, xlog:d.cells.length > 1, xLabel:"speed [mm/s]", yLabel:"motor vibration [µm]",unit:"µm",xUnit:"mm/s",height:220})}
+    <p><b>${comparisonVerdict(data,n,current)}</b></p>
+    <div style="overflow-x:auto"><table class="data"><tr><th>mm/s</th><th>Previous µm</th><th>Current µm</th><th>Change</th><th>Paired 95 % CI</th><th>Current</th></tr>${rows}</table></div>
+    <div class="sub">Paired by direction and repeat. Restore swaps the whole profile. This comparison changes no saved tables.</div></div>`;
+}
+// <<< profile comparison
 function viewVerify(data, n) {
   const s = verSummary(data)[n], an = armNames(data);
   let h = `<div class="tiles" style="margin-bottom:12px">`;
@@ -1872,6 +1931,7 @@ function viewVerify(data, n) {
   h += `</div>`;
   const ml = metaLine(data);
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
+  h += profileComparison(data, n);
   h += repeatAdvice(data, n);
   h += verifyHelp(an);
   const cats = s.disp_harm.cells.map(c => String(c.speed));
@@ -1953,6 +2013,8 @@ function bindEstop() {
 function bindView() {
   bindEstop();
   bindGuide();
+  const compare = document.getElementById("b-compare");
+  if (compare) compare.onclick = () => verifyDialog(true);
   const rb = document.getElementById("b-restore");
   if (rb) rb.onclick = async () => {
     const p = pc();
@@ -3405,22 +3467,34 @@ function sweepForm() {
   };
   return { html, bind, args, valid, on: () => st.on };
 }
-document.getElementById("b-verify").onclick = async () => {
+document.getElementById("b-verify").onclick = () => verifyDialog(false);
+async function verifyDialog(compare) {
+  const p = pc(), previous = p.previous;
+  if (compare && (!previous || !p.compare_previous || !stillOk())) return;
   const f = spForm("verify"), af = accelForm(), sw = sweepForm();
-  const text = "Measures vibration with phase correction on and off in random order, with the same " +
+  if (compare) f.secOf = () => 1.5 * spInfo("verify").sec;
+  const intro = compare ? `<b>Compare off, current and previous (${esc(previous)})</b> in one run.
+    Uses about 50 % more strokes than normal verification. No profile will be saved or swapped.<br>` : "";
+  const text = intro + "Measures vibration with phase correction on and off in random order, with the same " +
     "strokes as the calibration. Time and speeds: see <i>Speeds</i> below.<ul>" +
     "<li>Whole bed clear</li><li>The correction state is restored afterwards</li>" +
     (hsOwn(pc()) ? `<li>Motor vibration counts each motor's own harmonics: <b>${esc(hsOwnText(pc()))}</b></li>` : "") + NO_CANCEL() + "</ul>";
   const ok = () => sw.on() ? sw.valid() : f.valid();
-  if (await confirmRun("Start verification?", text + sw.html + f.html + af.html, el => {
+  if (await confirmRun("Start verification?", text + (compare ? "" : sw.html) + f.html + af.html, el => {
     f.bind(el); af.bind(el);
-    sw.bind(el, () => { document.getElementById("dlg-yes").disabled = !ok(); });
+    if (!compare) sw.bind(el, () => { document.getElementById("dlg-yes").disabled = !ok(); });
   }, "Start verification") && ok() && stillOk()) {
     // a sweep makes its own speeds: only the toolhead limit of the speed form applies
     const sp = sw.on() ? f.args().replace(/ SPEEDS=\S+/, "") : f.args();
-    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_VERIFY" + sw.args() + sp + af.args());
+    if (compare && (pc().previous !== previous || pc().saved !== p.saved ||
+        JSON.stringify(pc().tables_id) !== JSON.stringify(p.tables_id))) {
+      S.cmdError = {cmd:"Compare", msg:"Profiles changed. Open the comparison again."};
+      setTab("overview"); return;
+    }
+    const arms = compare ? " ARMS=off,on,previous" : "";
+    S.log = []; setTab("overview"); gcode("PHASE_CORRECTION_VERIFY" + arms + sw.args() + sp + af.args());
   }
-};
+}
 // OFF/ON comparison with Shake&Tune's vibrations profile or Wobblescope's
 // vibrations test (PHASE_CORRECTION_VIBRATION_TEST); the plugin says which
 // tools work here and how long one run takes

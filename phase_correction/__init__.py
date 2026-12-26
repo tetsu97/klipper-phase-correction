@@ -166,6 +166,7 @@ class PhaseCorrection:
         # mutated, so that klippy's status diffing sees every change
         self.progress = None
         self.recent = []
+        self._verification_ids = {}
         self.last_report = None
         self.live = None              # PHASE_CORRECTION_LIVE result
         # stop request (API phase_correction/stop): the running measurement
@@ -217,7 +218,7 @@ class PhaseCorrection:
             self.printer.register_event_handler(
                 ev, lambda ev=ev: self._abort_background(ev))
         gcode = self.printer.lookup_object("gcode")
-        cmds = ["STATUS", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
+        cmds = ["STATUS", "CHECK", "ENABLE", "DISABLE", "CALIBRATE", "VERIFY", "LOAD",
                 "SAVE", "CLEAR", "REFIT", "CALIBRATE_LUT", "LIVE", "RESTORE",
                 "SHAKETUNE", "WOBBLESCOPE", "VIBRATION_TEST", "STOP", "PLOT",
                 "PROMPT", "GUIDE", "TRIM"]
@@ -419,6 +420,12 @@ class PhaseCorrection:
             list(getattr(rt, "accel_chip_names", []) or []),
             self._accel_chips)
 
+    def _chip_loaded(self, chip):
+        # Explicitly selected third-party sensors can implement the same
+        # measurement API without being candidates for autodetection.
+        return bool(chip) and (chip in self._accel_chips or hasattr(
+            self.printer.lookup_object(chip, None), "start_internal_client"))
+
     def accel_status(self):
         """{stepper: {"chip", "source"}}: what a measurement would use now
         (axis from the kinematics; without numpy a guess)."""
@@ -432,7 +439,7 @@ class PhaseCorrection:
                 "xy" if xy else n[-1:] if n[-1:] in "xy" else "x")
             chip, source = self.accel_for(n, axis)
             out[n] = {"chip": chip, "source": source,
-                      "found": chip in self._accel_chips}
+                      "found": self._chip_loaded(chip)}
         return out
 
     # setup -----------------------------------------------------------------
@@ -1577,14 +1584,15 @@ class PhaseCorrection:
             st = os.stat(path)
         except OSError:
             return None
-        if getattr(self, "_prev_cache", (None,))[0] != st.st_mtime:
+        stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+        if getattr(self, "_prev_cache", (None,))[0] != stamp:
             try:
                 prev = profiles.read(path)
                 saved = (prev.get("saved") or "?"
                          if isinstance(prev, dict) else None)
             except ProfileError:
                 saved = None
-            self._prev_cache = (st.st_mtime, saved)
+            self._prev_cache = (stamp, saved)
         return self._prev_cache[1]
 
     def _remember_profile(self, data, names):
@@ -1766,6 +1774,11 @@ class PhaseCorrection:
         return list(self.group_of(n))
 
     # user commands ---------------------------------------------------------
+    cmd_CHECK_help = "Check calibration prerequisites and motor state"
+
+    def cmd_CHECK(self, gcmd):
+        gcmd.respond_info(diagnostics.readiness(self))
+
     cmd_STATUS_help = "Report phase correction state"
 
     def cmd_STATUS(self, gcmd):
@@ -2085,10 +2098,12 @@ class PhaseCorrection:
         out.append(("ok", "numpy installed") if self.has_numpy else
                    ("block", "numpy missing in Klipper's Python environment:"
                              " install it, then restart Klipper"))
-        if not self._accel_chips:
+        sensors = self.accel_status()
+        if not self._accel_chips and not any(
+                a.get("found") for a in sensors.values()):
             out.append(("block", "no accelerometer in the configuration"))
         else:
-            for n, a in self.accel_status().items():
+            for n, a in sensors.items():
                 label = " + ".join(self.group_of(n))
                 src = a.get("source") or ""
                 if a.get("chip") and not a.get("found"):
@@ -2101,8 +2116,11 @@ class PhaseCorrection:
                 else:
                     out.append(("ok", "%s: accelerometer %s"
                                 % (label, a.get("chip"))))
-        homed = self.toolhead.get_status(
-            self.reactor.monotonic()).get("homed_axes", "")
+        status = self.toolhead.get_status(self.reactor.monotonic())
+        homed = status.get("homed_axes", "")
+        if (getattr(self, "kinematics_name", None) == "delta"
+                and status.get("square_corner_velocity") == 0):
+            out.append(("block", "delta needs square_corner_velocity > 0"))
         missing = [a.upper() for a in "xyz" if a not in homed]
         out.append(("block", "Axes not homed: %s" % ", ".join(missing))
                    if missing else ("ok", "Axes homed"))

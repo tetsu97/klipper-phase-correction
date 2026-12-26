@@ -95,3 +95,80 @@ assert(correctionDiagnostics(p,true).includes("during this print"));
 assert(correctionDiagnostics(p,false).includes("&lt;x&gt; · mismatch &amp; off"));
 assert.equal(correctionDiagnostics({...p,progress:{}},true), "");
 """)
+
+
+class Readiness(unittest.TestCase):
+    def setUp(self):
+        from test_homing_mute import plugin_module
+        cls = plugin_module().PhaseCorrection
+        pc = self.pc = cls.__new__(cls)
+        pc.names = ["x", "y"]
+        pc.groups = [["x"], ["y"]]
+        pc.broken = pc.background = pc.progress = pc.calibrating = None
+        pc._measuring = pc.forced = False
+        pc.enabled = pc.has_numpy = pc.auto_enable = True
+        pc._verification_ids = {}
+        pc.kinematics_name = "delta"
+        pc.user_choice = None
+        pc.profile = pc.profile_error = None
+        pc.profile_notes, pc.profile_problems = {}, {}
+        pc.group_notes = []
+        pc._accel_chips = []
+        pc._motor_axes = {}
+        pc.accel_for = lambda *a: ("custom_sensor", "config")
+        pc.store = Stub(has=lambda n=None: False)
+        pc.steppers = {n: Stub(attached=False, dir_sign=lambda: 1, reference=lambda: None,
+                               reversed=False, stuck=False) for n in pc.names}
+        self.ids = {"x": None, "y": None}
+        pc.tables_ids = lambda: self.ids.copy()
+        self.objects = {"custom_sensor": Stub(start_internal_client=True)}
+        pc.printer = Stub(lookup_object=self.objects.get)
+        pc.reactor = Stub(monotonic=lambda: 0.)
+        self.tool = {"homed_axes": "xyz", "square_corner_velocity": 5}
+        pc.toolhead = Stub(get_status=lambda now: self.tool)
+
+    def check(self):
+        lines = []
+        self.pc.cmd_CHECK(Stub(respond_info=lines.append))
+        return lines[0]
+
+    def test_custom_sensor_and_no_profile(self):
+        text = self.check()
+        self.assertIn("checks: passed", text)
+        self.assertIn("missing tables", text)
+        self.assertIn("phase unknown", text)
+        self.objects.clear()
+        self.assertIn("no accelerometer", self.check())
+
+    def test_pause_unhomed_and_delta(self):
+        self.tool.update(homed_axes="xy", square_corner_velocity=0.)
+        self.objects["pause_resume"] = Stub(
+            get_status=lambda now: {"is_paused": True})
+        text = self.check()
+        for part in ("Axes not homed", "is_paused=True", "square_corner"):
+            self.assertIn(part, text)
+
+    def test_cached_driver_flags_and_group_offsets(self):
+        self.pc.steppers["x"].tmc = Stub(get_status=lambda now: {
+            "temperature": 44.1, "drv_status": {"otpw": 1, "ot": 0}})
+        self.pc.group_offsets = lambda: {"y": {"offset": 1.2, "leader": "x"}}
+        text = self.check()
+        self.assertIn("driver 44.1 C", text)
+        self.assertIn("flags otpw", text)
+        self.assertNotIn("otpw, ot", text)
+        self.assertIn("relative to x: 1.2000 rad", text)
+
+    def test_verification_follows_tables_and_blocks(self):
+        pc = self.pc
+        self.ids.update(x="a", y="b")
+        cell = dict(blocks=1, pairs=2, change=-.4, ci=[None, None])
+        report = dict(arms=["off", "on"], groups={"x": ["x", "y"]},
+                      by_arm={"on": {"x": {"disp_harm": {"cells": [cell]}}}})
+        diagnostics.record_verification(pc, report)
+        self.assertEqual(pc._verification_ids, {})
+        cell.update(blocks=2, ci=[-.6, -.2])
+        diagnostics.record_verification(pc, report)
+        self.assertEqual(pc._verification_ids["x"], self.ids)
+        self.assertIn("verified since restart", self.check())
+        self.ids["x"] = "new"
+        self.assertEqual(self.check().count("no matching VERIFY"), 2)

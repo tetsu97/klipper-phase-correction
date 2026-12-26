@@ -30,6 +30,7 @@ def speed_options(cfg, kinematics, periods, factors):
 def snapshot(pc, version):
     """Collect plugin state. The webhook boundary converts it to plain types."""
     root, rel = pc.results_root
+    sensors = pc.accel_status()
     return {"version": version,
             "enabled": pc.enabled,
             "active": {n: st.attached for n, st in pc.steppers.items()},
@@ -78,9 +79,11 @@ def snapshot(pc, version):
             # Calibrate dialog)
             "calibrate": pc.calibrate_status(),
             "previous": pc.previous_status(),
+            "compare_previous": True,
             "checks": {"numpy": pc.has_numpy,
-                       "accelerometer": bool(pc._accel_chips),
-                       "accel": pc.accel_status(),
+                       "accelerometer": bool(pc._accel_chips) or any(
+                           a["found"] for a in sensors.values()),
+                       "accel": sensors,
                        "auto_enable": pc.auto_enable},
             "results_root": root,
             "results_path": rel,

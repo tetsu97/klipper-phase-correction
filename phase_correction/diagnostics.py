@@ -5,6 +5,27 @@
 WAIT_MOTION = "waiting for motion on this motor"
 
 
+def driver_context(st):
+    """Use only the last status Klipper already collected."""
+    try:
+        cached = st.tmc.get_status(None)
+    except Exception:
+        return ""
+    if not isinstance(cached, dict):
+        return ""
+    parts = []
+    temp = cached.get("temperature")
+    if isinstance(temp, (int, float)):
+        parts.append("driver %.1f C" % temp)
+    flags = cached.get("drv_status")
+    if isinstance(flags, dict):
+        warnings = [k for k in ("otpw", "ot", "s2ga", "s2gb", "s2vsa", "s2vsb")
+                    if flags.get(k)]
+        if warnings:
+            parts.append("WARNING cached driver flags " + ", ".join(warnings))
+    return ", ".join(parts)
+
+
 def inactive_reasons(pc):
     """Explain inactive motors, including a blocker elsewhere in their group.
 
@@ -96,3 +117,64 @@ class PrintWarning:
         return ("phase_correction: this print has no correction on %s. "
                 "Check PHASE_CORRECTION_STATUS. The print continues."
                 % ", ".join("%s (%s)" % item for item in off.items()))
+
+
+def record_verification(pc, report):
+    """Remember only complete OFF/ON measurements of the current tables."""
+    if (report.get("sweep") or report["arms"][:2] != ["off", "on"]
+            or not hasattr(pc, "_verification_ids")):
+        return
+    ids = pc.tables_ids()
+    for name, result in report["by_arm"].get("on", {}).items():
+        cells = result["disp_harm"]["cells"]
+        if not cells or any(c["blocks"] < 2 or c["pairs"] < c["blocks"]
+                            or c["change"] is None or None in c["ci"]
+                            for c in cells):
+            continue
+        moves = report.get("moves") or {}
+        members = ([m for m, _ in moves[name]] if name in moves
+                   else report["groups"].get(name, [name]))
+        # A joint move only describes this combination of motor tables.
+        if all(ids.get(m) for m in members):
+            snapshot = {m: ids[m] for m in members}
+            for motor in members:
+                pc._verification_ids[motor] = snapshot
+
+
+def readiness(pc):
+    """Static checks only. Never move, probe a driver or change a pause."""
+    checks = pc.guide_ready()
+    blockers = [text for level, text in checks if level == "block"]
+    lines = ["Calibration checks: " + (" / ".join(blockers) if blockers else
+             "passed. Clear the bed. Sensor and driver checks run at start.")]
+    lines.extend("Check: " + text for level, text in checks if level == "warn")
+    off = inactive_reasons(pc)
+    ids = pc.tables_ids()
+    for name in pc.names:
+        st = pc.steppers.get(name)
+        if st is None:
+            lines.append("%s: stepper unavailable" % name)
+            continue
+        phase = "known" if st.reference() is not None else "unknown"
+        setup = ("missing tables" if not ids.get(name) else
+                 "setup mismatch" if name in pc.profile_problems else
+                 "tables present")
+        active = "attached" if st.attached else off.get(name, "detached")
+        snapshot = pc._verification_ids.get(name)
+        checked = ("verified" if snapshot and all(
+            ids.get(n) == value for n, value in snapshot.items())
+            else "no matching VERIFY")
+        lines.append("%s: %s, phase %s, %s, %s since restart" %
+                     (name, setup, phase, active, checked))
+        detail = driver_context(st)
+        if detail:
+            lines.append("%s: %s" % (name, detail))
+    for member, group in pc.group_offsets().items():
+        if group["offset"] is not None:
+            lines.append("%s relative to %s: %.4f rad" %
+                         (member, group["leader"], group["offset"]))
+    if pc.kinematics_name == "extended_corexy":
+        lines.append("Check motor groups with groups: auto. For coupled "
+                     "motors use CALIBRATE JOINT=1 POSITIONS=2 and "
+                     "VERIFY MOVES=1.")
+    return "\n".join(lines)

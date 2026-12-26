@@ -6,6 +6,7 @@
 #   h1+h2        the loaded tables restricted to these harmonics (ablation)
 #   zero         a negligible (1e-5 rad) correction: only the wrapper and its
 #                finer step compression, no correction (compression check)
+#   previous     the backup used by RESTORE, verified without swapping
 #   file:NAME    tables of another profile file (e.g. from REFIT OUT=)
 #   lut:h4=E[+h8=E]  correction off, the driver's microstep table is
 #                Klipper's default table plus a static angle offset E rad
@@ -19,10 +20,11 @@ import random
 
 import numpy as np
 
+from . import diagnostics
 from . import groups
 from . import profiles
 from . import mslut
-from . import metrics
+from . import verification_stats
 from .actuators import LutActuator, capabilities
 from .measure import (
     FMAX_FRACTION,
@@ -103,6 +105,9 @@ class Verification(Runner):
         if len(self.arms) < 2 or len(set(self.arms)) != len(self.arms) \
                 or len(self.arms) > MAX_ARMS:
             raise gcmd.error("ARMS: 2..%d distinct arms" % MAX_ARMS)
+        if "previous" in self.arms and (
+                self.arms != ["off", "on", "previous"] or self.sweep):
+            raise gcmd.error("use ARMS=off,on,previous without SWEEP")
         self.luts = {}     # arm -> {h: eps} for "lut:" arms
         for arm in self.arms:
             if arm.startswith("lut:"):
@@ -268,18 +273,33 @@ class Verification(Runner):
                 raise self.gcmd.error("ARMS %s: %s has no table for these "
                                       "harmonics" % (arm, name))
             return t
-        if arm.startswith("file:"):
-            path = pc.resolve_file(arm[5:])
+        if arm == "previous" or arm.startswith("file:"):
+            # Read the backup once per run so all motors see one snapshot.
+            previous = arm == "previous"
+            path = (profiles.previous_path(pc.profile_path) if previous
+                    else pc.resolve_file(arm[5:]))
             try:
-                data = profiles.read(path)
-                parsed, _ = profiles.parse(
-                    data, pc.names, pc.harmonics,
-                    getattr(pc, "motor_harmonics", None))
+                backup = getattr(self, "_backup", None) if previous else None
+                if backup is None:
+                    data = profiles.read(path)
+                    parsed, _ = profiles.parse(
+                        data, pc.names, pc.harmonics,
+                        getattr(pc, "motor_harmonics", None))
+                    if previous:
+                        self._backup = (data, parsed)
+                else:
+                    data, parsed = backup
             except profiles.ProfileError as e:
                 raise self.gcmd.error("ARMS %s: %s" % (arm, e))
             why = self.joint_alone(data, name)
             if why:
                 raise self.gcmd.error("ARMS %s: %s" % (arm, why))
+            if previous:
+                saved_group = parsed[name].get("group") or {}
+                members = list(saved_group.get("members") or [name])
+                if members != pc.group_of(name):
+                    raise self.gcmd.error(
+                        "ARMS previous: %s motor group has changed" % name)
             t = parsed[name]["tables"]
             if not profiles.has_tables(t):
                 raise self.gcmd.error("ARMS %s: no tables for %s"
@@ -288,15 +308,18 @@ class Verification(Runner):
             diff = profiles.fingerprint_diff(
                 fp, pc.steppers[name].fingerprint()) if fp else \
                 ["no fingerprint"]
-            if diff and not self.gcmd.get_int("FORCE", 0):
+            force = not previous and self.gcmd.get_int("FORCE", 0)
+            if diff and not force:
                 raise self.gcmd.error(
                     "ARMS %s: %s was calibrated on another driver setup "
-                    "(%s); FORCE=1 to verify it anyway"
-                    % (arm, name, ", ".join(diff)))
+                    "(%s)%s" % (arm, name, ", ".join(diff),
+                                 "" if previous else
+                                 "; FORCE=1 to verify it anyway"))
             why = self.file_angle(parsed, name)
-            if why and not self.gcmd.get_int("FORCE", 0):
-                raise self.gcmd.error("ARMS %s: %s: %s; FORCE=1 to verify "
-                                      "it anyway" % (arm, name, why))
+            if why and not force:
+                raise self.gcmd.error("ARMS %s: %s: %s%s" % (
+                    arm, name, why, "" if previous else
+                    "; FORCE=1 to verify it anyway"))
             return t
         raise self.gcmd.error("ARMS: unknown arm %r (off, on, h1+h2, zero, "
                               "file:NAME, lut:h4=E)" % arm)
@@ -353,7 +376,7 @@ class Verification(Runner):
             self.base_prov = {n: pc.store.provenance[n] for n in self.names}
         for n in self.names:
             prov = self.base_prov[n]
-            if arm.startswith("file:"):
+            if arm == "previous" or arm.startswith("file:"):
                 # as calibrated: the TRIM gain belongs to the tables in
                 # use (tables.trim_key), not to another calibration's
                 prov = dict(prov or {}, calibrated=arm, source=arm)
@@ -361,81 +384,8 @@ class Verification(Runner):
         if not pc.enabled:
             pc.set_enabled(True)
 
-    def compare(self, rows, name, speeds, metric, ref, arm):
-        """Paired change of arm against ref per speed + overall."""
-        allr, cells = [], []
-        pairs = self.pairs(rows, name, metric, ref, arm)
-        for v in speeds:
-            # repeat = block: average the two directions' log ratios
-            # within a repeat, t interval over repeats
-            per_rep = {k: [math.log(y / x) for x, y in p]
-                       for (k, sv), p in pairs.items() if sv == v}
-            off_v = [x for (k, sv), p in pairs.items() if sv == v
-                     for x, _ in p]
-            on_v = [y for (k, sv), p in pairs.items() if sv == v
-                    for _, y in p]
-            lr = [float(np.mean(x)) for _, x in sorted(per_rep.items())]
-            allr += lr
-            cell = {"speed": v, "pairs": sum(len(x) for x in
-                                             per_rep.values()),
-                    "blocks": len(lr),
-                    "off_um": float(np.mean(off_v)) if off_v else None,
-                    "on_um": float(np.mean(on_v)) if on_v else None,
-                    "change": None, "ci": [None, None]}
-            cell["change"], cell["ci"] = metrics.log_ratio_ci(lr)
-            cells.append(cell)
-        # overall ("typical speed"): geometric mean over speeds and repeats
-        # (equal weight per speed and repeat block)
-        overall = math.exp(float(np.mean(allr))) - 1 if allr else None
-        out = {"cells": cells, "overall": overall}
-        # total (the headline): vibration averaged over log speed, per
-        # repeat block, then mean + t interval of the log ratio; worst/best
-        # speed for the range next to it
-        s = metrics.summarize(cells)
-        if s is not None:
-            out["worst"], out["best"] = s["worst"], s["best"]
-        out["total"] = self.total(rows, name, speeds, metric, ref, arm)
-        return out
-
-    @staticmethod
-    def pairs(rows, name, metric, ref, arm):
-        """{(rep, speed): [(ref value, arm value)]}: both arms measured in
-        the same repeat, speed and direction, both positive - the pairs
-        compare() and total() use."""
-        val = {}
-        for r in rows:
-            if r["stepper"] == name and r["arm"] in (ref, arm):
-                val[(r["rep"], r["speed"], r["dir"], r["arm"])] = r[metric]
-        out = {}
-        for (k, v, sgn, a), x in val.items():
-            if a != ref:
-                continue
-            y = val.get((k, v, sgn, arm))
-            if y is not None and x > 0 and y > 0:
-                out.setdefault((k, v), []).append((x, y))
-        return out
-
-    @classmethod
-    def total(cls, rows, name, speeds, metric, ref, arm):
-        lr, offs, ons = [], [], []
-        pairs = cls.pairs(rows, name, metric, ref, arm)
-        for k in sorted({k for k, _ in pairs}):
-            sp = [v for v in speeds if (k, v) in pairs]
-            off = metrics.log_avg(sp, [float(np.mean(
-                [x for x, _ in pairs[(k, v)]])) for v in sp])
-            on = metrics.log_avg(sp, [float(np.mean(
-                [y for _, y in pairs[(k, v)]])) for v in sp])
-            if off and on and off > 0 and on > 0:
-                lr.append(math.log(on / off))
-                offs.append(off)
-                ons.append(on)
-        out = {"change": None, "ci": [None, None], "off_um": None,
-               "on_um": None}
-        if not lr:
-            return out
-        out["change"], out["ci"] = metrics.log_ratio_ci(lr)
-        out.update(off_um=float(np.mean(offs)), on_um=float(np.mean(ons)))
-        return out
+    compare = staticmethod(verification_stats.compare)
+    pairs = staticmethod(verification_stats.paired_rows)
 
     def link_kind(self, mcu):
         """(kind, KB/s the link carries) of an MCU from its config section
@@ -788,7 +738,7 @@ class Verification(Runner):
                 sweep[name] = cur
         link = self.link_report(plans, rows)
         spectra = self._spectra(plans, spec)
-        return {
+        report = {
             "rows": rows, "spectra": spectra,
             "groups": {n: self.motors[n].members for n in self.leaders
                        if len(self.motors[n].members) > 1},
@@ -806,6 +756,15 @@ class Verification(Runner):
             "disturbed": dist_out or None,
             "link": link or None,
             "by_arm": by_arm}
+        if arms == ["off", "on", "previous"]:
+            # Pair within the same speed, direction and repeat. Intervals
+            # against OFF cannot tell us which of two profiles is better.
+            report["previous_saved"] = self._backup[0].get("saved")
+            report["current_vs_previous"] = {
+                n: self.compare(srows, n, [v for v, _ in plans[n]],
+                                "disp_harm", "previous", "on")
+                for n in self.leaders}
+        return report
 
     def _disturbance_lines(self, report):
         arms, ref = self.arms, self.arms[0]
@@ -1019,11 +978,20 @@ class Verification(Runner):
         report = self._report(plans, rows, spec)
         lines = self._disturbance_lines(report)
         lines.extend(self._comparison_lines(plans, report["by_arm"]))
+        for name, result in report.get("current_vs_previous", {}).items():
+            total = result["total"]
+            lo, hi = total["ci"]
+            text = ("%.1f%% (95%% CI %.1f%% to %.1f%%)" % (
+                100 * total["change"], 100 * lo, 100 * hi)
+                if lo is not None and hi is not None else "insufficient repeats")
+            lines.append("%s: current vs previous %s. Negative is lower "
+                         "motor vibration with current tables." % (name, text))
         lines.extend(self._warning_lines(plans, report))
         lines.extend(self._sweep_lines(plans, report["sweep"] or {}))
         lines.extend(self._link_lines(report["link"] or {}))
         try:
             path = self.write_json("verify", report)
+            diagnostics.record_verification(self.pc, report)
             lines.append("report %s (+ .png)" % path)
         except self.printer.command_error as e:
             lines.append("report NOT WRITTEN (%s)" % e)

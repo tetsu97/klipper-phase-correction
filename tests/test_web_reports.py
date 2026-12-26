@@ -14,7 +14,7 @@ class Reports(unittest.TestCase):
     def test_loader(self):
         html = HTML.read_text(encoding="utf-8")
         code = html.split("// >>> report store\n")[1].split("// <<< report store")[0]
-        for name in ("numbers", "readable", "verifies", "verSummary"):
+        for name in ("numbers", "readable", "verifies", "verSummary", "fits"):
             code += re.search(r"^function %s\([^\n]*?(?: \}$|\n.*?^\})" % name,
                               html, re.M | re.S).group() + "\n"
         code += re.search(r"^const NUM_KEYS = .*", html, re.M).group()
@@ -26,12 +26,13 @@ TEST = r"""
 const assert = require("assert").strict, S = { sel: {} };
 let dir = "config/a", files = [], calls = 0, queue = [], version = 0;
 const resultsDir = () => dir, fileHref = name => dir + "/" + name;
+const pc = () => ({tables_id:{xy:"current"}});
 const render = () => {}, loadLabels = async () => ({});
 let rpc = async () => ({files});
 const fetch = async url => {
   ++calls;
   const data = {url, version, type:"verify", schema:3, repeats:"2",
-    arms:["off","on"], rows:[{speed:"42"}], tables_id:{x:"id"},
+    arms:["off","on"], rows:[{speed:"42"}], tables_id:{x:"id",xy:url.endsWith("/verify-0.json") ? "current" : "old"},
     moves:{xy:[["x",1],["y",1]]}, by_arm:{on:{xy:{}}}};
   return queue.length ? queue.shift() : Promise.resolve({ok:true, json:async () => data});
 };
@@ -54,6 +55,13 @@ async function test() {
   for (const f of files) await loadReport(f.filename,true);
   assert.equal(calls,count);
   assert.equal(verificationIndex.size,200);
+  const covered = await latestReports("verify", ["xy"], true);
+  assert.equal(covered.xy.file, name);
+  assert.equal(calls, count);
+  const shown = await latestReports("verify", ["xy"]);
+  assert.equal(shown.xy.file, "verify-199.json");
+  S.pin = {verify:name};
+  assert.equal((await latestReports("verify", ["xy"])).xy.file, name);
   for (const d of verificationIndex.values()) assert(!d.rows && !d.by_arm);
   for (const field of ["modified","size"]) {
     version++;

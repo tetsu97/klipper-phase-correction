@@ -1189,12 +1189,19 @@ class PhaseCorrection:
     def is_printing(self):
         return bool(self._print_block())
 
-    def check_not_printing(self, gcmd, allow=False):
+    def check_not_printing(self, gcmd, allow=False, trim=False):
         # Only ENABLE, DISABLE and a TRIM measurement allow this override.
-        if allow and gcmd.get_int("ALLOW_PRINT", 0):
+        if (allow or trim) and gcmd.get_int("ALLOW_PRINT", 0):
             return
         why = self._print_block()
         if why:
+            if trim:
+                why += (" TRIM accepts ALLOW_PRINT=1 in PRINT_START. "
+                        "It moves the toolhead for several minutes. "
+                        "Clear the bed first.")
+            elif allow:
+                why += (" This command also accepts ALLOW_PRINT=1 "
+                        "with a short pause in motion.")
             raise gcmd.error("phase correction: %s" % why)
 
     def set_enabled(self, on):
@@ -1995,7 +2002,7 @@ class PhaseCorrection:
         self._not_in_background(gcmd)
         # before the link guard hold: a measurement refused during a print
         # must leave the print's guard as it is
-        self.check_not_printing(gcmd, allow=(cls == "Trim"))
+        self.check_not_printing(gcmd, trim=(cls == "Trim"))
         self.run_warnings = []
         self.prompt_lines = []
         self.stop_request = False
@@ -2012,7 +2019,10 @@ class PhaseCorrection:
                 raise gcmd.error("phase correction measurements need numpy "
                                  "in the klippy environment (%s) - see "
                                  "docs/installation.md" % e)
-            getattr(mod, cls)(self, gcmd).run()
+            measurement = getattr(mod, cls)(self, gcmd)
+            if cls == "Verification" and "previous" in measurement.arms:
+                run["compare_previous"] = True
+            measurement.run()
         except Exception as e:
             error = str(e)
             raise

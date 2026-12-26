@@ -55,6 +55,30 @@ class Previous(unittest.TestCase):
         with self.assertRaisesRegex(Err, "driver setup"):
             self.v.arm_tables("previous", X)
 
+    def test_backup_warning_does_not_blame_current_tables(self):
+        v = self.v
+        profiles.write_atomic(self.path, self.data)
+        v.arm_tables("previous", X)
+        v.names = v.leaders = [X]
+        plans = {X: [(40., 10.)]}
+        rows, spec = v.measure_arms(plans, {})
+        for r in rows:
+            if r["arm"] == "previous":
+                r["disp_h"][4] = 6.
+                r["disp_harm"] = sum(x*x for x in r["disp_h"].values())**.5
+        v.finish(plans, rows, spec)
+        result = " ".join(v.pc.prompt_lines)
+        self.assertIn("current vs previous", result)
+        self.assertIn("the previous profile makes H4 worse", result)
+        self.assertNotIn("recalibrate this motor", v.lines[-1])
+        v.pc.prompt_lines.clear()
+        for r in rows:
+            if r["arm"] == "on":
+                r["disp_h"][4] = 7.
+        v.finish(plans, rows, spec)
+        self.assertIn("current profile makes H4 worse", " ".join(v.pc.prompt_lines))
+        self.assertIn("recalibrate this motor", v.lines[-1])
+
     def test_direct_pairs_and_partial_results(self):
         v = self.v
         profiles.write_atomic(self.path, self.data)
@@ -87,16 +111,28 @@ class Panel(unittest.TestCase):
             "// <<< profile comparison")[0]
         code += html[html.index("function speedEvidence("):
                      html.index("function hasVerification(")]
+        code += html[html.index("function fits("):html.index('// "...-YYYYMMDD')]
+        code += html[html.index("function covered("):html.index("function isStale(")]
         subprocess.run(["node", "-"], text=True, check=True, input=code + r"""
 const assert = require("assert").strict, pct=String, esc=String, fmt=String;
 const pc=()=>({previous:"then",tables_id:{x:"now"}}), css=String, legend=()=>"",
       chart=x=>{assert.equal(x.series.length,3);return "chart";};
 const cell={speed:20,pairs:6,blocks:3,ci:[.1,.3],change:.2,off_um:5,on_um:6};
 const d={total:{ci:[.1,.3],change:.2},cells:[cell]};
-const a={x:{disp_harm:d}}, data={by_arm:{on:a,previous:a},previous_saved:"then",
+const a={x:{disp_harm:d}}, data={type:"verify",by_arm:{on:a,previous:a},previous_saved:"then",
   tables_id:{x:"now"},current_vs_previous:{x:d}};
 const render=()=>profileComparison(data,"x");
 assert(render().includes("Review all motors"));
+data.meta={steppers:{x:{trim:.9}}};
+assert(render().includes("Historical"));
+delete data.meta;
+data.disturbed={x:{kept_speeds:[40]}};
+assert(render().includes("retained at 40"));
+assert(!render().includes("Review all motors"));
+delete data.disturbed;
+data.moves={x:[["x",1]]};
+assert(render().includes("Combined move"));
+delete data.moves;
 data.previous_saved="older";
 assert(render().includes("Historical"));
 data.previous_saved="then";

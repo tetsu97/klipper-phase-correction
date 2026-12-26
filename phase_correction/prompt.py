@@ -50,7 +50,7 @@ def messages(run, lines, enabled):
     out += ["action:prompt_text " + _clean(t) for t in text if t]
     if main:
         out.append("action:prompt_text " + _clean(main, 600))
-    if done and enabled:
+    if done and enabled and not run.get("compare_previous"):
         if run["mode"] == "calibration":
             out.append("action:prompt_button Verify: measure on vs off"
                        "|%s ACTION=verify|primary" % COMMAND)

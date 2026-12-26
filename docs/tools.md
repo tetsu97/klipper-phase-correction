@@ -105,7 +105,9 @@ the same driver fingerprint, harmonics, sensor, acceleration and geometry.
 Warm starts, merged results and motor groups are excluded. An empty list
 means there is insufficient comparable history or no eligible speed.
 The estimate cannot tell you whether correction improves vibration at that
-speed. Use any suggestions in a separate diagnostic comparison. The script
+speed. On one test printer, choosing two extra speeds from the history
+did no better than always checking 40 and 180 mm/s. Use any suggestions
+in a separate diagnostic comparison. The script
 does not change the standard VERIFY plan or communicate with the printer.
 
 ## Diagnostic run

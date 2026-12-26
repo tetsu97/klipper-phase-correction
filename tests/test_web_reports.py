@@ -11,10 +11,50 @@ HTML = Path(__file__).resolve().parents[1] / "web/index.html"
 
 @unittest.skipUnless(NODE, "requires Node")
 class Reports(unittest.TestCase):
+    def test_overview_with_calibration_before_first_verify(self):
+        html = HTML.read_text(encoding="utf-8")
+        code = html[html.index("async function fillOverview()"):
+                    html.index("// report formats this panel reads")]
+        code += html[html.index("function speedEvidence("):
+                     html.index("function repeatAdvice(")]
+        code += html[html.index("function verifies("):
+                     html.index("function isStale(")]
+        code += html[html.index("function logAvg("):
+                     html.index("function verKpi(")]
+        subprocess.run([NODE, "-"], input=code + r"""
+const assert = require("assert").strict, el = {}, S = {files:[{}]};
+const document = {getElementById: id => id === "ov-latest" ? el : null,
+                  body:{contains: () => true}};
+const pc = () => ({}), leaders = () => ["x"], uniq = a => [...new Set(a)];
+const esc = String, tile = (...a) => a.join(" "), reportDate = String;
+const pct = String, fits = () => true, bindView = () => {}, drawAll = () => {};
+const x = {report:[{speed:40, dir:1, ok:true, disp_um:1, resid_um:0.1}]};
+const cal = {file:"calibration-example.json", data:{steppers:{x}}};
+const buttons = () => {}, isStale = () => false;
+const data = {arms:["off","on"], repeats:3}, move = "move X";
+let history = {};
+const latestReports = async (type,want,coverage) =>
+  type === "calibration" ? {x:cal} : coverage ? history : {};
+async function check() {
+  await fillOverview();
+  assert.match(el.innerHTML, /calibration estimate/);
+  assert.match(el.innerHTML, /not verified yet/);
+  assert(!S.verified);
+  for (history of [{x:{data}}, {[move]:{data:{...data,moves:{[move]:[["x",1]]}}}}]) {
+    await fillOverview();
+    assert.match(el.innerHTML, /calibration estimate/);
+    assert.doesNotMatch(el.innerHTML, /not verified yet/);
+    assert(S.verified);
+  }
+}
+check().catch(e => {console.error(e); process.exitCode = 1;});
+""", text=True, check=True, timeout=15)
+
     def test_loader(self):
         html = HTML.read_text(encoding="utf-8")
         code = html.split("// >>> report store\n")[1].split("// <<< report store")[0]
-        for name in ("numbers", "readable", "verifies", "verSummary", "fits"):
+        for name in ("numbers", "readable", "verifies", "verSummary", "fits",
+                     "covered", "isStale", "tstamp"):
             code += re.search(r"^function %s\([^\n]*?(?: \}$|\n.*?^\})" % name,
                               html, re.M | re.S).group() + "\n"
         code += re.search(r"^const NUM_KEYS = .*", html, re.M).group()
@@ -26,13 +66,14 @@ TEST = r"""
 const assert = require("assert").strict, S = { sel: {} };
 let dir = "config/a", files = [], calls = 0, queue = [], version = 0;
 const resultsDir = () => dir, fileHref = name => dir + "/" + name;
-const pc = () => ({tables_id:{xy:"current"}});
+const status = {tables_id:{x:"id", y:"current", xy:"current"}, trim:{}};
+const pc = () => status;
 const render = () => {}, loadLabels = async () => ({});
 let rpc = async () => ({files});
 const fetch = async url => {
   ++calls;
   const data = {url, version, type:"verify", schema:3, repeats:"2",
-    arms:["off","on"], rows:[{speed:"42"}], tables_id:{x:"id",xy:url.endsWith("/verify-0.json") ? "current" : "old"},
+    arms:["off","on"], rows:[{speed:"42"}], tables_id:{x:"id",y:url.endsWith("/verify-0.json") ? "current" : "old"},
     moves:{xy:[["x",1],["y",1]]}, by_arm:{on:{xy:{disp_harm:{cells:[good]}}}}};
   return queue.length ? queue.shift() : Promise.resolve({ok:true, json:async () => data});
 };
@@ -55,6 +96,29 @@ async function test() {
   for (const skip of [{moves:{xy:[["x",1]]}}, {sweep:true}, {tables_id:{}},
                       {tables_id:{xy:"old"}}, {arms:["off","on","zero"]}])
     assert.equal(repeatAdvice({...report,...skip},"xy"),"");
+  const group = {...report, type:"verify", schema:3, groups:{x:["x","y"]},
+    tables_id:{x:"id",y:"current"}, meta:{steppers:{y:{trim:.9,extra:"large"}}},
+    by_arm:{on:{x:{disp_harm:{cells:[good]}}}}};
+  const summary = verificationSummary("test",group);
+  assert.deepEqual(summary.meta.steppers.y,{trim:.9});
+  for (const data of [group,summary]) {
+    assert.equal(fits(data,"x"),false);
+    status.trim.y=.9;
+    assert.equal(fits(data,"x"),true);
+    status.tables_id.y="other";
+    assert(isStale({data},null,"x"));
+    status.tables_id.y="current";
+    delete status.trim.y;
+  }
+  delete status.tables_id.xy;
+  const moves = {...group,moves:{left:[["x",1]],right:[["y",-1]]},
+    by_arm:{on:{left:group.by_arm.on.x,right:{disp_harm:{cells:[{...good,blocks:1}]}}}}};
+  assert(!hasVerification(moves,"left"));
+  assert.equal(fits(moves,"left"),false);
+  assert.equal(fits({...group,meta:{}}, "x"),true);
+  status.trim.y=.9;
+  assert.equal(fits({...group,meta:{}}, "x"),false);
+  delete status.trim.y;
   files = Array.from({length:200}, (_,i) => ({filename:"verify-"+i+".json", modified:i, size:123}));
   await refreshFiles();
   const name = files[0].filename;

@@ -91,6 +91,10 @@ class Diagnostics(unittest.TestCase):
 const assert = require("assert").strict;
 const p = {inactive_reasons:{"<x>":"mismatch & off"}};
 assert.equal(correctionDiagnostics({},false), "");
+const wait = {inactive_reasons:{x:"waiting"},waiting_motion:["x"]};
+assert(!correctionDiagnostics(wait,true).includes("warnbox"));
+const both = correctionDiagnostics({...wait,inactive_reasons:{x:"waiting",y:"problem"}},true);
+assert(both.includes("problem") && !both.split("</div>")[0].includes("waiting"));
 assert(correctionDiagnostics(p,true).includes("during this print"));
 assert(correctionDiagnostics(p,false).includes("&lt;x&gt; · mismatch &amp; off"));
 assert.equal(correctionDiagnostics({...p,progress:{}},true), "");
@@ -119,6 +123,8 @@ class Readiness(unittest.TestCase):
         pc.store = Stub(has=lambda n=None: False)
         pc.steppers = {n: Stub(attached=False, dir_sign=lambda: 1, reference=lambda: None,
                                reversed=False, stuck=False) for n in pc.names}
+        self.gains = {"x": 1., "y": 1.}
+        pc.trim_gain = self.gains.get
         self.ids = {"x": None, "y": None}
         pc.tables_ids = lambda: self.ids.copy()
         self.objects = {"custom_sensor": Stub(start_internal_client=True)}
@@ -139,6 +145,28 @@ class Readiness(unittest.TestCase):
         self.assertIn("phase unknown", text)
         self.objects.clear()
         self.assertIn("no accelerometer", self.check())
+
+    def test_moves_need_every_direction_and_matching_gains(self):
+        self.ids.update(x="a", y="b")
+        self.gains["x"] = .9
+        result = {"disp_harm": {"cells": [
+            dict(blocks=3, pairs=6, change=-.4, ci=[-.6, -.2])]}}
+        moves = {"left": [["x", 1]], "right": [["y", -1]]}
+        on = {"left": result}
+        report = dict(arms=["off", "on"], moves=moves, by_arm={"on": on})
+        diagnostics.record_verification(self.pc, report)
+        self.assertEqual(self.pc._verification_ids, {})
+        on["right"] = result
+        diagnostics.record_verification(self.pc, report)
+        self.assertEqual(self.check().count("verified since restart"), 2)
+        self.gains["x"] = 1.
+        self.assertEqual(self.check().count("no matching VERIFY"), 2)
+
+    def test_check_warns_for_missing_selected_sensor(self):
+        self.pc.accel_for = lambda n, axis: (
+            "missing" if n == "x" else "custom_sensor", "config")
+        self.assertIn("passed with warnings", self.check())
+        self.assertIn("accelerometer missing", self.check())
 
     def test_pause_unhomed_and_delta(self):
         self.tool.update(homed_axes="xy", square_corner_velocity=0.)
@@ -168,7 +196,10 @@ class Readiness(unittest.TestCase):
         self.assertEqual(pc._verification_ids, {})
         cell.update(blocks=2, ci=[-.6, -.2])
         diagnostics.record_verification(pc, report)
-        self.assertEqual(pc._verification_ids["x"], self.ids)
+        self.assertEqual(pc._verification_ids["x"], {"x": ("a", 1.), "y": ("b", 1.)})
+        self.gains["y"] = .9
+        self.assertEqual(self.check().count("no matching VERIFY"), 2)
+        self.gains["y"] = 1.
         self.assertIn("verified since restart", self.check())
         self.ids["x"] = "new"
         self.assertEqual(self.check().count("no matching VERIFY"), 2)

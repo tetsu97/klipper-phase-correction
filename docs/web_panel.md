@@ -96,7 +96,10 @@ below).
   The panel counts an off/on result as verified only with a usable
   interval from at least two repeats at each measured speed. Two directions
   in one repeat count as one block. Verification describes the evidence
-  available, even if vibration increased.
+  available, even if vibration increased. A warning highlights a clear
+  increase. The panel also checks TRIM gains and the other members of
+  a group. For MOVES it checks all directions together and searches older
+  reports for matching tables and gains.
 * **Speeds to recheck** in a current single-motor off/on report lists
   missing repeat intervals, increases and intervals that include zero.
   Check the absolute levels and noise. Repeat the listed speeds with at
@@ -149,6 +152,9 @@ below).
   three states](calibration.md#compare-with-the-previous-profile).
   The panel highlights changes by speed and only suggests a winner with
   at least three complete repeats per speed and a clear overall interval.
+  If too many disturbed strokes had to stay in the data, repeat the
+  comparison at the indicated speeds. For combined moves the panel
+  shows the measured differences without recommending a profile.
   Review every motor before using Restore, which swaps the entire profile.
   For other multi-arm runs the panel shows the first two arms. Use the
   JSON or `tools/diag_eval.py` for the others. *Send this result*

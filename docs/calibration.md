@@ -867,6 +867,9 @@ more strokes than a normal verification. Use `STEPPER=` for a single
 motor or group. The previous profile must have compatible tables for
 every selected motor. Neither profile is written. As with file arms,
 a temporary TRIM on the active tables does not scale the backup.
+The result dialog reports the paired change. A warning that names
+the previous profile concerns the backup alone. Check which profile
+produced the warning before changing an active calibration.
 
 The panel plots all three curves and shows the direct change from the
 previous profile to the current one. A negative value means less motor

@@ -31,10 +31,13 @@ def snapshot(pc, version):
     """Collect plugin state. The webhook boundary converts it to plain types."""
     root, rel = pc.results_root
     sensors = pc.accel_status()
+    inactive = diagnostics.inactive_reasons(pc)
     return {"version": version,
             "enabled": pc.enabled,
             "active": {n: st.attached for n, st in pc.steppers.items()},
-            "inactive_reasons": diagnostics.inactive_reasons(pc),
+            "inactive_reasons": inactive,
+            "waiting_motion": [n for n, reason in inactive.items()
+                               if reason == diagnostics.WAIT_MOTION],
             "steppers": list(pc.names),
             "harmonics": list(pc.harmonics),
             # per stepper: harmonics, or its group's harmonics_<leader>

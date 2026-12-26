@@ -594,8 +594,12 @@ function speedEvidence(c) {
 }
 function hasVerification(data, motor) {
   if (!verifies(data)) return false;
-  const cells = verSummary(data)?.[motor]?.disp_harm?.cells;
-  return Array.isArray(cells) && cells.length > 0 && cells.every(c => speedEvidence(c) !== "missing");
+  const results = verSummary(data);
+  const keys = data.moves?.[motor] ? Object.keys(data.moves) : [motor];
+  return keys.every(k => {
+    const cells = results?.[k]?.disp_harm?.cells;
+    return Array.isArray(cells) && cells.length > 0 && cells.every(c => speedEvidence(c) !== "missing");
+  });
 }
 function repeatAdvice(data, motor) {
   if (!verifies(data) || data.arms.length !== 2 || data.moves?.[motor] ||
@@ -615,9 +619,13 @@ function repeatAdvice(data, motor) {
 function verificationSummary(name, data) {
   // Motor keys, coverage and table identities suffice for historical
   // verification. Do not retain the measurements or per-speed results.
-  const { type, schema, arms, sweep, repeats, moves, tables_id } = data;
+  const { type, schema, arms, sweep, repeats, moves, groups, tables_id } = data;
+  // Keep the gains but avoid retaining full driver fingerprints.
+  const steppers = {};
+  for (const [m, info] of Object.entries(data.meta?.steppers || {}))
+    if (info?.trim != null) steppers[m] = {trim:info.trim};
   const keys = verifies(data) && readable(data) ? Object.keys(verSummary(data)).filter(n => hasVerification(data, n)) : [];
-  const summary = { type, schema, arms, sweep, repeats, moves, tables_id, keys };
+  const summary = { type, schema, arms, sweep, repeats, moves, groups, tables_id, meta:{steppers}, keys };
   if (reportVersions.has(name)) verificationIndex.set(name, summary);
   return summary;
 }
@@ -667,14 +675,14 @@ async function latestReports(type, want, coverage = false) {
   const files = S.files.filter(f => f.filename.startsWith(type + "-"));
   files.sort((a, b) => (b.filename === pin) - (a.filename === pin));
   for (const {filename} of coverage ? files : files.slice(0, 8)) {
-    if (want.length && want.every(n => out[n] && fits(out[n].data, n) !== false)) break;
+    if (want.length && want.every(n => out[n] && fits(out[n].data, n) === true)) break;
     let data;
     try { data = await loadReport(filename, coverage); } catch (e) { continue; }
     if (!readable(data) || data.type !== type) continue;
     const names = coverage ? data.keys : Object.keys(type === "verify" ? verSummary(data) : data.steppers);
     for (const n of names) {
       // Prefer matching tables over a newer result for a different profile.
-      if (!out[n] || (fits(out[n].data, n) === false && fits(data, n) === true))
+      if (!out[n] || (fits(out[n].data, n) !== true && fits(data, n) === true))
         out[n] = {file: filename, data};
     }
   }
@@ -759,13 +767,24 @@ const fmtTime = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 
 // the report or the plugin is older than tables_id (0.11)
 // (tables_id_profile: the same profile with harmonics the config now
 // leaves out, e.g. H8 since 0.13: its reports still count)
-function fits(data, n) {
-  const cur = pc().tables_id, rid = data && data.tables_id;
-  if (!cur || !rid || !(n in cur) || !(n in rid)) return null;
-  const alt = pc().tables_id_profile || {};
-  // no id = no tables: a report of a run that installed nothing does not
-  // "fit" a motor without tables
-  return rid[n] != null && (rid[n] === cur[n] || rid[n] === alt[n]);
+function fits(data, n, exact = false) {
+  const p = pc(), cur = p.tables_id, rid = data?.tables_id;
+  const verify = data?.type === "verify" || Array.isArray(data?.arms);
+  // A move name has no table ID. Match every motor in the same set of
+  // moves, even when only one direction turns the changed motor.
+  const members = data?.moves?.[n]
+    ? [...new Set(Object.keys(data.moves).flatMap(k => covered(data, k)))]
+    : verify ? covered(data, n) : [n];
+  if (!members.length) return false;
+  let unknown = false;
+  for (const m of members) {
+    const gain = data.meta?.steppers?.[m]?.trim ?? 1;
+    if (verify && gain !== (p.trim?.[m] ?? 1)) return false;
+    if (!cur || !rid) { unknown = true; continue; }
+    if (!(m in cur) || !(m in rid) || rid[m] == null) return false;
+    if (rid[m] !== cur[m] && (exact || rid[m] !== p.tables_id_profile?.[m])) return false;
+  }
+  return unknown ? null : true;
 }
 // "...-YYYYMMDD-HHMMSS" in a report name, or "YYYY-MM-DD HH:MM:SS" -> ms
 function tstamp(x) {
@@ -1290,8 +1309,12 @@ function correctionDiagnostics(p, printing) {
   const off = Object.entries(p.inactive_reasons || {});
   if (!off.length) return "";
   const title = printing ? "Correction inactive during this print" : "Inactive correction";
-  const detail = off.map(([motor, reason]) => esc(motor) + " · " + esc(reason)).join("<br>");
-  return '<div class="warnbox"><b>' + title + '</b><br>' + detail + '</div>';
+  const waiting = new Set(p.waiting_motion || []);
+  const lines = entries => entries.map(([m, reason]) => esc(m) + " · " + esc(reason)).join("<br>");
+  const alerts = lines(off.filter(([m]) => !waiting.has(m)));
+  const idle = lines(off.filter(([m]) => waiting.has(m)));
+  return (alerts ? `<div class="warnbox"><b>${title}</b><br>${alerts}</div>` : "") +
+    (idle ? `<div class="sub">${idle}</div>` : "");
 }
 // <<< correction diagnostics
 function viewOverview() {
@@ -1459,16 +1482,12 @@ document.addEventListener("click", async e => {
 function verifies(d) {
   return d && Array.isArray(d.arms) && d.arms[0] === "off" && d.arms[1] === "on" && !d.sweep && Number(d.repeats) >= 2;
 }
-// motors whose correction a verification covers: the key itself, or the
-// motors turning in a move (VERIFY MOVES=1)
-function covered(d, key) { return (d && d.moves && Array.isArray(d.moves[key])) ? d.moves[key].map(x => String(x[0])) : [key]; }
+// A report key can identify a motor, a group leader or a toolhead move.
+function covered(d, key) {
+  if (Array.isArray(d?.moves?.[key])) return d.moves[key].map(x => String(x[0]));
+  return Array.isArray(d?.groups?.[key]) ? d.groups[key] : [key];
+}
 function isStale(ver, cal, n) {
-  const mv = covered(ver.data, n);
-  if (mv.length > 1 || mv[0] !== n) {
-    const fs = mv.map(s => fits(ver.data, s));
-    if (fs.some(f => f === false)) return true;
-    if (fs.every(f => f === true)) return false;
-  }
   const f = fits(ver.data, n);
   if (f !== null) return !f;
   const vt = tstamp(ver.file), ct = cal && tstamp(cal.file), pt = tstamp(pc().saved);
@@ -1496,6 +1515,11 @@ async function fillOverview() {
       latestReports("verify", want, true)
     ]);
     if (!document.body.contains(el)) return;
+    // verified: every motor (group leader) in a fresh off/on verification,
+    // on its own or as one of the motors of a verified move
+    const done = new Set();
+    for (const [key, v] of Object.entries(vok))
+      if (verifies(v.data) && !isStale(v, cals[key], key)) covered(v.data, key).forEach(s => done.add(s));
     let h = `<div class="tiles" style="margin-bottom:12px">`;
     const names = uniq(Object.keys(vers).concat(Object.keys(cals))).sort();
     for (const n of names) {
@@ -1505,21 +1529,18 @@ async function fillOverview() {
       // saved profile) measured other tables: show it, but not as the result
       const stale = vers[n] && isStale(vers[n], cals[n], n);
       const ci = kh && kh.ci && kh.ci[0] != null ? kh.ci : null;
-      const verified = hasVerification(vers[n].data, n);
+      const verified = hasVerification(vers[n]?.data, n);
       const clear = ci && ci[1] < 0;
       const ciTxt = ci ? ` · 95 % ${pctRange(ci[0], ci[1])}` : "";
+      if (verified && !stale && ci && ci[0] > 0)
+        h += `<div class="warnbox">${esc(n)}: vibration increased with correction. Review the verification report.</div>`;
       if (kh && !stale) h += tile(`${n} · ${verified ? "verified" : vers[n].data.sweep ? "sweep" : armNames(vers[n].data).join(" vs ")} ${kh.lo}–${kh.hi} mm/s · ${reportDate(vers[n].file)}`, clear ? pct(kh.change) : ci && ci[0] > 0 ? `higher ${pct(kh.change)}` : `no clear change`,
         `motor vibration${ciTxt} · per speed ${pctRange(kh.worst.change, kh.best.change)}${kb ? ` · all vibration ${pct(kb.change)}` : ""}`, verified && clear);
       else if (k) h += tile(`${n} · calibration estimate ${k.lo}–${k.hi} mm/s · ${reportDate(cals[n].file)}`, pct(k.change),
-        `weakest ${k.worst.speed} mm/s ${pct(k.worst.change)}${fits(cals[n].data, n) === false ? " · not the tables in use" : ""} · ${stale ? `last verification (${reportDate(vers[n].file)}) measured other tables: verify again` : "not verified yet: press Verify"}`, false);
-      else if (kh) h += tile(`${n} · older verification · ${reportDate(vers[n].file)}`, pct(kh.change), `measured other tables than the ones in use: verify again${ciTxt}`, false);
+        `weakest ${k.worst.speed} mm/s ${pct(k.worst.change)}${fits(cals[n].data, n) === false ? " · not the tables in use" : ""} · ${done.has(n) ? "verified in a separate report or move: see Verification" : stale ? `last verification (${reportDate(vers[n].file)}) used other tables or trim: verify again` : "not verified yet: press Verify"}`, false);
+      else if (kh) h += tile(`${n} · older verification · ${reportDate(vers[n].file)}`, pct(kh.change), `measured other tables or trim: verify again${ciTxt}`, false);
     }
     h += `</div>`;
-    // verified: every motor (group leader) in a fresh off/on verification,
-    // on its own or as one of the motors of a verified move
-    const done = new Set();
-    for (const [key, v] of Object.entries(vok))
-      if (verifies(v.data) && !isStale(v, cals[key], key)) covered(v.data, key).forEach(s => done.add(s));
     const okAll = want.length > 0 && want.every(n => done.has(n));
     if (okAll !== !!S.verified) {
       S.verified = okAll; buttons();
@@ -1528,7 +1549,7 @@ async function fillOverview() {
     }
     if (Object.keys(vers).length) {
       h += `<div class="grid2">`;
-      for (const n of Object.keys(vers).sort()) { const an = armNames(vers[n].data); h += `<div class="card"><h3>${esc(n)}: motor harmonics, ${esc(an[0])} vs ${esc(an[1])}</h3><div class="sub">verification ${esc(reportDate(vers[n].file))}${isStale(vers[n], cals[n], n) ? " · <b>other tables than the ones in use</b>" : ""} · shaded = vibration removed · <a href="#" data-goto="verify" data-file="${esc(vers[n].file)}" data-st="${esc(n)}">details</a></div>${onOffChart(verSummary(vers[n].data)[n], "disp_harm", 200, an)}</div>`; }
+      for (const n of Object.keys(vers).sort()) { const an = armNames(vers[n].data); h += `<div class="card"><h3>${esc(n)}: motor harmonics, ${esc(an[0])} vs ${esc(an[1])}</h3><div class="sub">verification ${esc(reportDate(vers[n].file))}${isStale(vers[n], cals[n], n) ? " · <b>other tables or trim</b>" : ""} · shaded = vibration removed · <a href="#" data-goto="verify" data-file="${esc(vers[n].file)}" data-st="${esc(n)}">details</a></div>${onOffChart(verSummary(vers[n].data)[n], "disp_harm", 200, an)}</div>`; }
       h += `</div>`;
     }
     el.innerHTML = h;
@@ -1868,6 +1889,10 @@ function verifyHelp(an) {
 function comparisonVerdict(data, n, current) {
   const d = data.current_vs_previous[n], ci = d.total.ci;
   if (!current) return "Historical result. Compare again before changing profiles.";
+  const kept = data.disturbed?.[n]?.kept_speeds;
+  if (Array.isArray(kept) && kept.length)
+    return "Disturbed strokes retained at " + esc(kept.join(", ")) + " mm/s. Repeat before choosing a profile.";
+  if (data.moves?.[n]) return "Combined move. Review all moves before choosing a profile.";
   if (!d.cells.length || !Array.isArray(ci) || ci.length !== 2 ||
       !ci.every(Number.isFinite) || ci[0] > ci[1] ||
       d.cells.some(c => speedEvidence(c) === "missing" || c.blocks < 3 || c.pairs !== 2 * c.blocks))
@@ -1889,9 +1914,9 @@ function profileComparison(data, n) {
     {name:"Previous", color:css("--s3"), points:prev.map(c => [c.speed,c.on_um])},
     {name:"Current", color:css("--on"), points:off.map(c => [c.speed,c.on_um])}
   ];
-  const p = pc(), members = data.groups?.[n] || [n];
-  const current = !data.moves && !p.forced && !p.profile_error && data.previous_saved && data.previous_saved === p.previous &&
-    members.every(m => !p.profile_problems?.[m] && data.tables_id?.[m] && data.tables_id[m] === p.tables_id?.[m]);
+  const p = pc(), members = covered(data, n);
+  const current = !p.forced && !p.profile_error && data.previous_saved && data.previous_saved === p.previous &&
+    members.every(m => !p.profile_problems?.[m]) && fits(data, n, true) === true;
   const overall = d.total.ci?.length === 2 && d.total.ci.every(Number.isFinite)
     ? " · paired 95 % CI " + pct(d.total.ci[0]) + " … " + pct(d.total.ci[1]) : "";
   const range = c => speedEvidence(c) === "missing" ? "Insufficient data" :
@@ -3470,6 +3495,8 @@ function sweepForm() {
 document.getElementById("b-verify").onclick = () => verifyDialog(false);
 async function verifyDialog(compare) {
   const p = pc(), previous = p.previous;
+  const snapshot = state => JSON.stringify([state.previous, state.saved, state.tables_id, state.trim]);
+  const before = compare && snapshot(p);
   if (compare && (!previous || !p.compare_previous || !stillOk())) return;
   const f = spForm("verify"), af = accelForm(), sw = sweepForm();
   if (compare) f.secOf = () => 1.5 * spInfo("verify").sec;
@@ -3486,8 +3513,7 @@ async function verifyDialog(compare) {
   }, "Start verification") && ok() && stillOk()) {
     // a sweep makes its own speeds: only the toolhead limit of the speed form applies
     const sp = sw.on() ? f.args().replace(/ SPEEDS=\S+/, "") : f.args();
-    if (compare && (pc().previous !== previous || pc().saved !== p.saved ||
-        JSON.stringify(pc().tables_id) !== JSON.stringify(p.tables_id))) {
+    if (compare && snapshot(pc()) !== before) {
       S.cmdError = {cmd:"Compare", msg:"Profiles changed. Open the comparison again."};
       setTab("overview"); return;
     }
@@ -4337,7 +4363,7 @@ async function hiwMeasured() {
   const reps = uniq(rows.map(r => r.rep)).length;
   const notes = [];
   if (d.schema !== 3) notes.push(`older report format (${esc(String(Number(d.schema) || "?"))}), read as far as possible`);
-  if (!HIW.demo && fits(d, key) === false) notes.push("<b>measured other tables than the ones in use</b>");
+  if (!HIW.demo && fits(d, key) === false) notes.push("<b>measured other tables or trim</b>");
   if (key !== HIW.motor) notes.push(`measured as the group of ${esc(key)}`);
   const x0 = speeds[0], x1 = speeds[speeds.length - 1];
   HIW.measSpec = series.length && speeds.length ? { series, xlog: speeds.length > 1, xTicks: speeds.length > 1 ? speeds : null, xFmt: x => String(x), xLabel: "motor speed [mm/s]", yLabel: "vibration [µm]", unit: "µm", xUnit: "mm/s", height: 240, tipDigits: 3,

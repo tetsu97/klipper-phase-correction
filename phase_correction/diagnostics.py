@@ -125,29 +125,42 @@ def record_verification(pc, report):
             or not hasattr(pc, "_verification_ids")):
         return
     ids = pc.tables_ids()
-    for name, result in report["by_arm"].get("on", {}).items():
-        cells = result["disp_harm"]["cells"]
-        if not cells or any(c["blocks"] < 2 or c["pairs"] < c["blocks"]
-                            or c["change"] is None or None in c["ci"]
-                            for c in cells):
-            continue
-        moves = report.get("moves") or {}
-        members = ([m for m, _ in moves[name]] if name in moves
-                   else report["groups"].get(name, [name]))
-        # A joint move only describes this combination of motor tables.
+    moves = report.get("moves") or {}
+    results = report["by_arm"].get("on", {})
+
+    def complete(key):
+        cells = results.get(key, {}).get("disp_harm", {}).get("cells")
+        return cells and all(c["blocks"] >= 2 and c["pairs"] >= c["blocks"]
+                             and c["change"] is not None and None not in c["ci"]
+                             for c in cells)
+
+    def remember(members):
         if all(ids.get(m) for m in members):
-            snapshot = {m: ids[m] for m in members}
+            snapshot = {m: (ids[m], pc.trim_gain(m)) for m in members}
             for motor in members:
                 pc._verification_ids[motor] = snapshot
+
+    if moves:
+        # A single move cannot stand in for the other directions.
+        if all(complete(key) for key in moves):
+            remember({m for move in moves.values() for m, _ in move})
+        return
+    for name in results:
+        if complete(name):
+            remember(report["groups"].get(name, [name]))
 
 
 def readiness(pc):
     """Static checks only. Never move, probe a driver or change a pause."""
     checks = pc.guide_ready()
     blockers = [text for level, text in checks if level == "block"]
-    lines = ["Calibration checks: " + (" / ".join(blockers) if blockers else
-             "passed. Clear the bed. Sensor and driver checks run at start.")]
-    lines.extend("Check: " + text for level, text in checks if level == "warn")
+    warnings = [text for level, text in checks if level == "warn"]
+    summary = " / ".join(blockers)
+    if not blockers:
+        summary = "passed with warnings" if warnings else "passed"
+        summary += ". Clear the bed. Sensor and driver checks run at start."
+    lines = ["Calibration checks: " + summary]
+    lines.extend("Check: " + text for text in warnings)
     off = inactive_reasons(pc)
     ids = pc.tables_ids()
     for name in pc.names:
@@ -162,7 +175,8 @@ def readiness(pc):
         active = "attached" if st.attached else off.get(name, "detached")
         snapshot = pc._verification_ids.get(name)
         checked = ("verified" if snapshot and all(
-            ids.get(n) == value for n, value in snapshot.items())
+            (ids.get(n), pc.trim_gain(n)) == value
+            for n, value in snapshot.items())
             else "no matching VERIFY")
         lines.append("%s: %s, phase %s, %s, %s since restart" %
                      (name, setup, phase, active, checked))

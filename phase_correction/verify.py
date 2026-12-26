@@ -906,6 +906,10 @@ class Verification(Runner):
                        "(after a restart or homing on some printers; "
                        "docs/troubleshooting.md). Check again after a "
                        "restart, then recalibrate this motor")
+                if arm == "previous":
+                    # The range above and any advice to recalibrate concern
+                    # the active tables, not a backup with its own speeds.
+                    why = "- this warning applies only to the previous profile"
                 lines.append(
                     "WARNING %s: the correction (%s) makes %s worse than %s "
                     "%s."
@@ -919,9 +923,11 @@ class Verification(Runner):
                             if len(cs) > 4 else "")
                         for h, cs in sorted(byh.items())), ref, why))
                 pc.prompt_lines.append(
-                    "WARNING %s: the correction makes %s worse at some "
-                    "speeds - see the console" % (
+                    "WARNING %s: %s makes %s worse at some speeds "
+                    "- see the console" % (
                         self.motors[name].label,
+                        "the previous profile" if arm == "previous" else
+                        "the current profile" if arm == "on" else arm,
                         ", ".join("H%d" % h for h in sorted(byh))))
         return lines
 
@@ -984,6 +990,11 @@ class Verification(Runner):
             text = ("%.1f%% (95%% CI %.1f%% to %.1f%%)" % (
                 100 * total["change"], 100 * lo, 100 * hi)
                 if lo is not None and hi is not None else "insufficient repeats")
+            disturbed = (report.get("disturbed") or {}).get(name, {})
+            if disturbed.get("kept_speeds"):
+                text = "disturbed strokes retained, repeat the comparison"
+            self.pc.prompt_lines.append(
+                "%s: current vs previous %s" % (name, text))
             lines.append("%s: current vs previous %s. Negative is lower "
                          "motor vibration with current tables." % (name, text))
         lines.extend(self._warning_lines(plans, report))

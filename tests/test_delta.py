@@ -362,11 +362,19 @@ class Simulation(unittest.TestCase):
             os.mkdir(w)
             marker = os.path.join(w, "keep")
             open(marker, "w").close()
-            for py in ("/usr/bin/false", "/usr/bin/true"):
+            # Exit zero and actually create the log. Otherwise sed can fail
+            # before the script checks that the simulation measured motion.
+            fake = os.path.join(root, "fake-klippy")
+            with open(fake, "w") as f:
+                f.write('#!/bin/bash\necho "DELTA_SIM strokes 3" > "${@: -1}"\n')
+            os.chmod(fake, 0o700)
+            for py in ("/usr/bin/false", fake):
                 result = subprocess.run(
                     ["bash", script], env=dict(os.environ, A=a, W=w, PY=py),
                     capture_output=True)
                 self.assertNotEqual(result.returncode, 0)
+                if py == fake:
+                    self.assertIn(b"produced no measured strokes", result.stderr)
                 self.assertTrue(os.path.exists(marker))
             self.assertEqual(len(os.listdir(w)), 3)
 

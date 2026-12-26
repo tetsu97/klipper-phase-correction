@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+* Overview shows calibration estimates before the first verification,
+  including motors without an individual report after a move test.
+* CHECK and the panel match verifications to motor groups, joint moves
+  and TRIM gains. The panel can find a matching older move report.
+* Profile comparisons identify the previous profile in warnings. The
+  result dialog shows the paired change and leaves correction enabled
+  if it was enabled. The panel asks to repeat noisy comparisons.
+* Clarify print and sensor diagnostics and distinguish a parked motor
+  waiting for motion from a correction failure.
+
 ## 0.17.0-beta.5 (2026-12-26)
 
 * Compare the current profile with the previous one in a single

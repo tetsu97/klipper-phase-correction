@@ -32,6 +32,9 @@ class Prompt(unittest.TestCase):
     def test_verification_offers_disable_only_when_enabled(self):
         m = prompt.messages(run(mode="verification"), ["x"], True)
         self.assertTrue(any("ACTION=disable" in x for x in m))
+        m = prompt.messages(run(mode="verification", compare_previous=True),
+                            ["current vs previous"], True)
+        self.assertFalse(any("ACTION=disable" in x for x in m))
         m = prompt.messages(run(mode="verification"), ["x"], False)
         self.assertFalse(any("prompt_button " in x for x in m))
 

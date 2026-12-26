@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace as Stub
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -65,8 +66,33 @@ class PrintGuard(unittest.TestCase):
         self.state("printing")
         self.pc.check_not_printing(self.gcmd, allow=True)
         self.gcmd.get_int = lambda name, default: default
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "ALLOW_PRINT=1"):
             self.pc.check_not_printing(self.gcmd, allow=True)
+        self.pc._trim_names = lambda g: []
+        self.gcmd.get_float = lambda *a, **k: None
+        with self.assertRaisesRegex(ValueError, "PRINT_START.*moves"):
+            self.pc.cmd_TRIM(self.gcmd)
+        with self.assertRaisesRegex(ValueError, "ALLOW_PRINT=1"):
+            self.pc.cmd_DISABLE(self.gcmd)
+        with self.assertRaises(ValueError) as err:
+            self.pc.cmd_VERIFY(self.gcmd)
+        self.assertNotIn("ALLOW_PRINT", str(err.exception))
+
+    def test_comparison_prompt_cannot_disable_current_profile(self):
+        pc = self.pc
+        pc.guard_hold = pc.guard_release = lambda: None
+        pc.enabled = pc.end_prompt = True
+        pc.broken = None
+        messages = []
+        self.objects["gcode"] = Stub(respond_raw=messages.append)
+        job = Stub(arms=["off", "on", "previous"],
+                   run=lambda: pc.prompt_lines.append("current vs previous"))
+        module = Stub(Verification=lambda pc, cmd: job)
+        with patch.object(plugin_module().importlib, "import_module",
+                          return_value=module):
+            pc.cmd_VERIFY(self.gcmd)
+        self.assertIn("current vs previous", " ".join(messages))
+        self.assertNotIn("ACTION=disable", " ".join(messages))
 
     @unittest.skipUnless(NODE, "panel test needs node")
     def test_panel_matches_plugin(self):

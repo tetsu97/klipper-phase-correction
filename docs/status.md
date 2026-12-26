@@ -11,6 +11,7 @@
 | `steppers`, `harmonics` | configured motors and harmonics |
 | `motor_harmonics` | per motor: the harmonics corrected on it (`harmonics`, or its group's `harmonics_<stepper>`). A motor whose own list leaves a table of the profile out has no `tables_id_profile`: the reports with that id measured it with that harmonic corrected |
 | `groups` | motor groups of more than one motor (AWD, `groups:`): leader → list of its motors; empty without groups |
+| `waiting_motion` | motors waiting for motion before the correction can attach. A parked motor can stay in this state throughout a print. |
 | `trim` | `PHASE_CORRECTION_TRIM` gains in effect, motor → gain (only motors not at 1.0) |
 | `group_notes` | notes about the groups found at startup (e.g. why a motor was not grouped) |
 | `calibrating` | motor that `PHASE_CORRECTION_CALIBRATE` is measuring, or null. Verification and MSLUT calibration do not set it; use `progress`. |
@@ -32,7 +33,7 @@
 | `live` | result of `PHASE_CORRECTION_LIVE` (cleared when the next measurement starts), or null: `stepper`, `speed`, `stroke`, `strokes`, `state` (`off`/`on` of the last stroke), `running`, `harmonics` (the measurable ones), `off` / `on` (per harmonic: RMS displacement over the strokes of that state, µm), `n` (strokes per state), `total` (`off`, `on`: RSS over the harmonics; `change` = on/off − 1) and `last` (the last stroke per harmonic) |
 | `last_report` | file name of the newest report written in this session |
 | `inactive_reasons` | Reasons by inactive motor, including blockers in a motor group. Empty during measurements. Check `active` for actual attachment. |
-| `last_run` | outcome of the last measurement (calibration, verification, trim, MSLUT, live, Shake&Tune or Wobblescope comparison, direct test) since Klipper started, or null: `mode` (`trim` for `PHASE_CORRECTION_TRIM`), `stepper` (null = all), `started`, `finished`, `ok`, `error` (the message when it failed), `stopped` (ended by a stop request), `report` (the report it wrote, or null) and `warnings` (axes check / CoolStep notes) |
+| `last_run` | outcome of the last measurement (calibration, verification, trim, MSLUT, live, Shake&Tune or Wobblescope comparison, direct test) since Klipper started, or null: `mode` (`trim` for `PHASE_CORRECTION_TRIM`), `stepper` (null = all), `started`, `finished`, `ok`, `error` (the message when it failed), `stopped` (ended by a stop request), `report` (the report it wrote, or null) and `warnings` (axes check / CoolStep notes). `compare_previous` is true for a comparison with the previous profile. |
 | `tables_id` | per motor: a short identity of the tables in use (the same tables give the same id after a save or a restart), null without tables. Reports from 0.11 on carry the same `tables_id` (calibration: the new tables, verification: the tables its `on` arm measured), so a panel can tell whether a report belongs to the tables in use. The id names the unscaled tables: a report made with a `PHASE_CORRECTION_TRIM` gain has it in `meta.steppers.<motor>.trim` |
 | `tables_id_profile` | per motor (only where it differs): the `tables_id` of the loaded profile's tables over all the harmonics the profile was made with, when the config leaves some out (e.g. a profile with H8 under the 0.13 default `harmonics: 1, 2, 4`). Reports made before the change carry this id; the panel counts them as measuring the tables in use |
 | `previous` | saved time of the previous profile (`profile.prev.json`, kept when a calibration or `SAVE` changes the tables; `PHASE_CORRECTION_RESTORE` swaps it in), or null |
@@ -66,5 +67,8 @@ and fault flags when Klipper exposes them. These values are a snapshot.
 Check the Klipper log for events that happened earlier.
 
 A matching verification needs usable paired intervals at every measured
-speed. It can show increased vibration. The panel can also look up older
+speed. The tables and TRIM gains of all motors in the group must match.
+A MOVES report requires usable intervals for every move and matching
+tables and gains for every participating motor. A matching measurement
+can show increased vibration. The panel can also look up older
 reports on disk, so its coverage can survive a restart.

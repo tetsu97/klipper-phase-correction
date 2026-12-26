@@ -81,6 +81,7 @@ const good = {speed:40, pairs:4, blocks:2, change:-0.8, ci:[-0.9,-0.6]};
 async function test() {
   const report = {arms:["off","on"], repeats:2, tables_id:{xy:"current"},
     by_arm:{on:{xy:{disp_harm:{cells:[good]}}}}};
+  assert.equal(fits(null,"xy"),null);
   assert(hasVerification(report,"xy"));
   assert.equal(repeatAdvice(report,"xy"),"");
   for (const bad of [{blocks:1}, {pairs:1}, {ci:[null,null]}, {ci:[2,1]}, {ci:[0,Infinity]}, {change:null}])

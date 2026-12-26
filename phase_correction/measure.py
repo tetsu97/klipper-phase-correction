@@ -581,6 +581,20 @@ class Runner:
             self.info("accelerometer [%s]: %.0f samples/s, harmonics up to "
                       "%.0f Hz are measured" % (name, fs, FMAX_FRACTION * fs))
 
+    def _sensor_rows(self, m, samples):
+        # Check before looking up MCU positions or fitting a correction.
+        # Third-party sensors can supply extra columns after time and XYZ.
+        try:
+            rows = np.array([(s[0], s[1], s[2], s[3]) for s in samples],
+                            dtype=float)
+            if rows.ndim == 2 and np.isfinite(rows).all():
+                return rows
+        except (IndexError, KeyError, TypeError, ValueError, OverflowError):
+            pass
+        raise self.gcmd.error("invalid accelerometer samples from [%s] - "
+                              "expected finite time and XYZ values"
+                              % m.chip_name)
+
     def _sample_rate(self, m):
         th = self.toolhead
         th.wait_moves()
@@ -591,8 +605,9 @@ class Runner:
             client.finish_measurements()
         th.wait_moves()
         samples = client.get_samples()
-        t = sorted(s[0] for s in samples or [])
-        if len(t) < 50 or t[-1] <= t[0]:
+        t = (np.sort(self._sensor_rows(m, samples)[:, 0])
+             if samples is not None and len(samples) else [])
+        if len(t) < 50 or t[-1] <= t[0] or np.median(np.diff(t)) <= 0.:
             raise self.gcmd.error(
                 "no accelerometer data from [%s] (%d samples in %.1f s) - "
                 "check it with ACCELEROMETER_QUERY CHIP=%s" % (
@@ -1080,19 +1095,23 @@ class Runner:
             raise self.gcmd.error("the MCU of [%s] (%s) is disconnected"
                                   % (m.chip_name, mcu.get_name()))
         client = m.chip.start_internal_client()
-        cs, stop_cs = self.poll_current(m)
+        stop_cs = None
         try:
             try:
+                cs, stop_cs = self.poll_current(m)
                 th.dwell(SETTLE_PRE)
                 th.set_max_velocities(None, m.accel * m.un, None, None)
                 self.stroke(m, s0, s1, v)
                 th.dwell(SETTLE_POST)
             finally:
-                client.finish_measurements()
-                th.set_max_velocities(None, self.travel_accel, None, None)
+                try:
+                    client.finish_measurements()
+                finally:
+                    th.set_max_velocities(None, self.travel_accel, None, None)
             th.wait_moves()
         finally:
-            stop_cs()
+            if stop_cs is not None:
+                stop_cs()
         tx1 = self.tx_bytes(m)
         if mcu is not None and (mcu_down(mcu)
                                 or self._drops(m.chip) != drops0):
@@ -1101,12 +1120,15 @@ class Runner:
                 "data is not usable; run again once it is back"
                 % (m.chip_name, mcu.get_name()))
         samples = client.get_samples()
-        if not samples or len(samples) < 50:
+        if samples is None or len(samples) < 50:
             raise self.gcmd.error("no accelerometer samples from [%s]"
                                   % m.chip_name)
-        arr = np.array([(s[0], s[1], s[2], s[3]) for s in samples])
+        arr = self._sensor_rows(m, samples)
         arr = arr[np.argsort(arr[:, 0], kind="stable")]
         t = arr[:, 0]
+        if np.median(np.diff(t)) <= 0.:
+            raise self.gcmd.error("invalid accelerometer timestamps from [%s]"
+                                  % m.chip_name)
         stepper = m.st.stepper
         mcu = past_positions(stepper, t, v,
                              getattr(self.pc, "step_history", None))
@@ -1140,7 +1162,7 @@ class Runner:
         only the mode, every MODE_POLL (a UART bus is slow)."""
         out = {}
         reactor = self.printer.get_reactor()
-        timers = []
+        polls = []
         for name in m.members:
             st = self.pc.steppers[name]
             tmc = st.tmc
@@ -1171,11 +1193,22 @@ class Runner:
                     if mode and tmc.fields.lookup_register("stealth") == reg
                     else None))
                 return now + (CS_POLL if cool else MODE_POLL)
-            timers.append(reactor.register_timer(poll, reactor.NOW))
+            polls.append(poll)
+
+        timers = []
 
         def stop():
             for t in timers:
                 reactor.unregister_timer(t)
+
+        # Build every callback before registering any. If registration
+        # fails partway, the caller never receives the cleanup function.
+        try:
+            for poll in polls:
+                timers.append(reactor.register_timer(poll, reactor.NOW))
+        except Exception:
+            stop()
+            raise
         return out, stop
 
     def current_scale(self, m, v, cap, idx):

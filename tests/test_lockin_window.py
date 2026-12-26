@@ -8,6 +8,7 @@ into a lock-in over a non-integer number of periods).
 import os
 import sys
 import unittest
+from types import SimpleNamespace as Stub
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pc import load  # noqa: E402
@@ -125,6 +126,85 @@ class StepHistory(unittest.TestCase):
 class AccelIntegrity(unittest.TestCase):
     """Kalico review: a non-critical accelerometer MCU that drops out, and
     lost samples."""
+
+    def setUp(self):
+        self.events = []
+        self.rows = [(i / 3200., 0., 1., 2.) for i in range(60)]
+        self.mcu = Stub(is_non_critical=True, get_name=lambda: "head")
+        self.client = Stub(get_samples=lambda: self.rows,
+                           finish_measurements=lambda: self.events.append("end"))
+        chip = Stub(mcu=self.mcu, start_internal_client=lambda: self.client)
+        self.m = Stub(chip=chip, chip_name="custom", members=["x"],
+                      accel=1500., un=1.)
+        r = self.r = measure.Runner.__new__(measure.Runner)
+        r.pc = Stub(stop_request=False, mcu_drops={"head": 0})
+        r.p_mode = "calibration"
+        r.gcmd = Stub(error=RuntimeError)
+        r.travel_speed, r.travel_accel = 90., 2000.
+        r.motor_point = lambda m, s: [s, 0., None]
+        r.toolhead = Stub(manual_move=lambda *a: None, wait_moves=lambda: None,
+                          dwell=lambda t: None, set_max_velocities=lambda *a:
+                          self.events.append(a[1]))
+        r.stroke = lambda *a: self.events.append("stroke")
+        r.tx_bytes = lambda m: 0
+        r.poll_current = lambda m: ({}, lambda: self.events.append("unpoll"))
+
+    def test_disconnect_and_reconnect_inside_a_stroke(self):
+        self.mcu._reconnecting = True
+        with self.assertRaisesRegex(RuntimeError, "is disconnected"):
+            self.r.cruise(self.m, 60., 1, 10.)
+        self.assertEqual(self.events, [])
+        self.mcu._reconnecting = False
+        self.r.stroke = lambda *a: self.r.pc.mcu_drops.update(head=2)
+        with self.assertRaisesRegex(RuntimeError, "disconnected during"):
+            self.r.cruise(self.m, 60., 1, 10.)
+        self.assertEqual(self.events, [1500., "end", 2000., "unpoll"])
+
+    def test_bad_sensor_readings(self):
+        for row in ((float("nan"), 1., 2., 3.), (0., 1., float("inf"), 3.),
+                    (0., 1.), (0., None, 2., 3.)):
+            with self.subTest(row=row):
+                self.rows[0] = row
+                with self.assertRaisesRegex(RuntimeError, "invalid.*custom"):
+                    self.r._sample_rate(self.m)
+                with self.assertRaisesRegex(RuntimeError, "invalid.*custom"):
+                    self.r.cruise(self.m, 60., 1, 10.)
+
+    def test_repeated_timestamps_and_empty_capture(self):
+        for self.rows in ([], [self.rows[0]] * 60):
+            with self.assertRaisesRegex(RuntimeError, "custom"):
+                self.r._sample_rate(self.m)
+            with self.assertRaisesRegex(RuntimeError, "custom"):
+                self.r.cruise(self.m, 60., 1, 10.)
+
+    def test_failed_poll_setup_closes_sensor_and_removes_first_timer(self):
+        def register(poll, now):
+            if self.events:
+                raise RuntimeError("timer failure")
+            self.events.append("registered")
+            return "unregistered"
+
+        reactor = Stub(register_timer=register, NOW=0.,
+                       unregister_timer=self.events.append)
+        self.r.printer = Stub(get_reactor=lambda: reactor)
+        fields = Stub(lookup_register=lambda n, d=None:
+                      "DRV_STATUS" if n == "stealth" else d)
+        st = Stub(tmc=Stub(fields=fields), stepper=Stub(get_mcu=lambda: self.mcu))
+        self.m.members = ["x", "y"]
+        self.r.pc.steppers = {"x": st, "y": st}
+        del self.r.poll_current
+        with self.assertRaisesRegex(RuntimeError, "timer failure"):
+            self.r.cruise(self.m, 60., 1, 10.)
+        self.assertEqual(self.events, ["registered", "unregistered", "end",
+                                       2000.])
+
+    def test_failed_sensor_cleanup_still_restores_acceleration(self):
+        def fail():
+            raise RuntimeError("sensor failure")
+        self.client.finish_measurements = fail
+        with self.assertRaisesRegex(RuntimeError, "sensor failure"):
+            self.r.cruise(self.m, 60., 1, 10.)
+        self.assertEqual(self.events, [1500., "stroke", 2000., "unpoll"])
 
     def test_accel_mcu(self):
         class Mcu:

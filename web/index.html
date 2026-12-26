@@ -783,7 +783,7 @@ function fits(data, n, exact = false) {
   if (!members.length) return false;
   let unknown = false;
   for (const m of members) {
-    const gain = data.meta?.steppers?.[m]?.trim ?? 1;
+    const gain = data?.meta?.steppers?.[m]?.trim ?? 1;
     if (verify && gain !== (p.trim?.[m] ?? 1)) return false;
     if (!cur || !rid) { unknown = true; continue; }
     if (!(m in cur) || !(m in rid) || rid[m] == null) return false;

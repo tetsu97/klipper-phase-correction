@@ -1,3 +1,5 @@
+> **Switchwire 0.18.0-beta.1** · [CoreXZ test instructions](SWITCHWIRE.md) · [Český návod](SWITCHWIRE-CS.md). The regular installation instructions below select a different release.
+
 <p align="center">
   <img src="docs/img/banner.webp" width="880" alt="klipper-phase-correction: step-timing phase correction for Klipper and Kalico">
 </p>
@@ -165,7 +167,7 @@ each one.
 |---|---|---|
 | Firmware | Kalico v2026.11+ or Klipper v0.14+ | Kalico and Klipper **tested** on printers |
 | X/Y drivers | Trinamic with SPI or UART register access | TMC5160 **tested**; TMC2209 and TMC2240 tested by users; TMC2130/2160/5262/2208/2224/2225/2660 expected to work |
-| Kinematics | cartesian, CoreXY, hybrid CoreXY, delta | CoreXY and hybrid CoreXY IDEX (with AWD) **tested**; cartesian expected to work; [delta](docs/hardware.md#delta) **tested** on one printer (Kalico) |
+| Kinematics | cartesian, CoreXY, hybrid CoreXY, delta, [experimental CoreXZ](SWITCHWIRE.md) | CoreXY and hybrid CoreXY IDEX (with AWD) **tested**; cartesian expected to work; [delta](docs/hardware.md#delta) **tested** on one printer (Kalico) |
 | Accelerometer | anything that works with `SHAPER_CALIBRATE` | ADXL345 **tested**; LIS2DW, MPU-xxxx, Beacon expected to work |
 
 **Not possible:** drivers without register access (A4988, DRV8825, external drivers wired

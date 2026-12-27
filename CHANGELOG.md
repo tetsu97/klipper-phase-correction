@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.0-beta.1 (2026-12-27)
+
+* [Voron Switchwire](SWITCHWIRE.md) beta for standard CoreXZ. Isolated
+  CALIBRATE and VERIFY now use XZ diagonals with one toolhead sensor.
+  Optional Y uses a bed sensor. X and Z are the CoreXZ defaults.
+* Plan the stroke within the available X and Z travel. Check directional
+  velocity and acceleration limits in both directions. CHECK reports
+  the default Z centre, clearance and sensor conflicts.
+* Other measuring modes remain disabled on CoreXZ during this beta.
+  Tested offline with simulated sensors in Klipper and Kalico. Hardware
+  validation is pending. Other kinematics keep their existing defaults.
+
 ## 0.17.0 (2026-12-26)
 
 **Existing 0.16.x profiles remain compatible. No recalibration is required

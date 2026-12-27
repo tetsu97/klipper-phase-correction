@@ -130,12 +130,12 @@ qualify. A linear delta is measured in its own way, see [delta](#delta).
 | extended_corexy (SnakeOil XY style: `stepper_a` = x+y, `stepper_b` = x−y, `stepper_c` + `stepper_c1` = y) | expected to work, untested on a machine: no motor turns alone, use `JOINT=1 POSITIONS=2` and `VERIFY MOVES=1` as for the four-motor hybrid above; list all four motors in `steppers` (C and C1 are one motor group). The setup from the kinematics is checked offline (`tests/test_extended_corexy.py`). |
 | IDEX / dual carriage | **both carriages and the Y motors** in one run (since 0.12): the plugin switches the carriage modes itself, see [IDEX](#idex). Hybrid CoreXY IDEX (generic_cartesian `a = x-y`, `b = u+y`, `y`) tested on one machine. |
 | AWD (stepper_x1, stepper_y1…) | the motors of one belt are a **motor group** (`groups: auto`): calibrated and verified together, every probe on all of them at once, the same correction on each. List every motor in `steppers`. Tested on one machine: Phoenix MINI, three two-motor belts (a0+a1, b0+b1, y0+y1, partly with opposite `dir_pin` senses). With [motors_sync](https://github.com/MRX8024/motors-sync) put `SYNC_MOTORS RESTORE_SYNC=1` in the homing macro, see [troubleshooting](troubleshooting.md). See [AWD](#awd) below. |
-| CoreXZ, hybrid_corexz | **not possible**: the motors move Z, so the calibration cannot isolate them in XY |
+| CoreXZ | **experimental** on standard Switchwire geometry. The two belt motors are measured on opposite XZ diagonals. [Test instructions](../SWITCHWIRE.md). Simulated on Klipper and Kalico. |
+| hybrid_corexz, limited_corexz | Unsupported for XZ calibration. |
 | delta | **tested** on one printer (V400, Kalico, [results](results.md#v400-delta-24-dec-2026)). Mainline Klipper: checked offline on its real kinematics with a simulated accelerometer (`tests/run_delta.sh`), untested on a printer. See [delta](#delta) |
 | deltesian, rotary_delta, polar, winch | **not possible** (non-linear) |
 
-Z motors (other than the towers of a delta) and extruders are not corrected. They rarely move fast enough for
-the error to matter.
+The CoreXZ belt pair and delta towers are the exceptions for Z. Independent Z screws and extruders are unsupported.
 
 ### Delta
 

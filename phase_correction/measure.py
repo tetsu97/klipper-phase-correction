@@ -17,7 +17,7 @@ import time
 import numpy as np
 
 from .settings import finite_param
-from . import accel, delta, groups, idex, signal_analysis
+from . import accel, corexz, delta, groups, idex, signal_analysis
 from .actuators import has_field
 from .plots import plot
 from .raw import RawStore
@@ -179,7 +179,7 @@ class NotAlone(ValueError):
     hybrid CoreXY): only joint moves can measure it."""
 
 
-def motor_vector(kin, name, center, members=None):
+def motor_vector(kin, name, center, members=None, *, xz=False):
     """Toolhead displacement (x, y, z) per 1 mm of motor 'name' with all
     other motion steppers fixed.  Generic for linear kinematics: solved
     from the steppers' own position functions.  members: the motor group
@@ -227,6 +227,12 @@ def motor_vector(kin, name, center, members=None):
     if np.max(np.abs(G @ u - e)) > 1e-6:
         raise NotAlone("%s cannot move on its own with this kinematics"
                        % name)
+    if xz:
+        corexz.layout(kin)
+        if name not in corexz.DIRECTIONS or not np.allclose(
+                u, corexz.DIRECTIONS[name], rtol=0., atol=1e-7):
+            raise ValueError("unexpected CoreXZ direction for %s" % name)
+        return np.array(corexz.DIRECTIONS[name])
     if abs(u[2]) > 1e-6:
         raise ValueError("%s moves Z (CoreXZ-like); only motors moving in "
                          "the XY plane can be calibrated" % name)
@@ -373,7 +379,11 @@ class Runner:
     # print's own G-code moves the head anyway)
     PRINT_OK = False
 
+    xz = False
+    z_bounds = None
+
     def __init__(self, pc, gcmd):
+        self.xz = getattr(pc, "kinematics_name", None) == "corexz"
         self.pc = pc
         self.gcmd = gcmd
         # CARRIAGES=COPY (JOINT=1 / VERIFY MOVES=1 on an IDEX): every
@@ -496,6 +506,15 @@ class Runner:
                 "JOINT=1 and VERIFY MOVES=1 are not for a delta: every tower "
                 "motor turns alone there - use PHASE_CORRECTION_CALIBRATE "
                 "and PHASE_CORRECTION_VERIFY without them")
+        if self.xz:
+            if not self.isolate:
+                raise self.gcmd.error(corexz.MODES)
+            try:
+                corexz.layout(self.toolhead.get_kinematics())
+                self.z_bounds = corexz.z_range(
+                    self.limits[0][2], self.limits[1][2], self.cfg["margin"])
+            except ValueError as exc:
+                raise self.gcmd.error(str(exc))
         self.center, self.z = self._center_z()
         self.motors = {}
         try:
@@ -505,6 +524,7 @@ class Runner:
         if self.idex is not None:
             self.idex.save()
         self._fix_carriages()
+        sensors = {}
         gframes = self.pc.group_frames()
         for g in self.groups:
             n = g[0]
@@ -519,6 +539,12 @@ class Runner:
             if chip is None or not hasattr(chip, "start_internal_client"):
                 raise self.gcmd.error("accelerometer '%s' not found"
                                       % chip_name)
+            if self.xz:
+                sensors[n] = dict(chip=chip_name, source=source, found=True)
+                try:
+                    corexz.check_sensors(sensors)
+                except ValueError as exc:
+                    raise self.gcmd.error(str(exc))
             self._watch_mcu(chip)
             frames = {}
             for mb in g[1:]:
@@ -549,7 +575,7 @@ class Runner:
                       % (m.label, "moves toolhead" if isolated else
                          "does not turn alone - measured in joint moves, "
                          "reference move", ", ".join(
-                             "%.3f" % x for x in (u if self.delta
+                             "%.3f" % x for x in (u if self.delta or self.xz
                                                   else u[:2])),
                          chip_name, m.period,
                          ", accel limited to %.0f mm/s^2 by %s" % (
@@ -646,7 +672,14 @@ class Runner:
         z = self.gcmd.get_float("Z_HEIGHT", None)
         if z is None:
             z = self.cfg["z_height"]
-        if z is None:
+        if self.xz:
+            try:
+                z = corexz.height(self.z_bounds, z)
+            except ValueError as exc:
+                raise self.gcmd.error(str(exc))
+            self.info("CoreXZ beta: moving in XZ, centre Z%.1f, allowed "
+                      "Z%.1f..%.1f mm" % ((z,) + self.z_bounds))
+        elif z is None:
             z = point[2] if point is not None else 20.0
         if not lo[2] <= z <= hi[2]:
             raise self.gcmd.error("Z_HEIGHT %.1f outside the Z range" % z)
@@ -823,7 +856,8 @@ class Runner:
         kin = self.toolhead.get_kinematics()
         if self.idex is None:
             try:
-                return motor_vector(kin, name, self.center, members), None
+                return motor_vector(kin, name, self.center, members,
+                                    xz=self.xz), None
             except ValueError as e:
                 if isinstance(e, NotAlone):
                     raise self.gcmd.error(
@@ -875,6 +909,19 @@ class Runner:
         kinematics lowered something."""
         vm = getattr(self, "machine_velocity", float("inf"))
         am = self.machine_accel
+        if self.xz and m.u[2]:
+            # Never fall back to XY limits on a stroke that changes Z.
+            try:
+                limits = [self._move_limits(m.center, m.center + sign * m.u)
+                          for sign in (-1, 1)]
+                if not all(math.isfinite(x) and x > 0.
+                           for pair in limits for x in pair):
+                    raise ValueError("invalid speed or acceleration")
+            except Exception as exc:
+                raise self.gcmd.error("CoreXZ cannot check %s limits: %s"
+                                      % (m.label, exc))
+            v, a = map(min, zip(*limits))
+            return v, a, v < vm - 1e-6 or a < am - 1e-6
         if getattr(m, "reach", None) is not None:
             if m.reach.half <= 0.0:
                 raise self.gcmd.error(
@@ -926,6 +973,9 @@ class Runner:
             half = m.reach.room(v, vlim)
             ramp *= max(1.0, m.reach.ratio(half) / m.un)
         else:
+            if self.xz and m.u[2]:
+                bottom, top = self.z_bounds
+                half = min(center[2] - bottom, top - center[2]) / abs(m.u[2])
             for i in (0, 1):
                 if abs(m.u[i]) > 1e-9:
                     room = min(center[i] - lo[i], hi[i] - center[i])
@@ -950,6 +1000,11 @@ class Runner:
                         2.0 * half, center[0], center[1], center[2],
                         m.reach.why if half >= m.reach.half
                         else "the toolhead speed", need))
+            if self.xz and m.u[2]:
+                return None, (
+                    "not enough CoreXZ travel around X%.1f Z%.1f: %.1f mm "
+                    "of motor travel, %.1f needed. Check Z_HEIGHT and "
+                    "CENTER_X" % (center[0], center[2], 2. * half, need))
             return None, (
                 "not enough travel on this bed: %.0f mm of motor travel "
                 "around the centre X%.0f Y%.0f (axis limits minus "
@@ -1025,6 +1080,17 @@ class Runner:
         s mm from the centre and the other motors where they are there."""
         if getattr(m, "arc", None) is not None:
             return [float(x) for x in m.arc.at(s)]
+        if self.xz:
+            # Include Z even on Y so a bed stroke starts at the centre
+            # after an XZ motor ended its last stroke above or below it.
+            p = self.center + m.u * s
+            lo, hi = self.limits
+            margin = self.cfg["margin"]
+            bounds = [(lo[i] + margin, hi[i] - margin) for i in (0, 1)]
+            for x, (a, b) in zip(p, bounds + [self.z_bounds]):
+                if not a - 1.e-8 <= x <= b + 1.e-8:
+                    raise self.gcmd.error("CoreXZ stroke outside travel limits")
+            return list(map(float, p))
         p = self.center[:2] + m.u[:2] * s
         return [float(p[0]), float(p[1]), None]
 
@@ -1442,6 +1508,9 @@ class Runner:
                     "calibration_margin or raise ACCEL="
                     if first.startswith("not enough travel") else
                     "lower the speeds or raise MAX_SPEED= / max_velocity")
+            if self.xz and m.u[2]:
+                hint = ("use slower motor speeds and a centre with room in "
+                        "both X and Z. Check max_z_velocity and Z_HEIGHT")
             raise self.gcmd.error(
                 "%s: no usable calibration speed - all %d speeds skipped, "
                 "the lowest one (%.0f mm/s) because: %s. Fix: %s "

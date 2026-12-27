@@ -23,7 +23,7 @@ import logging
 import os
 import time
 
-from . import (accel, core, diagnostics, groups, linkguard, models,
+from . import (accel, core, corexz, diagnostics, groups, linkguard, models,
                panel_status, plots, profiles, prompt, settings, tables)
 from .actuators import capabilities
 from .plain import plain
@@ -33,7 +33,7 @@ from .stepper import (MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper,
                       merge_motor_notes)
 from .links import trouble
 
-VERSION = "0.17.0"
+VERSION = "0.18.0-beta.1"
 
 
 # a profile that does not match the drivers at startup is checked again
@@ -52,6 +52,7 @@ class PhaseCorrection:
         self.names = [n.strip() for n in config.get(
             "steppers", "stepper_a, stepper_b, stepper_c"
             if self.kinematics_name == "delta"
+            else "stepper_x, stepper_z" if self.kinematics_name == "corexz"
             else "stepper_x, stepper_y").split(",") if n.strip()]
         if not self.names or len(set(self.names)) != len(self.names):
             raise config.error("phase_correction: steppers must be a list of "
@@ -668,7 +669,8 @@ class PhaseCorrection:
             for n in self.names:
                 try:
                     self._motor_axes[n] = accel.motor_axis(
-                        motor_vector(kin, n, center))
+                        motor_vector(kin, n, center,
+                                     xz=self.kinematics_name == "corexz"))
                 except ValueError:
                     pass
             # groups that cannot turn on their own (four-motor hybrid
@@ -1998,6 +2000,11 @@ class PhaseCorrection:
         run = {"mode": self.MODES.get(module, module),
                "started": time.strftime("%Y-%m-%d %H:%M:%S"),
                "stepper": gcmd.get("STEPPER", None)}
+        if getattr(self, "kinematics_name", None) == "corexz" and (
+                module not in ("calibrate", "verify")
+                or gcmd.get_int("SPLIT", 0) or gcmd.get_int("MOVES", 0)
+                or "lut:" in gcmd.get("ARMS", "").lower()):
+            raise gcmd.error(corexz.MODES)
         before = self.last_report
         self._not_in_background(gcmd)
         # before the link guard hold: a measurement refused during a print
@@ -2087,7 +2094,9 @@ class PhaseCorrection:
             n = 0
             for d in (ss.get("defaults") or {}).values():
                 un = d.get("un") or guess
-                n += sum(1 for v in (ss.get(t) or d[t]) if v * un <= lim + 1e-9)
+                cap = d.get("motor_limit", float("inf"))
+                n += sum(1 for v in (ss.get(t) or d[t])
+                         if v <= cap and v * un <= lim + 1e-9)
             sec = (ss.get("sec_per_speed") or {}).get(t, 30.0)
             out[key] = max(1.0, n * sec / 60.0)
         return out
@@ -2128,6 +2137,11 @@ class PhaseCorrection:
                                 % (label, a.get("chip"))))
         status = self.toolhead.get_status(self.reactor.monotonic())
         homed = status.get("homed_axes", "")
+        if getattr(self, "kinematics_name", None) == "corexz":
+            try:
+                out.append(("warn", corexz.preflight(self, status, sensors)))
+            except ValueError as exc:
+                out.append(("block", str(exc)))
         if (getattr(self, "kinematics_name", None) == "delta"
                 and status.get("square_corner_velocity") == 0):
             out.append(("block", "delta needs square_corner_velocity > 0"))
@@ -2172,7 +2186,8 @@ class PhaseCorrection:
         elif action in ("home_ask", "calibrate_ask"):
             back = gcmd.get_int("FROM", prompt.GUIDE_STEPS - 1, minval=0,
                                 maxval=prompt.GUIDE_STEPS - 1)
-            show(prompt.guide_confirm(action[:-4], back))
+            show(prompt.guide_confirm(
+                action[:-4], back, self.kinematics_name == "corexz"))
         elif action == "home":
             back = gcmd.get_int("FROM", 3, minval=0,
                                 maxval=prompt.GUIDE_STEPS - 1)
@@ -2298,6 +2313,8 @@ class PhaseCorrection:
                             "[ANGULAR_STEP=0|45|22.5|15] [CHIP=] [ESTIMATE=1] ...")
 
     def cmd_WOBBLESCOPE(self, gcmd):
+        if self.kinematics_name == "corexz":
+            raise gcmd.error(corexz.MODES)
         if self.kinematics_name == "delta":
             raise gcmd.error(self._DELTA_COMPARISON)
         # not _measure(): the command returns while the comparison runs
@@ -2319,6 +2336,9 @@ class PhaseCorrection:
         """{"shaketune"|"wobblescope": {"ok", "why", ...}}; quick, moves
         nothing (Wobblescope: one local HTTP request)."""
         from . import shaketune, wobblescope
+        if self.kinematics_name == "corexz":
+            return {k: {"ok": False, "why": corexz.MODES}
+                    for k in ("shaketune", "wobblescope")}
         if self.kinematics_name == "delta":
             return {k: {"ok": False, "why": self._DELTA_COMPARISON}
                     for k in ("shaketune", "wobblescope")}
@@ -2836,6 +2856,14 @@ class PhaseCorrection:
                    if self.is_leader(n)}
         self._speed_status = panel_status.speed_options(
             self.cal_cfg, self.kinematics_name, periods, uns)
+        if self.kinematics_name == "corexz":
+            kin = self.toolhead.get_kinematics()
+            cap = 2. * float(getattr(kin, "max_z_velocity", 0.))
+            for name, row in self._speed_status["defaults"].items():
+                if cap > 0. and name in ("stepper_x", "stepper_z"):
+                    row["motor_limit"] = cap
+                    for key in ("calibration", "verify"):
+                        row[key] = [v for v in row[key] if v <= cap]
         return self._speed_status
 
     def _motor_speed_factors(self):
@@ -2852,7 +2880,8 @@ class PhaseCorrection:
         out = {}
         for n in self.names:
             try:
-                u = motor_vector(kin, n, center)
+                u = motor_vector(kin, n, center,
+                                 xz=self.kinematics_name == "corexz")
             except ValueError:
                 continue
             out[n] = round(float(sum(x * x for x in u) ** 0.5), 4)

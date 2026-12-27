@@ -125,7 +125,7 @@ def displacement_um(z, h, v, period):
 
 
 def project_xyz(xyz, direction):
-    """Project a stroke onto one axis, including Z for delta kinematics.
+    """Project a stroke onto one axis, including Z for delta and CoreXZ.
 
     A tall matrix with just three columns can start several BLAS workers
     for each stroke on a Pi. Contract the rows directly instead.
@@ -135,8 +135,8 @@ def project_xyz(xyz, direction):
 
 def axes_lockin(xyz, theta, u, harmonics, v, period, fmax):
     """The measurable motor harmonics in three directions: along the
-    toolhead motion of the motor, across it in the XY plane, and Z (on a
-    delta, whose motors also move Z: square to both others).
+    toolhead motion of the motor, across it in the XY plane, and Z (for delta
+    and CoreXZ this last direction is perpendicular to both others).
     -> {"along", "across", "z": displacement RSS over the harmonics [um],
     "<dir>_noise": the same at the in-between orders}"""
     e = np.zeros(3)

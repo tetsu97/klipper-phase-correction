@@ -2818,7 +2818,7 @@ const SET_FIELDS = {
   calibration_margin: { label: "Margin to the axis limits", unit: "mm", step: 1, min: 0, hint: "The strokes keep this distance from the axis limits." },
   calibration_center: { label: "Centre X, Y", unit: "mm", auto: "[resonance_tester] probe point, else the middle of the bed",
     hint: "Where the strokes cross; the middle of the free bed area." },
-  calibration_z_height: { label: "Z height", unit: "mm", step: 1, min: 0, auto: "[resonance_tester] probe point Z, else 20; higher on a delta where the strokes need it",
+  calibration_z_height: { label: "Z height", unit: "mm", step: 1, min: 0, auto: "CoreXZ uses the middle of safe Z travel. Other machines use [resonance_tester] probe point Z, else 20; higher on a delta where the strokes need it",
     hint: "Z during the measurements." },
   calibration_model: { label: "Calibration model", options: ["table", "static"],
     hint: "table: one point per speed (recommended). static: H1/H2 constant per direction." },
@@ -3406,6 +3406,13 @@ function spForm(type) {
   return Object.assign(api, { html, bind, args, valid, draw });
 }
 document.getElementById("b-toggle").onclick = () => gcode(pc().enabled ? "PHASE_CORRECTION_DISABLE" : "PHASE_CORRECTION_ENABLE");
+function corexzNotice() {
+  const s = pc().speeds || {};
+  if (s.kinematics !== "corexz") return "";
+  const cap = s.defaults?.stepper_x?.motor_limit || s.defaults?.stepper_z?.motor_limit;
+  return "<p><b>CoreXZ beta</b> · Clear the full XZ path and check cable slack. The head moves up and down along both diagonals. Use a bed sensor for Y." +
+    (cap ? ` The Z limit allows up to ${fmt(cap, 1)} mm/s per XZ motor. Faster points are skipped.` : "") + "</p>";
+}
 document.getElementById("b-cal").onclick = async () => {
   const f = spForm("calibration"), af = accelForm();
   const text = "One motor at a time, the toolhead runs fast strokes through the bed centre and the " +
@@ -3421,7 +3428,7 @@ document.getElementById("b-cal").onclick = async () => {
   const cf = await calForm(f, af);
   const ver = `<label class="toggle" style="margin:8px 0 4px"><input type="checkbox" id="cal-ver" checked> Verify afterwards (+ about ${estMin("verify")} min, with the verification defaults)</label>`;
   let after = false;
-  if (await confirmRun("Start calibration?", text + cf.html + ver + f.html + af.html, el => { f.bind(el); af.bind(el); cf.bind(el); el.querySelector("#cal-ver").onchange = e => { after = e.target.checked; }; after = el.querySelector("#cal-ver").checked; }, "Start calibration") && cf.valid() && stillOk()) {
+  if (await confirmRun("Start calibration?", corexzNotice() + text + cf.html + ver + f.html + af.html, el => { f.bind(el); af.bind(el); cf.bind(el); el.querySelector("#cal-ver").onchange = e => { after = e.target.checked; }; after = el.querySelector("#cal-ver").checked; }, "Start calibration") && cf.valid() && stillOk()) {
     const gone = cf.stale();
     if (gone) { S.cmdError = { cmd: "Not started", msg: gone }; setTab("overview"); return; }
     // one script: Klipper runs the next command (another motor's
@@ -3516,7 +3523,7 @@ async function verifyDialog(compare) {
     "<li>Whole bed clear</li><li>The correction state is restored afterwards</li>" +
     (hsOwn(pc()) ? `<li>Motor vibration counts each motor's own harmonics: <b>${esc(hsOwnText(pc()))}</b></li>` : "") + NO_CANCEL() + "</ul>";
   const ok = () => sw.on() ? sw.valid() : f.valid();
-  if (await confirmRun("Start verification?", text + (compare ? "" : sw.html) + f.html + af.html, el => {
+  if (await confirmRun("Start verification?", corexzNotice() + text + (compare ? "" : sw.html) + f.html + af.html, el => {
     f.bind(el); af.bind(el);
     if (!compare) sw.bind(el, () => { document.getElementById("dlg-yes").disabled = !ok(); });
   }, "Start verification") && ok() && stillOk()) {
@@ -3788,7 +3795,7 @@ function guidePlan() {
   return `<div class="tiles" style="margin-bottom:12px">${tiles.join("")}</div>
     <div class="card"><ul class="hiw-txt" style="margin:0;padding-left:18px;line-height:1.55;font-size:13px">
       <li><b>Z moves to the calibration height</b> first, then the toolhead goes to the bed centre.</li>
-      <li><b>One motor${Object.keys(p.groups || {}).length ? " (or motor group)" : ""} at a time</b>, the toolhead runs fast strokes back and forth through the centre, as long as the bed allows, while the accelerometer records${diag ? `. On ${esc(kin)} one motor alone moves the toolhead ${kin === "corexy" ? "diagonally" : "along its own direction"}` : kin === "delta" ? ". On a delta one tower drives the stroke. The toolhead follows an arc towards and away from that tower, up and down with it" : ""}.</li>
+      <li><b>One motor${Object.keys(p.groups || {}).length ? " (or motor group)" : ""} at a time</b>, the toolhead runs fast strokes back and forth through the centre, as long as the bed allows, while the accelerometer records${diag ? `. On ${esc(kin)} one motor alone moves the toolhead ${kin === "corexy" ? "diagonally" : "along its own direction"}` : kin === "corexz" ? ". The two CoreXZ strokes follow opposite XZ diagonals. Y moves the bed" : kin === "delta" ? ". On a delta one tower drives the stroke. The toolhead follows an arc towards and away from that tower, up and down with it" : ""}.</li>
       <li>It goes through the speeds above, about ${fmt(sec, 0)} s per speed and motor. It is loud at the top speeds; that is normal.</li>
       <li>Use <i>Stop</i> in the run card to finish after the current stroke and keep the previous profile. <i>Emergency stop</i> shuts Klipper down at once.</li>
       <li>At the end the <b>profile is saved and the correction switched on</b>. The Calibrate dialog offers <i>Verify afterwards</i> in the same run.</li></ul>

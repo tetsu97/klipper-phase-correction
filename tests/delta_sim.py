@@ -35,6 +35,9 @@ class Client:
 
 
 class DeltaSim:
+    errors = ERRORS
+    command = "DELTA_SIM_REPORT"
+
     def __init__(self, config):
         self.printer = config.get_printer()
         self.rng = np.random.default_rng(1)
@@ -42,7 +45,7 @@ class DeltaSim:
         self.cruises = []
         self.printer.register_event_handler("klippy:connect", self.connect)
         self.printer.lookup_object("gcode").register_command(
-            "DELTA_SIM_REPORT", self.cmd_report)
+            self.command, self.cmd_report)
 
     def connect(self):
         self.toolhead = self.printer.lookup_object("toolhead")
@@ -89,11 +92,14 @@ class DeltaSim:
             base = st.get_commanded_position() - st.get_step_dist() * \
                 st.get_mcu_position()
             h = base + st.get_step_dist() * steps
+            if name not in pc.steppers:
+                heights[name] = h
+                continue
             ps = pc.steppers[name]
             ref = ps.reference()
             th = ref[1] + ps.dir_sign() * 2.0 * math.pi * (
                 steps - ref[0]) / ps.phases()
-            for k, (um, phi) in ERRORS[name].items():
+            for k, (um, phi) in self.errors[name].items():
                 h = h + 0.001 * um * np.cos(k * th + phi)
             heights[name] = np.convolve(np.pad(h, 4 * over, mode="edge"), w,
                                         mode="valid")

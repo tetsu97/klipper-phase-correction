@@ -204,7 +204,7 @@ def guide_messages(step, plan, ready):
     return out
 
 
-def guide_confirm(action, back):
+def guide_confirm(action, back, corexz=False):
     """The second question before anything moves: action home or
     calibrate; back is the step the Back button returns to."""
     if action == "home":
@@ -222,6 +222,10 @@ def guide_confirm(action, back):
                 "Use Stop in the phase correction panel to finish after "
                 "the current stroke.",
                 "The new profile is saved and enabled when it finishes."]
+        if corexz:
+            text[0] = ("CoreXZ beta. The head moves up and down along XZ "
+                       "diagonals. Clear the full path and check cable slack. "
+                       "Y needs a bed sensor.")
         yes = "Start calibration|%s ACTION=calibrate|primary" % GUIDE
     out = ["action:prompt_begin " + _clean(title)]
     out += _text(text)

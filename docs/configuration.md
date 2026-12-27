@@ -1,5 +1,7 @@
 # Configuration reference
 
+For standard CoreXZ, use the [Switchwire beta settings](../SWITCHWIRE.md).
+
 Only `steppers` is normally needed. Everything else has defaults derived from
 the hardware.
 
@@ -8,7 +10,7 @@ the hardware.
 steppers: stepper_x, stepper_y
 #   Motion steppers to correct. Each needs a Trinamic driver with register
 #   access. Default: stepper_x, stepper_y (kinematics: delta: stepper_a,
-#   stepper_b, stepper_c)
+#   stepper_b, stepper_c). CoreXZ defaults to stepper_x, stepper_z.
 
 #groups: auto
 #   Motor groups: motors that always turn together (AWD: stepper_x and
@@ -70,7 +72,8 @@ steppers: stepper_x, stepper_y
 #   probe point, else the middle of the axis limits.
 #calibration_z_height:
 #   Z during calibration. Default: [resonance_tester] probe point Z,
-#   else 20.
+#   else 20. CoreXZ uses the midpoint of the available Z stroke range
+#   unless calibration_z_height or Z_HEIGHT is given.
 #calibration_speeds:
 #   Motor speeds (mm/s, comma separated, at most 31). Default: electrical
 #   frequencies 12.5..350 Hz x electrical period, 14 points (= 10, 14.5,
@@ -92,7 +95,9 @@ steppers: stepper_x, stepper_y
 #calibration_travel_speed: 150
 #   Speed of positioning moves (mm/s).
 #calibration_margin: 10
-#   Distance (mm) kept from the axis limits. Config only (no command
+#   Distance (mm) kept from the axis limits. On CoreXZ the Z clearance
+#   is at least 10 mm from the top and from max(0, position_min).
+#   Config only (no command
 #   parameter).
 #calibration_model: table
 #   How measured points become tables: table (one point per speed) or

@@ -929,6 +929,11 @@ function drawLines(spec, w, h, id) {
   } else {
     const ys = pts.map(p => p[1]).concat(spec.band ? spec.band.flatMap(b => [b[1], b[2]]) : []);
     y0 = Math.min(0, ...ys); y1 = Math.max(...ys) * (spec.labels && spec.labels.length ? 1.18 : 1.08) || 1;
+    if (spec.signed) {
+      const lo = Math.min(...ys), hi = Math.max(...ys);
+      const pad = Math.max(2, (hi-lo)*.09);
+      y0 = lo-pad; y1 = hi+pad;
+    }
     const t = niceTicks(y0, y1); y1 = t[t.length - 1] < y1 ? y1 : t[t.length - 1];
   }
   const sx = scale(spec.xlog ? "log" : "lin", x0, x1, m.l, w - m.r);
@@ -951,7 +956,7 @@ function drawLines(spec, w, h, id) {
       if (Q.length) g += `<path d="M${P.map(p => sx(p[0]) + "," + yc(p[1])).join("L")}L${Q.slice().reverse().map(p => sx(p[0]) + "," + yc(p[1])).join("L")}Z" fill="${s.color}" opacity=".10"/>`;
     }
     const d = "M" + P.map(p => `${sx(p[0]).toFixed(1)},${yc(p[1]).toFixed(1)}`).join("L");
-    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? 'stroke-dasharray="5 4"' : ""} opacity="${s.opacity || 1}"/>`;
+    if (!s.dotsOnly) g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? 'stroke-dasharray="5 4"' : ""} opacity="${s.opacity || 1}"/>`;
     if (s.dots !== false && P.length < 40)
       for (const p of P) g += `<circle cx="${sx(p[0])}" cy="${yc(p[1])}" r="${s.hollow ? 3.2 : 4}" fill="${s.hollow ? "var(--surface)" : s.color}" stroke="${s.hollow ? s.color : "var(--surface)"}" stroke-width="${s.hollow ? 1.6 : 2}" opacity="${s.opacity || 1}"/>`;
   }
@@ -1694,6 +1699,7 @@ async function fillReport(type) {
   const chips = document.getElementById("rep-steppers");
   chips.innerHTML = steppers.length > 1 ? steppers.map(s => `<span class="chip ${s === n ? "active" : ""}" data-stepper="${esc(s)}">${esc(s)}</span>`).join("") : "";
   body.innerHTML = type === "verify" ? viewVerify(data, n) : viewCalibration(data, n);
+  if (type === "calibration") bindProfile(body, data, n);
   bindView(); drawAll();
 }
 // the report's axes check (format 3 reports from 0.10 on): a wrong axes_map
@@ -1828,6 +1834,11 @@ function viewCalibration(data, n) {
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
   // first the one curve everybody reads (same look as the verification)
   h += `<div class="card"><h3>All motor harmonics, before vs after</h3><div class="sub">in-run estimate, skipped points counted as unchanged${esc(ownHs)}${st.merged ? ` · only the ${nFresh} speed${nFresh === 1 ? "" : "s"} measured in this run (the carried-over ones are in the detail below)` : ""} · shaded = vibration removed · <b>Verify</b> measures it</div>${onOffChart({ c: { cells: calCurve(fresh) } }, "c", 220, ["before", "after"])}</div>`;
+  if (!st0.kept && !st.split && st.period_mm > 0)
+    h += `<div class="card" data-profile><div class="row"><h3>Correction by speed</h3>
+      <label>Harmonic <select data-harmonic></select></label>
+      <label hidden>Preview from <select data-limit></select> mm/s</label>
+      <button class="btn" style="margin-left:auto">Export PNG</button></div><div data-plots></div></div>`;
   let open = false;
   try { open = localStorage.getItem("ps-cal-detail") === "1"; } catch (e) {}
   h += `<details class="adv" data-remember="ps-cal-detail" ${open ? "open" : ""}><summary>Per-harmonic detail: heatmaps, harmonics, correction profile, table</summary>`;
@@ -1868,6 +1879,129 @@ function viewCalibration(data, n) {
   h += `<details><summary>Table</summary>${calTable(rep)}</details></details>`;
   return h;
 }
+// Correction profile inspector. Only the table and accepted measurements
+// come from the report. The optional upper tail is a read-only preview.
+function profileEdge(rows, plan, dir) {
+  if (plan.length < 3) return null;
+  const samples = [];
+  for (const v of plan.slice(-3)) {
+    const found = rows.filter(r => r.h === 1 && r.dir === dir && r.speed === v && !r.gap);
+    if (found.length !== 1 || !found[0].ok) return null;
+    const c = found[0].c;
+    if (!Array.isArray(c) || c.length !== 2 || !c.every(Number.isFinite)) return null;
+    samples.push(c);
+  }
+  const [x,y] = samples[2], mag = Math.hypot(x,y);
+  if (!mag) return null;
+  const score = Math.max(...samples.map(([a,b]) => Math.hypot(a-x,b-y))) / mag;
+  return { score, mag, stable: score <= .35 && mag >= .000005 };
+}
+function profilePreview(data, n, h, cap) {
+  const st = data.steppers[n], colors = SERIES(), amplitude = [], phase = [], notes = [];
+  const scale = 1000 * st.period_mm / (2 * Math.PI);
+  const measured = st.report || [], bad = [];
+  const plan = (st.speeds || []).filter(v => Number.isFinite(v) && !(st.gap_points || []).includes(v)).sort((a,b) => a-b);
+  const cuts = h === 1 && st.members?.length === 1 && st.members[0] === n && st.fingerprint &&
+    !st.split && !st.kept && !st.merged && !data.warm && data.axes === "along" && data.model === "table" &&
+    !measured.some(r => r.carried || r.warm || r.split) ? plan.slice(2) : [];
+  const top = cuts.includes(cap) ? cap : cuts[cuts.length-1];
+  let extended = false, preview = false;
+  for (const [dir,key,label,color] of [[1,"pos","+",colors[0]],[-1,"neg","−",colors[1]]]) {
+    const pts = hiwPoints(st.tables?.[`${h}-${key}`], bad);
+    const rows = measured.filter(r => r.h === h && r.dir === dir && r.ok && Array.isArray(r.c) &&
+      r.c.length === 2 && r.c.every(Number.isFinite)).sort((a,b) => a.speed-b.speed);
+    const line = { name: `${label} table`, color, dots:false };
+    const dots = { name: `${label} measured`, color, dotsOnly:true };
+    amplitude.push({...line, points:pts.map(([v,m]) => [v,m*scale])});
+    phase.push({...line, points:pts.filter(p => p[1]).map(([v,m,p]) => [v,p*180/Math.PI])});
+    amplitude.push({...dots, points:rows.map(r => [r.speed,Math.hypot(...r.c)*scale])});
+    // Choose the branch nearest the fitted phase to avoid a 360° jump.
+    const angles = [];
+    for (const r of rows) {
+      if (!Math.hypot(...r.c)) continue;
+      const a = Math.atan2(r.c[1],r.c[0])*180/Math.PI;
+      const knot = pts.find(p => Math.abs(p[0]-r.speed) <= .00501);
+      const ref = knot ? knot[2]*180/Math.PI : angles.length ? angles[angles.length-1][1] : a;
+      angles.push([r.speed, a + 360*Math.round((ref-a)/360)]);
+    }
+    phase.push({...dots, points:angles});
+    if (!top) continue;
+    const edge = profileEdge(measured, plan.filter(v => v <= top), dir);
+    notes.push(`${label} ${edge ? (100*edge.score).toFixed(1)+"% · "+(edge.stable ? "stable" : "standard fade") : "needs three accepted points"}`);
+    if (!edge) continue;
+    preview = true;
+    const tail = (a,b) => [[top,edge.mag*scale], ...Array.from({length:11}, (_,i) =>
+      [top*(a+(b-a)*i/10),edge.mag*scale*(1-psSmoothstep(i/10))])];
+    amplitude.push({name:`${label} standard`, color, points:tail(1.05,1.25), dash:true, dots:false, opacity:.5, width:1.6});
+    if (edge.stable) {
+      extended = true;
+      amplitude.push({name:`${label} adaptive`, color, points:tail(1.25,1.65), dash:true, dots:false, width:2.5});
+    }
+  }
+  const spec = { xLabel:"motor speed [mm/s]", xUnit:"mm/s", height:250, xTipFmt:v => `${fmt(v,2)} mm/s` };
+  const max = Math.max(...amplitude.flatMap(s => s.points.map(p => p[0])), 1);
+  const common = {...spec,xDomain:[0,max*1.03],markers:top ? [{x:top,label:String(top)}] : []};
+  return { cuts, top, notes, extended, preview, bad,
+    plots:[{...common,series:amplitude, yLabel:"amplitude [µm]",unit:"µm",tipDigits:3},
+           {...common,series:phase, yLabel:"phase [°]",unit:"°",tipDigits:1,signed:true}] };
+}
+async function profilePng(model, title) {
+  const canvas = document.createElement("canvas"), c = canvas.getContext("2d");
+  canvas.width = 1800; canvas.height = 1400; c.scale(2,2);
+  c.fillStyle = css("--surface"); c.fillRect(0,0,900,700);
+  c.fillStyle = css("--ink"); c.font = "bold 18px sans-serif"; c.fillText(title,24,32,850);
+  c.font = "14px sans-serif";
+  for (const [i,t] of ["+ direction","− direction"].entries()) {
+    c.fillStyle = SERIES()[i]; c.fillText(t,24+116*i,60);
+  }
+  c.fillStyle = css("--ink-2");
+  c.fillText("Dots = accepted samples   ·   Solid = report table"+(model.preview ? "   ·   Dashed = fade preview" : ""),270,60);
+  c.fillText(model.top ? `H1 at ${model.top} mm/s    ${model.notes.join("     ")}${model.extended ? "    Faint = standard, bold = adaptive" : ""}` : "Unwrapped phase · table before runtime gain",24,86,850);
+  for (const [i,plot] of model.plots.entries()) {
+    if (!plot.series.some(s => s.points.length)) continue;
+    const svg = drawLines({...plot},852,278,"export").replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ')
+      .replace(/var\((--[\w-]+)\)/g, (_,key) => css(key))
+      .replace(/<text /g,`<text fill="${css("--ink-2")}" font-size="12" font-family="sans-serif" `);
+    const img = new Image();
+    img.src = "data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
+    await img.decode();
+    c.drawImage(img,24,104+i*290);
+  }
+  const a = document.createElement("a");
+  a.download = title.replace(/[^\w.-]+/g,"-")+".png";
+  a.href = canvas.toDataURL(); a.click();
+}
+function bindProfile(body, data, n) {
+  const box = body.querySelector("[data-profile]");
+  if (!box) return;
+  const hs = calHs(data,n).filter(Number.isInteger);
+  const selector = box.querySelector("[data-harmonic]"), limit = box.querySelector("[data-limit]");
+  selector.innerHTML = hs.map(h => `<option value="${h}">H${h}</option>`).join("");
+  function refresh() {
+    const h = Number(selector.value), model = profilePreview(data,n,h,Number(limit.value));
+    limit.parentElement.hidden = !model.top;
+    limit.innerHTML = model.cuts.map(v => `<option ${v === model.top ? "selected" : ""}>${v}</option>`).join("");
+    const slot = box.querySelector("[data-plots]");
+    const available = model.plots.some(p => p.series.some(s => s.points.length));
+    const save = box.querySelector("button");
+    save.disabled = !available;
+    const key = legend([{label:"+ direction",color:SERIES()[0]},{label:"− direction",color:SERIES()[1]}]);
+    slot.innerHTML = !available ? '<div class="empty">No accepted points for this harmonic</div>' :
+      key + `<div class="sub">Dots show accepted samples. Solid lines show the report table before speed gain. Phase is unwrapped.</div>` +
+      (model.top ? `<div class="small"><b>H1 scatter at ${model.top} mm/s</b> · ${esc(model.notes.join("  /  "))}</div>
+        <div class="sub">Last three planned speeds · 35% threshold. ${model.preview ? "Dashed lines preview the standard fade"+(model.extended ? " (faint) and adaptive H1 (bold)" : "")+". " : ""}Preview only. REFIT checks the motor and table limits.</div>` : "") +
+      (model.bad.length ? '<div class="warnbox">Some table points could not be displayed.</div>' : "") +
+      `<div class="grid2">${model.plots.map(chart).join("")}</div>`;
+    save.onclick = async () => {
+      try { await profilePng(model,`${n} · H${h} · ${data.session || "calibration"}${model.top ? ` · ${model.top} mm/s` : ""}`); }
+      catch (e) { slot.insertAdjacentHTML("beforeend",'<div class="errbox">Could not export the profile image.</div>'); }
+    };
+    drawAll();
+  }
+  selector.onchange = limit.onchange = refresh;
+  refresh();
+}
+
 function calTable(rep) {
   const rows = rep.slice().sort((a, b) => a.speed - b.speed || b.dir - a.dir || a.h - b.h);
   return `<table class="data"><tr><th>speed</th><th>dir</th><th>harm.</th><th>before µm</th><th>after µm</th><th>corrected</th><th>last probe µm</th></tr>${rows.map(r => `<tr><td>${r.speed}</td><td>${r.dir > 0 ? "+" : "−"}</td><td>H${r.h}</td><td>${fmt(r.disp_um)}</td><td>${fmt(r.ok ? r.resid_um : r.disp_um)}</td><td>${r.ok ? "yes" : `skipped${r.why ? ": " + esc(r.why) : ""}`}</td><td>${r.ok ? "" : fmt(r.resid_um)}</td></tr>`).join("")}</table>`;

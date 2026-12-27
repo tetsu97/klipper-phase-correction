@@ -1,4 +1,6 @@
-# Voron Switchwire · 0.18.0-beta.1
+# Voron Switchwire · 0.18.0-beta.2
+
+**Beta.2** adds a read-only [H1 preview and optional file comparison](docs/calibration.md#experimental-h1-fade). The steps below use the original fade. Please run them first. The ZIP instructions skip the optional web panel.
 
 **Experimental, tested offline.** The first hardware trials should be cold, supervised and on an empty printer. Please start with XZ. The simulated sensor results do not predict print quality.
 
@@ -14,8 +16,8 @@ These steps are for a fresh installation. Back up your configuration and existin
 
 ```sh
 cd ~
-unzip klipper-phase-correction-0.18.0-beta.1-switchwire.zip
-cd klipper-phase-correction-0.18.0-beta.1-switchwire
+unzip klipper-phase-correction-0.18.0-beta.2-switchwire.zip
+cd klipper-phase-correction-0.18.0-beta.2-switchwire
 bash install.sh --no-moonraker --no-panel --no-matplotlib
 ```
 

@@ -190,3 +190,38 @@ async function test() {
 }
 test().catch(e => { console.error(e); process.exitCode = 1; });
 """
+
+
+@unittest.skipUnless(NODE, "requires Node")
+class ProfilePreview(unittest.TestCase):
+    def test_direction_stability_and_cutoff(self):
+        html = HTML.read_text(encoding="utf-8")
+        code = html[html.index("function profileEdge("):
+                    html.index("async function profilePng(")]
+        code += html[html.index("function psSmoothstep("):
+                     html.index("function psLookup(")]
+        subprocess.run([NODE, "-"], input=code + r"""
+const assert = require("assert").strict, SERIES = () => ["a","b"];
+const hiwPoints = p => p || [];
+const speeds = [60,80,90,100,150];
+const report = speeds.flatMap(speed => [1,-1].map(dir => ({
+  speed,dir,h:1,ok:!(speed === 80 && dir < 0),
+  c:[speed === 90 || speed === 150 ? -.01 : .01, 0]
+})));
+const st = {speeds, gap_points:[90], report, period_mm:.8,
+  members:["x"],fingerprint:{},tables:{"1-pos":[[60,.01,0],[100,.01,0]]}};
+const data = {steppers:{x:st},axes:"along",model:"table"};
+const m = profilePreview(data,"x",1,100);
+assert.deepEqual(m.cuts,[100,150]);
+assert.equal(m.extended,true);
+assert.match(m.notes[0],/stable/);
+assert.match(m.notes[1],/three accepted/);
+const lines = m.plots[0].series.filter(s => s.dash);
+assert.equal(lines.length,2);
+assert.deepEqual(lines[0].points.slice(-1)[0],[125,0]);
+assert.deepEqual(lines[1].points.slice(-1)[0],[165,0]);
+assert.equal(profilePreview(data,"x",1,150).extended,false);
+assert.equal(profilePreview(data,"x",2,100).preview,false);
+st.members.push("x1");
+assert.equal(profilePreview(data,"x",1,100).preview,false);
+""", text=True, check=True)

@@ -1082,7 +1082,7 @@ across and in Z, their ratios and warnings).
 | `PHASE_CORRECTION_LOAD [FILE=]` | Load a profile (default: the configured `profile`). A relative `FILE=` is looked up in the results directory. The whole file is checked first; on any error (also a report or another JSON file) the previous tables stay. Motors that are not in the file keep their current tables (refused when one of them was calibrated together with a motor in the file, `JOINT=1`: `CLEAR` first). `SAVE` afterwards writes everything to the configured profile. |
 | `PHASE_CORRECTION_CLEAR [STEPPER=]` | Clear tables in memory. The saved profile comes back at the next restart; follow with `SAVE` to make it permanent. |
 | `PHASE_CORRECTION_SETTINGS [<OPTION>=<value>] [<OPTION>=default] [RESET=1]` | Show or change the measurement settings that the web panel's Settings tab edits (see [configuration](configuration.md#settings-from-the-web-panel)). Option names as in `printer.cfg`, e.g. `CALIBRATION_MAX_SPEED=200`, `CALIBRATION_SPEEDS=20,40,80`, `CALIBRATION_CENTER=auto`, `ACCEL_CHIP="adxl345 toolhead"`; `=default` goes back to `printer.cfg`. Refused while a measurement runs. |
-| `PHASE_CORRECTION_REFIT REPORT= [MODEL=static] [STEPPER=] [OUT=]` | Rebuild the tables from a saved `calibration-*.json` with another model, without moving the printer. Reports of another format (`schema`) are refused. Without `OUT=` the result is applied (then `SAVE`; refused while printing); with `OUT=name.json` it is written as a separate profile in the results directory, e.g. for a `VERIFY ARMS=` comparison (a plain file name; it may not replace the profile, `settings.json` or a report). |
+| `PHASE_CORRECTION_REFIT REPORT= [MODEL=static] [STEPPER=] [OUT=] [MAX_MOTOR_SPEED=] [EXTRAPOLATION=off]` | Rebuild the tables from a saved `calibration-*.json` with another model, without moving the printer. Reports of another format (`schema`) are refused. Without `OUT=` the result is applied (then `SAVE`; refused while printing); with `OUT=name.json` it is written as a separate profile in the results directory, e.g. for a `VERIFY ARMS=` comparison (a plain file name; it may not replace the profile, `settings.json` or a report). |
 
 ENABLE, DISABLE, LOAD, CLEAR, `STATUS MSCNT=1`, REFIT without `OUT=` and the
 measurements are refused while a print is running or paused, because each of
@@ -1093,6 +1093,63 @@ print.
 
 The status is in Moonraker as the `phase_correction` object; see
 [status.md](status.md).
+
+### Experimental H1 fade
+
+The default calibration, speed limits and runtime fade stay unchanged.
+Use this experiment to compare a shorter table against the full measurement.
+A full calibration across the intended speed range is still preferred.
+
+In **Calibration → Correction by speed**, select a motor and a harmonic.
+The dots are accepted measurements. The solid curves show the report's
+table before speed gain. Phase is unwrapped in degrees. For eligible table
+reports, choose a last training speed under **Preview from** to overlay
+the standard and experimental H1 fades. The full table remains visible
+so you can compare the prediction to higher measured speeds. The preview
+does not send commands. **Export PNG** saves both plots locally.
+
+Check that STATUS reports 0.18.0-beta.2 or newer before running these
+commands. Older releases can silently ignore the new parameters.
+The example assumes a single-motor-per-belt CoreXY printer with
+a full profile loaded from the same report. Replace the report filename,
+choose unused output names and use speeds appropriate for the printer.
+The first two commands only write files. VERIFY moves the printer, so
+home it, clear the bed and supervise it. **Keep the Switchwire test
+speeds from [the CoreXZ guide](../SWITCHWIRE.md)** on a Switchwire.
+
+```text
+PHASE_CORRECTION_REFIT REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table MAX_MOTOR_SPEED=150 OUT=base150.json
+PHASE_CORRECTION_REFIT REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table MAX_MOTOR_SPEED=150 EXTRAPOLATION=adaptive OUT=h1150.json
+PHASE_CORRECTION_VERIFY ARMS=off,on,file:base150.json,file:h1150.json SPEEDS=150,180,200,220,240,260 REPEATS=3
+```
+
+* `MAX_MOTOR_SPEED` selects planned **motor** speeds up to that value.
+  It never raises a motion limit. Both experiments exclude automatically
+  inserted gap points. Without a cap, adaptive REFIT uses the entire
+  original plan. Use `STEPPER=` on all three commands to select one motor.
+* Use a fresh `AXES=along` report with explicit single-motor membership,
+  driver fingerprint and all configured harmonics. WARM, MERGE, SPLIT,
+  JOINT, kept results, shared motor rows and custom fade settings are
+  unsupported. Both experimental parameters require `MODEL=table OUT=`
+  when a cap or adaptive fade is requested. Ordinary REFIT is unchanged.
+* For each direction independently, all three final planned H1 points
+  must be accepted. For each of those three complex coefficients,
+  `abs(c - c_last) / abs(c_last)` must be at most 0.35. A zero final
+  value or a failed check leaves the standard fade in place. The threshold
+  is experimental. A stable tail does not guarantee improvement.
+* With a final point at 150 mm/s, the default fade runs from 157.5 to
+  187.5 mm/s. Adaptive H1 holds the final coefficient to 187.5 mm/s and
+  reaches zero at 247.5 mm/s. The factors are 1.25 and 1.65. The helper
+  normally fades the entire motor together. To keep the other harmonics
+  and directions on the standard envelope, an extended motor encodes
+  each nonzero tail as 11 extra table points. Piecewise linear sampling
+  approximates the smooth fade within 0.7% of the endpoint amplitude.
+  REFIT refuses tables exceeding 32 points or the motion correction limits.
+* Compare the two file arms above the cap at each speed, including
+  broadband displacement. Check the full profile and the OFF reference
+  too. Watch for increases in individual directions. Use the generated
+  files only as VERIFY arms. They carry no calibration source for
+  WARM or MERGE. VERIFY restores the original tables after the run.
 
 ## When to recalibrate
 

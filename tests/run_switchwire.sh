@@ -85,5 +85,29 @@ G
             grep -q 'centre Z125.0, allowed Z10.0..240.0' "$log"
         fi
     fi
+    if [ "$run" = default ]; then
+        # A second process can address the first run's timestamped report.
+        # The trial must be file-only and leave the saved profile alone.
+        cp "$run/profile.json" saved.json
+        cal=$(basename "$run"/calibration-*.json)
+        cat > sim.gcode <<G
+SET_KINEMATIC_POSITION X=125 Y=125 Z=100
+PHASE_CORRECTION_REF STEPPER=stepper_x MSCNT=100
+PHASE_CORRECTION_REF STEPPER=stepper_z MSCNT=100
+PHASE_CORRECTION_REFIT REPORT=$cal MODEL=table MAX_MOTOR_SPEED=100 OUT=base.json
+PHASE_CORRECTION_REFIT REPORT=$cal MODEL=table MAX_MOTOR_SPEED=100 EXTRAPOLATION=adaptive OUT=adaptive.json
+PHASE_CORRECTION_VERIFY $opts REPEATS=3 ARMS=off,on,file:base.json,file:adaptive.json
+M400
+G
+        "$PY" klippy/klippy.py sim.cfg -i sim.gcode -o /dev/null -d "$T/h723.dict" \
+            -l "$run/refit.log" > "$run/refit-console.log" 2>&1 || {
+            tail -25 "$run/refit.log"
+            exit 1
+        }
+        cmp saved.json "$run/profile.json"
+        grep -q '"extrapolation": "adaptive"' "$run/adaptive.json"
+        grep -q 'file:adaptive.json' "$run"/verify-*.json
+        echo "REFIT and four-arm comparison passed"
+    fi
     echo "$run passed"
 done

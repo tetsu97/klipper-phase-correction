@@ -23,8 +23,9 @@ import logging
 import os
 import time
 
-from . import (accel, core, corexz, diagnostics, groups, linkguard, models,
-               panel_status, plots, profiles, prompt, settings, tables)
+from . import (accel, core, corexz, diagnostics, extrapolate, groups, linkguard,
+               models, panel_status, plots, profiles, prompt, settings,
+               tables)
 from .actuators import capabilities
 from .plain import plain
 from .webhook import safe_webhook
@@ -33,7 +34,7 @@ from .stepper import (MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper,
                       merge_motor_notes)
 from .links import trouble
 
-VERSION = "0.18.0-beta.1"
+VERSION = "0.18.0-beta.2"
 
 
 # a profile that does not match the drivers at startup is checked again
@@ -2612,9 +2613,38 @@ class PhaseCorrection:
         why = self.joint_write(names)
         if why:
             raise gcmd.error("refit: %s" % why)
+        mode = gcmd.get("EXTRAPOLATION", "off").lower()
+        if mode not in ("off", "adaptive"):
+            raise gcmd.error("EXTRAPOLATION must be off or adaptive")
+        cutoff = None
+        if gcmd.get("MAX_MOTOR_SPEED", None) is not None:
+            cutoff = settings.finite_param(gcmd, "MAX_MOTOR_SPEED", None,
+                                           above=0.)
+        extra = {"refit": os.path.basename(path)}
+        experiment = mode == "adaptive" or cutoff is not None
+        if experiment:
+            if model != "table" or not outfile:
+                raise gcmd.error(
+                    "speed experiments require MODEL=table and OUT=")
+            if self.fade_start is not None:
+                raise gcmd.error("speed experiments require the default fade")
+            # Even with groups: none, a shared belt is outside this test.
+            for n in names:
+                if (len(self.group_of(n)) != 1 or n not in self.kin_rows
+                        or any(groups.same_row(self.kin_rows[n], row)
+                               for m, row in self.kin_rows.items() if m != n)):
+                    raise gcmd.error("%s: need an independent motor" % n)
+            dest = os.path.join(self.results_dir, outfile.strip())
+            if os.path.realpath(dest) == os.path.realpath(path):
+                raise gcmd.error("OUT= would overwrite REPORT=")
+            extra.update(extrapolation=mode, max_motor_speed=cutoff)
         try:
-            res, notes = tables.refit(self.store, profiles.read(path), model,
-                                      names)
+            report = profiles.read(path)
+            if experiment:
+                res, notes = extrapolate.refit(
+                    self.store, report, names, cutoff, mode == "adaptive")
+            else:
+                res, notes = tables.refit(self.store, report, model, names)
         except ProfileError as e:
             raise gcmd.error("refit: %s" % e)
         lines = []
@@ -2630,7 +2660,7 @@ class PhaseCorrection:
                 list(res), self.harmonics,
                 {n: t for n, (t, _) in res.items()},
                 {n: p for n, (_, p) in res.items()},
-                {"refit": os.path.basename(path)}, self._override_sets())
+                extra, self._override_sets())
             try:
                 profiles.write_atomic(outfile, data)
             except ProfileError as e:

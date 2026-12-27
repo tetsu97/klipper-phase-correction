@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.0-beta.2 (2026-12-28)
+
+* Compare [adaptive H1 fade](docs/calibration.md#experimental-h1-fade)
+  with the default fade via REFIT OUT= and VERIFY file arms. The optional
+  cap limits the training data. Each direction needs three stable points.
+  Existing profiles, normal calibration and CoreXZ travel limits are unchanged.
+* The calibration panel plots amplitude and unwrapped phase by motor speed
+  and direction. Preview the H1 stability check and export a PNG.
+* Exercise both file arms in the Klipper and Kalico Switchwire simulations.
+  Real CoreXZ measurements are still needed.
+
 ## 0.18.0-beta.1 (2026-12-27)
 
 * [Voron Switchwire](SWITCHWIRE.md) beta for standard CoreXZ. Isolated

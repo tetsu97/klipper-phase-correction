@@ -1838,6 +1838,7 @@ function viewCalibration(data, n) {
     h += `<div class="card" data-profile><div class="row"><h3>Correction by speed</h3>
       <label>Harmonic <select data-harmonic></select></label>
       <label hidden>Preview from <select data-limit></select> mm/s</label>
+      <label hidden>H1 fade <select data-envelope><option value="adaptive">Adaptive</option><option value="long">Long</option></select></label>
       <button class="btn" style="margin-left:auto">Export PNG</button></div><div data-plots></div></div>`;
   let open = false;
   try { open = localStorage.getItem("ps-cal-detail") === "1"; } catch (e) {}
@@ -1881,11 +1882,11 @@ function viewCalibration(data, n) {
 }
 // Correction profile inspector. Only the table and accepted measurements
 // come from the report. The optional upper tail is a read-only preview.
-function profileEdge(rows, plan, dir) {
+function profileEdge(rows, plan, dir, h = 1) {
   if (plan.length < 3) return null;
   const samples = [];
   for (const v of plan.slice(-3)) {
-    const found = rows.filter(r => r.h === 1 && r.dir === dir && r.speed === v && !r.gap);
+    const found = rows.filter(r => r.h === h && r.dir === dir && r.speed === v && !r.gap);
     if (found.length !== 1 || !found[0].ok) return null;
     const c = found[0].c;
     if (!Array.isArray(c) || c.length !== 2 || !c.every(Number.isFinite)) return null;
@@ -1894,14 +1895,17 @@ function profileEdge(rows, plan, dir) {
   const [x,y] = samples[2], mag = Math.hypot(x,y);
   if (!mag) return null;
   const score = Math.max(...samples.map(([a,b]) => Math.hypot(a-x,b-y))) / mag;
-  return { score, mag, stable: score <= .35 && mag >= .000005 };
+  return { score, mag, stable: score <= (h === 2 ? .25 : .35) && mag >= .000005 };
 }
-function profilePreview(data, n, h, cap) {
+function profilePreview(data, n, h, cap, fade = "adaptive") {
+  const name = h === 2 ? "short H2" : fade === "long" ? "long H1" : "adaptive H1";
+  const envelope = h === 2 ? [1.12,1.45] : fade === "long" ? [1.5,2] : [1.25,1.65];
   const st = data.steppers[n], colors = SERIES(), amplitude = [], phase = [], notes = [];
   const scale = 1000 * st.period_mm / (2 * Math.PI);
   const measured = st.report || [], bad = [];
   const plan = (st.speeds || []).filter(v => Number.isFinite(v) && !(st.gap_points || []).includes(v)).sort((a,b) => a-b);
-  const cuts = h === 1 && st.members?.length === 1 && st.members[0] === n && st.fingerprint &&
+  const cuts = (h === 1 || h === 2) && measured.some(r => r.h === h) &&
+    st.members?.length === 1 && st.members[0] === n && st.fingerprint &&
     !st.split && !st.kept && !st.merged && !data.warm && data.axes === "along" && data.model === "table" &&
     !measured.some(r => r.carried || r.warm || r.split) ? plan.slice(2) : [];
   const top = cuts.includes(cap) ? cap : cuts[cuts.length-1];
@@ -1926,7 +1930,7 @@ function profilePreview(data, n, h, cap) {
     }
     phase.push({...dots, points:angles});
     if (!top) continue;
-    const edge = profileEdge(measured, plan.filter(v => v <= top), dir);
+    const edge = profileEdge(measured, plan.filter(v => v <= top), dir, h);
     notes.push(`${label} ${edge ? (100*edge.score).toFixed(1)+"% · "+(edge.stable ? "stable" : "standard fade") : "needs three accepted points"}`);
     if (!edge) continue;
     preview = true;
@@ -1935,13 +1939,14 @@ function profilePreview(data, n, h, cap) {
     amplitude.push({name:`${label} standard`, color, points:tail(1.05,1.25), dash:true, dots:false, opacity:.5, width:1.6});
     if (edge.stable) {
       extended = true;
-      amplitude.push({name:`${label} adaptive`, color, points:tail(1.25,1.65), dash:true, dots:false, width:2.5});
+      amplitude.push({name:`${label} ${name}`, color, points:tail(...envelope), dash:true, dots:false, width:2.5});
     }
   }
   const spec = { xLabel:"motor speed [mm/s]", xUnit:"mm/s", height:250, xTipFmt:v => `${fmt(v,2)} mm/s` };
   const max = Math.max(...amplitude.flatMap(s => s.points.map(p => p[0])), 1);
   const common = {...spec,xDomain:[0,max*1.03],markers:top ? [{x:top,label:String(top)}] : []};
-  return { cuts, top, notes, extended, preview, bad,
+  const boundaries = Array.isArray(st.protected_speeds) ? st.protected_speeds.filter(Number.isFinite) : [];
+  return { cuts, top, notes, extended, preview, bad, name, h, boundaries,
     plots:[{...common,series:amplitude, yLabel:"amplitude [µm]",unit:"µm",tipDigits:3},
            {...common,series:phase, yLabel:"phase [°]",unit:"°",tipDigits:1,signed:true}] };
 }
@@ -1956,7 +1961,7 @@ async function profilePng(model, title) {
   }
   c.fillStyle = css("--ink-2");
   c.fillText("Dots = accepted samples   ·   Solid = report table"+(model.preview ? "   ·   Dashed = fade preview" : ""),270,60);
-  c.fillText(model.top ? `H1 at ${model.top} mm/s    ${model.notes.join("     ")}${model.extended ? "    Faint = standard, bold = adaptive" : ""}` : "Unwrapped phase · table before runtime gain",24,86,850);
+  c.fillText(model.top ? `H${model.h} at ${model.top} mm/s    ${model.notes.join("     ")}${model.extended ? "    Faint = standard, bold = "+model.name : ""}` : "Unwrapped phase · table before runtime gain",24,86,850);
   for (const [i,plot] of model.plots.entries()) {
     if (!plot.series.some(s => s.points.length)) continue;
     const svg = drawLines({...plot},852,278,"export").replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ')
@@ -1976,9 +1981,11 @@ function bindProfile(body, data, n) {
   if (!box) return;
   const hs = calHs(data,n).filter(Number.isInteger);
   const selector = box.querySelector("[data-harmonic]"), limit = box.querySelector("[data-limit]");
+  const fade = box.querySelector("[data-envelope]");
   selector.innerHTML = hs.map(h => `<option value="${h}">H${h}</option>`).join("");
   function refresh() {
-    const h = Number(selector.value), model = profilePreview(data,n,h,Number(limit.value));
+    const h = Number(selector.value), model = profilePreview(data,n,h,Number(limit.value),fade.value);
+    fade.parentElement.hidden = !model.top || h !== 1;
     limit.parentElement.hidden = !model.top;
     limit.innerHTML = model.cuts.map(v => `<option ${v === model.top ? "selected" : ""}>${v}</option>`).join("");
     const slot = box.querySelector("[data-plots]");
@@ -1988,17 +1995,19 @@ function bindProfile(body, data, n) {
     const key = legend([{label:"+ direction",color:SERIES()[0]},{label:"− direction",color:SERIES()[1]}]);
     slot.innerHTML = !available ? '<div class="empty">No accepted points for this harmonic</div>' :
       key + `<div class="sub">Dots show accepted samples. Solid lines show the report table before speed gain. Phase is unwrapped.</div>` +
-      (model.top ? `<div class="small"><b>H1 scatter at ${model.top} mm/s</b> · ${esc(model.notes.join("  /  "))}</div>
-        <div class="sub">Last three planned speeds · 35% threshold. ${model.preview ? "Dashed lines preview the standard fade"+(model.extended ? " (faint) and adaptive H1 (bold)" : "")+". " : ""}Preview only. REFIT checks the motor and table limits.</div>` : "") +
+      (model.top ? `<div class="small"><b>H${h} scatter at ${model.top} mm/s</b> · ${esc(model.notes.join("  /  "))}</div>
+        <div class="sub">Last three planned speeds · ${h === 2 ? 25 : 35}% threshold. ${model.preview ? "Dashed lines preview the standard fade"+(model.extended ? " (faint) and "+model.name+" (bold)" : "")+". " : ""}Preview only. REFIT checks the motor and table limits.</div>` : "") +
+      (model.boundaries.length ? `<div class="small"><b>Retain when replanning this motor</b> · ${model.boundaries.join(", ")} mm/s
+        <div class="sub">Plan endpoints and transitions between accepted and missing or rejected points across all harmonics. Other speeds may still matter.</div></div>` : "") +
       (model.bad.length ? '<div class="warnbox">Some table points could not be displayed.</div>' : "") +
       `<div class="grid2">${model.plots.map(chart).join("")}</div>`;
     save.onclick = async () => {
-      try { await profilePng(model,`${n} · H${h} · ${data.session || "calibration"}${model.top ? ` · ${model.top} mm/s` : ""}`); }
+      try { await profilePng(model,`${n} · H${h} · ${data.session || "calibration"}${model.top ? ` · ${model.name} · ${model.top} mm/s` : ""}`); }
       catch (e) { slot.insertAdjacentHTML("beforeend",'<div class="errbox">Could not export the profile image.</div>'); }
     };
     drawAll();
   }
-  selector.onchange = limit.onchange = refresh;
+  selector.onchange = limit.onchange = fade.onchange = refresh;
   refresh();
 }
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.0-beta.3 (2026-12-28)
+
+* Optional REFIT file experiments for long H1, short H2 and both together.
+  Check each harmonic and direction independently. The default fade and
+  `EXTRAPOLATION=adaptive` remain unchanged. No recalibration required.
+* Preview H1 and H2 in the panel. New individual calibration reports mark
+  speeds to keep when planning a shorter calibration.
+* Add [offline replay and speed-plan tools](tools/phase_bench/README.md)
+  and compare five arms in the Klipper and Kalico CoreXZ simulations.
+  Physical CoreXZ validation is still pending.
+
 ## 0.18.0-beta.2 (2026-12-28)
 
 * Compare [adaptive H1 fade](docs/calibration.md#experimental-h1-fade)

@@ -1108,7 +1108,7 @@ the standard and experimental H1 fades. The full table remains visible
 so you can compare the prediction to higher measured speeds. The preview
 does not send commands. **Export PNG** saves both plots locally.
 
-Check that STATUS reports 0.18.0-beta.2 or newer before running these
+Check that STATUS reports 0.18.0-beta.3 or newer before running these
 commands. Older releases can silently ignore the new parameters.
 The example assumes a single-motor-per-belt CoreXY printer with
 a full profile loaded from the same report. Replace the report filename,
@@ -1125,13 +1125,13 @@ PHASE_CORRECTION_VERIFY ARMS=off,on,file:base150.json,file:h1150.json SPEEDS=150
 
 * `MAX_MOTOR_SPEED` selects planned **motor** speeds up to that value.
   It never raises a motion limit. Both experiments exclude automatically
-  inserted gap points. Without a cap, adaptive REFIT uses the entire
+  inserted gap points. Without a cap, experimental REFIT uses the entire
   original plan. Use `STEPPER=` on all three commands to select one motor.
 * Use a fresh `AXES=along` report with explicit single-motor membership,
   driver fingerprint and all configured harmonics. WARM, MERGE, SPLIT,
   JOINT, kept results, shared motor rows and custom fade settings are
   unsupported. Both experimental parameters require `MODEL=table OUT=`
-  when a cap or adaptive fade is requested. Ordinary REFIT is unchanged.
+  when a cap or any extension is requested. Ordinary REFIT is unchanged.
 * For each direction independently, all three final planned H1 points
   must be accepted. For each of those three complex coefficients,
   `abs(c - c_last) / abs(c_last)` must be at most 0.35. A zero final
@@ -1150,6 +1150,56 @@ PHASE_CORRECTION_VERIFY ARMS=off,on,file:base150.json,file:h1150.json SPEEDS=150
   too. Watch for increases in individual directions. Use the generated
   files only as VERIFY arms. They carry no calibration source for
   WARM or MERGE. VERIFY restores the original tables after the run.
+
+#### H1 and H2 options in beta.3
+
+The `EXTRAPOLATION` setting applies only to the REFIT command that creates
+the file. The table shows the fade start and end as multiples of the
+last planned motor speed used by the fit. Standard fade is 1.05–1.25
+times the highest table speed. A table can also reach zero earlier.
+
+| EXTRAPOLATION | H1 | H2 |
+|---|---|---|
+| `off` (default) | Standard | Standard |
+| `adaptive` (beta.2) | 1.25–1.65 | Standard |
+| `long` | 1.50–2.00 | Standard |
+| `h2` | Standard | 1.12–1.45 |
+| `adaptive_h2` | 1.25–1.65 | 1.12–1.45 |
+| `long_h2` | 1.50–2.00 | 1.12–1.45 |
+
+Each harmonic and direction qualifies independently. H2 uses the same
+three-point rule as H1, with a tighter 25% scatter limit. An unstable
+direction, failed point, missing table or zero endpoint prevents that
+extension. H4 and H8 keep the standard envelope. The panel previews one
+harmonic at a time. Choose **Long** on H1 and inspect H2 separately to
+preview the two parts of `long_h2`. A table with too many points for the
+additional knots cannot be exported.
+
+Example comparison on an independent CoreXY motor pair with a known
+full-range calibration. With the fit capped at 100 mm/s, H1 and H2
+extensions overlap between 125 and 145 mm/s. Only use these trial speeds
+where the printer supports them. Follow the [Switchwire guide](../SWITCHWIRE.md)
+for CoreXZ and leave the machine limits unchanged.
+
+```text
+PHASE_CORRECTION_REFIT REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table MAX_MOTOR_SPEED=100 EXTRAPOLATION=adaptive OUT=ref.json
+PHASE_CORRECTION_REFIT REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table MAX_MOTOR_SPEED=100 EXTRAPOLATION=long OUT=long.json
+PHASE_CORRECTION_REFIT REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table MAX_MOTOR_SPEED=100 EXTRAPOLATION=adaptive_h2 OUT=short-h2.json
+PHASE_CORRECTION_REFIT REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table MAX_MOTOR_SPEED=100 EXTRAPOLATION=long_h2 OUT=both.json
+PHASE_CORRECTION_VERIFY ARMS=file:ref.json,file:long.json,file:short-h2.json,file:both.json SPEEDS=130,135,140 REPEATS=3
+```
+
+#### Retaining critical calibration speeds
+
+New single-motor reports include `protected_speeds` in each eligible
+stepper entry. **Correction by speed** lists these speeds for the motor.
+Keep both sides of each change between an accepted and a rejected or
+missing measurement, for every harmonic in both directions. Keep the
+ends of the plan too. Dropping the last accepted speed can cause a
+harmonic to fade to zero prematurely. The list is advisory. It never
+changes CALIBRATE or increases the speed cap. The optional
+[offline audit](../tools/phase_bench/README.md) restores missing boundaries
+in a proposed subset. Retaining them alone cannot guarantee a good fit.
 
 ## When to recalibrate
 

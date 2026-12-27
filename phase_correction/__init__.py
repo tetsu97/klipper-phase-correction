@@ -34,7 +34,7 @@ from .stepper import (MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper,
                       merge_motor_notes)
 from .links import trouble
 
-VERSION = "0.18.0-beta.2"
+VERSION = "0.18.0-beta.3"
 
 
 # a profile that does not match the drivers at startup is checked again
@@ -2614,14 +2614,15 @@ class PhaseCorrection:
         if why:
             raise gcmd.error("refit: %s" % why)
         mode = gcmd.get("EXTRAPOLATION", "off").lower()
-        if mode not in ("off", "adaptive"):
-            raise gcmd.error("EXTRAPOLATION must be off or adaptive")
+        if mode not in extrapolate.MODES:
+            raise gcmd.error("EXTRAPOLATION must be one of %s"
+                             % ", ".join(extrapolate.MODES))
         cutoff = None
         if gcmd.get("MAX_MOTOR_SPEED", None) is not None:
             cutoff = settings.finite_param(gcmd, "MAX_MOTOR_SPEED", None,
                                            above=0.)
         extra = {"refit": os.path.basename(path)}
-        experiment = mode == "adaptive" or cutoff is not None
+        experiment = mode != "off" or cutoff is not None
         if experiment:
             if model != "table" or not outfile:
                 raise gcmd.error(
@@ -2642,7 +2643,7 @@ class PhaseCorrection:
             report = profiles.read(path)
             if experiment:
                 res, notes = extrapolate.refit(
-                    self.store, report, names, cutoff, mode == "adaptive")
+                    self.store, report, names, cutoff, mode)
             else:
                 res, notes = tables.refit(self.store, report, model, names)
         except ProfileError as e:

@@ -99,3 +99,36 @@ class Replay(unittest.TestCase):
                     dict(results=dict(case=dict(long=.2)))):
             with self.assertRaises(ValueError):
                 regress.compare(baseline, dict(baseline, **bad))
+
+    def test_previous_plan_boundaries(self):
+        from phase_bench import protect
+        # A dropped H4 endpoint at 64 mm/s must be restored, even if a
+        # higher harmonic is still measurable and the other direction passes.
+        plan = [10., 30., 40., 52., 64., 80., 100.]
+        rows = [dict(speed=v, dir=d, h=h, ok=not
+                     (d == -1 and h == 4 and v > 64))
+                for v in plan for d in (-1, 1) for h in (1, 4, 8)]
+        r = dict(rows=rows, plan=plan, hs=[1, 4, 8])
+        audit = protect.protect(r, [10., 40., 52., 100.])
+        self.assertEqual(audit["restored"], [64., 80.])
+        self.assertIn(64., audit["speeds"])
+        with self.assertRaises(ValueError):
+            protect.protect(r, [10., 300.])
+        with self.assertRaises(ValueError):
+            protect.protect(r, [])
+        # An isolated result needs both of its rejected neighbours.
+        for row in rows:
+            if row["h"] == 4 and row["dir"] == -1:
+                row["ok"] = row["speed"] == 40
+        self.assertEqual(protect.protect(r, [10., 100.])["restored"],
+                         [30., 40., 52.])
+
+    def test_extended_replay_is_additive(self):
+        standard = list(bench.replay(self.motor))
+        extended = list(bench.replay(self.motor, True))
+        self.assertEqual(len(standard), len(extended))
+        for ordinary, new in zip(standard, extended):
+            for mode in ("combined", "h2"):
+                self.assertIn(mode, new["values"])
+                del new["values"][mode]
+            self.assertEqual(ordinary, new)

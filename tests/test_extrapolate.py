@@ -27,7 +27,8 @@ class Experiment(unittest.TestCase):
         self.store = tables.TableStore([X], [1, 2])
 
     def build(self, data, cap=100, adaptive=True):
-        result, _ = ex.refit(self.store, data, [X], cap, adaptive)
+        result, _ = ex.refit(self.store, data, [X], cap,
+                             "adaptive" if adaptive else "off")
         tabs, prov = result[X]
         self.assertIsNone(prov["source"])
         return tabs
@@ -152,3 +153,43 @@ class Experiment(unittest.TestCase):
             saved = profiles.read(pc.resolve_file("trial.json"))
             self.assertEqual(saved["steppers"][X]["source"], "original")
             self.assertNotIn("extrapolation", saved)
+
+    def test_beta3_modes_and_no_cross_talk(self):
+        def build(mode, data):
+            return ex.refit(self.store, data, [X], 100, mode)[0][X][0]
+        data = report()
+        for mode, expected in (("adaptive", (165., 125.)),
+                               ("long", (200., 125.)),
+                               ("h2", (125., 145.)),
+                               ("adaptive_h2", (165., 145.)),
+                               ("long_h2", (200., 145.))):
+            tabs = build(mode, data)
+            for d in (0, 1):
+                for h, stop in enumerate(expected, 1):
+                    self.assertAlmostEqual(tabs[d][h][-1][0], stop)
+                    self.assertEqual(tabs[d][h][-1][1], 0.)
+                    self.assertEqual(tabs[d][h][:3],
+                                     build("off", data)[d][h][:3])
+        # Only H2 positive exceeds the tighter 25 percent threshold.
+        for r in data["steppers"][X]["report"]:
+            if r["speed"] == 80 and r["dir"] == 1:
+                r["c"][0] *= 1.30
+        mixed = build("long_h2", data)
+        self.assertEqual(mixed[1][2][-1][0], 125.)
+        self.assertEqual(mixed[1][1][-1][0], 200.)
+        self.assertAlmostEqual(mixed[0][2][-1][0], 145.)
+        for r in data["steppers"][X]["report"]:
+            if r["h"] == 1 and r["speed"] == 80:
+                r["ok"] = False
+        self.assertEqual(build("long_h2", data), build("h2", data))
+        with self.assertRaises(profiles.ProfileError):
+            build("unbounded", data)
+
+    def test_h2_cannot_extend_past_failed_point(self):
+        for v in (60, 80, 100):
+            data = report()
+            for r in data["steppers"][X]["report"]:
+                if r["h"] == 2 and r["speed"] == v:
+                    r["ok"] = False
+            t = ex.refit(self.store, data, [X], 100, "long_h2")[0]
+            self.assertEqual(t, ex.refit(self.store, data, [X], 100, "long")[0])

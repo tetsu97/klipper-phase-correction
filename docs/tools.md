@@ -110,6 +110,12 @@ did no better than always checking 40 and 180 mm/s. Use any suggestions
 in a separate diagnostic comparison. The script
 does not change the standard VERIFY plan or communicate with the printer.
 
+## Offline regression checks
+
+See the [phase correction benchmark](../tools/phase_bench/README.md)
+for held-out speed tests, previous-plan checks and regression comparisons.
+The tools run locally without moving the printer.
+
 ## Diagnostic run
 
 Example (all on one printer, ~1 h, empty bed):

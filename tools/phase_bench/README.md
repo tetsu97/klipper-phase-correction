@@ -93,3 +93,26 @@ A changed revision needs its own review. For a synthetic smoke test, run
 - These proxies cannot estimate motion outside the measured data, Z errors,
   broadband vibration, filament behaviour or print quality. Use independent
   physical measurements before considering a runtime change.
+
+## Beta.3 checks
+
+Run `bench.py tails` with `--extended` to include `combined` (long H1 and
+short H2) and `h2` (short H2 only). The original nine arms stay in the
+default regression run, so a baseline recorded before beta.3 remains
+comparable. Standard, beta2, long, h12 and the two new arms use the plugin
+REFIT implementation. The other four options are offline hypotheses.
+
+Audit a proposed subset of the speeds of an existing calibration on a host
+with the checkout. Use the actual report filename and measured speeds.
+
+```sh
+python3 tools/phase_bench/protect.py calibration-YYYYMMDD-HHMMSS.json --speeds 10,20,40,80,100
+```
+
+The audit returns a separate list for each motor. It restores endpoints
+and transitions between accepted and missing or rejected measurements
+even when this exceeds the requested count. A single shared plan needs
+to retain the requirements of every motor. The command only reads files.
+Use complete independent reports without gap probes. This retrospective
+audit sees the original measurements. It is separate from the blind grid
+benchmark and cannot predict boundaries on a new printer.

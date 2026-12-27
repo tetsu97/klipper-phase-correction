@@ -18,7 +18,7 @@ MODES = ("standard", "beta2", "adaptive", "phase", "amplitude",
 CAPS = (60, 80, 100, 120, 150, 200)
 
 
-def clipped(record, speeds, adaptive=False):
+def clipped(record, speeds, mode="off"):
     """Call the actual REFIT implementation on the selected rows only."""
     hs = record["hs"]
     fp = {"wavetable": "default" if record["stock"] else "custom"}
@@ -28,27 +28,23 @@ def clipped(record, speeds, adaptive=False):
     rep = dict(schema=3, type="calibration", axes="along", harmonics=hs,
                steppers={"m": st})
     store = tables.TableStore(["m"], hs)
-    return ex.refit(store, rep, ["m"], None, adaptive)[0]["m"][0]
+    return ex.refit(store, rep, ["m"], None, mode)[0]["m"][0]
 
 
 def tail(mode, h, direction, speeds, rows, period):
     # Return the hold and fade factors, bounded phase change, relative
     # amplitude change and confidence loss at the end of the prediction.
-    if h != 1 and not (h == 2 and mode == "h12"):
+    if h != 1:
         return None
     samples = [dict(x, h=1) for x in rows if x["h"] == h]
     scatter = ex.stability(samples, speeds, direction)
-    if scatter is None or scatter > (.25 if h == 2 else .35):
+    if scatter is None or scatter > .35:
         return None
     trust = max(0., 1. - scatter / .35)
     start, stop, angle, amp, loss = 1.25, 1.65, 0., 0., 0.
-    if h == 2:
-        start, stop = 1.12, 1.45
-    elif mode == "adaptive":
+    if mode == "adaptive":
         start += .25 * trust
         stop += .35 * trust
-    elif mode == "long":
-        start, stop = 1.5, 2.
     elif mode == "frequency":
         # At most 120 Hz additional hold, 200 Hz additional reach.
         start = min(1.5, 1 + 120 * period / speeds[-1])
@@ -67,11 +63,13 @@ def tail(mode, h, direction, speeds, rows, period):
 
 
 def candidate(record, speeds, mode):
+    runtime = {"standard": "off", "beta2": "adaptive", "h12": "adaptive_h2",
+               "long": "long", "combined": "long_h2", "h2": "h2"}
+    if mode in runtime:
+        return clipped(record, speeds, runtime[mode])
     if mode not in MODES:
         raise ValueError(mode)
-    tabs = clipped(record, speeds, mode == "beta2")
-    if mode in ("standard", "beta2"):
-        return tabs
+    tabs = clipped(record, speeds)
     top = round(speeds[-1], 2)
     rows = [r for r in record["rows"] if r["speed"] in speeds]
     tails = {}
@@ -86,7 +84,7 @@ def candidate(record, speeds, mode):
     for d, direction in tabs.items():
         for h, pts in direction.items():
             if (d, h) not in tails:
-                direction[h] = ex._taper(pts, top, False, "ordinary")
+                direction[h] = ex._taper(pts, top, ex.STANDARD, "ordinary")
                 continue
             start, stop, angle, amp, loss = tails[d, h]
             _, mag, phase = pts[-1]
@@ -120,7 +118,8 @@ def predict(tabs, rows, period, sensitivity=False):
     return math.sqrt(error/baseline)
 
 
-def replay(record):
+def replay(record, extended=False):
+    modes = MODES + ("combined", "h2") if extended else MODES
     for cap in CAPS:
         plan = [v for v in record["plan"] if v <= cap]
         test = [r for r in record["rows"] if cap < r["speed"] <= 280
@@ -128,7 +127,7 @@ def replay(record):
         if len(plan) < 3 or not test:
             continue
         try:
-            variants = {m: candidate(record, plan, m) for m in MODES}
+            variants = {m: candidate(record, plan, m) for m in modes}
         except profiles.ProfileError as err:
             yield dict(skip=str(err), cap=cap)
             continue
@@ -210,11 +209,13 @@ def grids(record):
 
 
 def process(args):
-    filename, task = args
+    filename, task, extended = args
     data = json.loads(Path(filename).read_text())
-    fn = replay if task == "tails" else grids
+    def run(record):
+        return replay(record, extended) if task == "tails" else grids(record)
+
     return [dict(row, group=data["group"], session=data["session"], motor=i)
-            for i, record in enumerate(data["records"]) for row in fn(record)]
+            for i, record in enumerate(data["records"]) for row in run(record)]
 
 
 def grouped(rows, key):
@@ -252,13 +253,17 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--source", choices=["public", "panel", "machine"], required=True)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--extended", action="store_true",
+                        help="include the beta.3 combined and H2-only arms")
     args = parser.parse_args()
+    if args.extended and args.task != "tails":
+        parser.error("--extended requires tails")
     files = []
     for file in sorted(args.corpus.glob("*.json")):
         group = json.loads(file.read_text())["group"]
         source = "machine" if group == 0 else "panel" if group > 1000 else "public"
         if source == args.source:
-            files.append((file, args.task))
+            files.append((file, args.task, args.extended))
     if not files:
         raise SystemExit("Empty corpus")
     with concurrent.futures.ProcessPoolExecutor(args.jobs) as pool:

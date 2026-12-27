@@ -32,7 +32,7 @@ import time
 
 import numpy as np
 
-from . import groups
+from . import extrapolate, groups
 from . import merge
 from . import metrics
 from . import models
@@ -1491,6 +1491,9 @@ class Calibration(Runner):
             "report": r["report"], "tables": tabs, "notes": notes,
             "interval_checks": checks,
             "split": self.split_report(n)}
+        if not kept and not st["split"] and len(m.members) == 1:
+            st["protected_speeds"] = extrapolate.protected_speeds(
+                st["report"], sorted(st["speeds"]), st["harmonics"])
         if kept:
             for k in ("report", "speeds", "tables", "notes",
                       "interval_checks"):

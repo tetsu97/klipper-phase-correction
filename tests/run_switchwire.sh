@@ -96,7 +96,8 @@ PHASE_CORRECTION_REF STEPPER=stepper_x MSCNT=100
 PHASE_CORRECTION_REF STEPPER=stepper_z MSCNT=100
 PHASE_CORRECTION_REFIT REPORT=$cal MODEL=table MAX_MOTOR_SPEED=100 OUT=base.json
 PHASE_CORRECTION_REFIT REPORT=$cal MODEL=table MAX_MOTOR_SPEED=100 EXTRAPOLATION=adaptive OUT=adaptive.json
-PHASE_CORRECTION_VERIFY $opts REPEATS=3 ARMS=off,on,file:base.json,file:adaptive.json
+PHASE_CORRECTION_REFIT REPORT=$cal MODEL=table MAX_MOTOR_SPEED=100 EXTRAPOLATION=long_h2 OUT=combined.json
+PHASE_CORRECTION_VERIFY $opts REPEATS=3 ARMS=off,on,file:base.json,file:adaptive.json,file:combined.json
 M400
 G
         "$PY" klippy/klippy.py sim.cfg -i sim.gcode -o /dev/null -d "$T/h723.dict" \
@@ -107,7 +108,10 @@ G
         cmp saved.json "$run/profile.json"
         grep -q '"extrapolation": "adaptive"' "$run/adaptive.json"
         grep -q 'file:adaptive.json' "$run"/verify-*.json
-        echo "REFIT and four-arm comparison passed"
+        grep -q '"protected_speeds"' "$run/$cal"
+        grep -q '"extrapolation": "long_h2"' "$run/combined.json"
+        grep -q 'file:combined.json' "$run"/verify-*.json
+        echo "REFIT and five-arm comparison passed"
     fi
     echo "$run passed"
 done

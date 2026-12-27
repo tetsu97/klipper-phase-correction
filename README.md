@@ -1,4 +1,4 @@
-> **Switchwire 0.18.0-beta.2** · [Optional H1 experiment](docs/calibration.md#experimental-h1-fade) · [CoreXZ test instructions](SWITCHWIRE.md) · [Český návod](SWITCHWIRE-CS.md). The regular installation instructions below select a different release.
+> **Switchwire 0.18.0-beta.3** · [Optional H1 and H2 experiments](docs/calibration.md#experimental-h1-fade) · [CoreXZ test instructions](SWITCHWIRE.md) · [Český návod](SWITCHWIRE-CS.md). The regular installation instructions below select a different release.
 
 <p align="center">
   <img src="docs/img/banner.webp" width="880" alt="klipper-phase-correction: step-timing phase correction for Klipper and Kalico">

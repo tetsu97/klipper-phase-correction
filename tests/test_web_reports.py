@@ -222,6 +222,16 @@ assert.deepEqual(lines[0].points.slice(-1)[0],[125,0]);
 assert.deepEqual(lines[1].points.slice(-1)[0],[165,0]);
 assert.equal(profilePreview(data,"x",1,150).extended,false);
 assert.equal(profilePreview(data,"x",2,100).preview,false);
+const long = profilePreview(data,"x",1,100,"long");
+assert.equal(long.plots[0].series.find(s => s.name === "+ long H1").points.slice(-1)[0][0],200);
+st.report = report.concat(report.map(r => ({...r,h:2})));
+st.protected_speeds = [60,80,100,150];
+const short = profilePreview(data,"x",2,100,"long");
+assert.deepEqual(short.boundaries,st.protected_speeds);
+assert.equal(short.plots[0].series.find(s => s.name === "+ short H2").points.slice(-1)[0][0],145);
+st.report.find(r => r.h===2 && r.speed===80 && r.dir===1).c = [.013,0];
+assert.equal(profilePreview(data,"x",2,100).extended,false);
+assert.equal(profilePreview(data,"x",1,100).extended,true);
 st.members.push("x1");
 assert.equal(profilePreview(data,"x",1,100).preview,false);
 """, text=True, check=True)

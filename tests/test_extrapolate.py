@@ -277,3 +277,45 @@ class Experiment(unittest.TestCase):
                                .01)
         self.assertEqual(trial_coefficients(t, 1, [2], 566, .8)[2],
                          {"hz": 1415., "c": [0., 0.]})
+
+
+class ExtensionDiagnostics(unittest.TestCase):
+    def run_refit(self, rows):
+        data = report((60., 80., 100.))
+        data["steppers"][X]["report"] = rows
+        return ex.refit(tables.TableStore([X], [1, 2]), data, [X], 100,
+                        "high_speed", {2: (150., 190.)})
+
+    def test_denial_explains_both_directions(self):
+        rows = report((60., 80., 100.))["steppers"][X]["report"]
+        for r in rows:
+            if r["speed"] == 80 and r["h"] == 2:
+                if r["dir"] == 1:
+                    r.update(ok=False, why="inconsistent probes twice")
+                else:
+                    r["c"] = [.015, 0.]
+        with self.assertRaises(profiles.ProfileError) as error:
+            self.run_refit(rows)
+        text = str(error.exception)
+        self.assertIn("No file written", text)
+        self.assertIn("stepper_x H2+", text)
+        self.assertIn("80 mm/s inconsistent probes", text)
+        self.assertIn("stepper_x H2-", text)
+        self.assertIn("exceeds 25% limit", text)
+
+    def test_partial_direction_stays_on_standard_fade(self):
+        rows = report((60., 80., 100.))["steppers"][X]["report"]
+        for r in rows:
+            if r["speed"] == 100 and r["h"] == 2 and r["dir"] == 1:
+                r.update(ok=False, why="unknown text from report")
+        _, notes = self.run_refit(rows)
+        self.assertIn("100 mm/s rejected", notes[X][2, 1])
+        self.assertNotIn("unknown text", notes[X][2, 1])
+        self.assertIn("standard fade", notes[X][2, 1])
+        self.assertIn("hold through 150", notes[X][2, 0])
+
+    def test_missing_speed(self):
+        rows = report((60., 80., 100.))["steppers"][X]["report"]
+        rows = [r for r in rows if (r["speed"], r["h"], r["dir"]) != (80, 2, 1)]
+        _, notes = self.run_refit(rows)
+        self.assertIn("80 mm/s missing", notes[X][2, 1])

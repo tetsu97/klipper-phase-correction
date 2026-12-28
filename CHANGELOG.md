@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.0-beta.5 (2026-12-28)
+
+* Compare the same measurable orders across all VERIFY strokes at each
+  motor speed. Report changes in sensor coverage in mixed_band and keep
+  the raw per-order readings. Offline trial_compare.py also handles
+  existing reports at the sensor limit.
+* High-speed REFIT explains which direction, speeds or scatter limit
+  prevented extension, including when no file could be exported.
+  The selection rules and correction tables are unchanged.
+* Exercise the 1200 Hz band edge and speeds through 600 motor mm/s in
+  the Klipper and Kalico batch tests.
+
 ## 0.18.0-beta.4 (2026-12-28)
 
 * [High-speed trials](HIGH-SPEED.md) let REFIT export an independent

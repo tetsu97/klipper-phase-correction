@@ -1,4 +1,4 @@
-# High-speed CoreXY trials · 0.18.0-beta.4
+# High-speed CoreXY trials · 0.18.0-beta.5
 
 **Test an extended H1 profile without replacing your printing profile.**
 This beta adds explicit hold and end speeds for H1 and H2. Start with
@@ -16,13 +16,13 @@ Keep Moonraker running for the installer’s print check.
 
 ```sh
 cd ~
-unzip klipper-phase-correction-0.18.0-beta.4.zip
-cd klipper-phase-correction-0.18.0-beta.4
+unzip klipper-phase-correction-0.18.0-beta.5.zip
+cd klipper-phase-correction-0.18.0-beta.5
 bash install.sh --no-moonraker --no-panel --no-matplotlib
 ```
 
 Restart the Klipper service while idle. Confirm `PHASE_CORRECTION_STATUS`
-shows **0.18.0-beta.4** before using the options below. Older versions
+shows **0.18.0-beta.5** before using the options below. Older versions
 may ignore parameters. This ZIP leaves the update manager and web panel
 alone. Keep the extracted folder in place. To roll back, uninstall the
 beta with the same uninstall command, reinstall from the original checkout
@@ -72,7 +72,10 @@ PHASE_CORRECTION_REFIT STEPPER=stepper_y REPORT=calibration-YYYYMMDD-HHMMSS.json
   or earlier zero. The same 32-knot and correction limits apply.
 * If an entire requested order fails the stability check, REFIT reports
   an error and writes nothing. An older file with that name could still
-  exist. Do not test a stale file. If H2 fails, continue with H1 alone.
+  exist. Do not test a stale file. Check the message for each direction.
+  A missing speed has no sample. A rejected measurement can indicate weak
+  response, noise or inconsistent probes. An excessive scatter means the
+  last three accepted coefficients vary too much for this experiment. If H2 fails, continue with H1 alone.
   The three examples use the same cutoff and exclude inserted gap points.
   See [REFIT details](docs/calibration.md#experimental-h1-fade).
 

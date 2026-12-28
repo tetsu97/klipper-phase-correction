@@ -18,19 +18,38 @@ MODES = {"off": {}, "adaptive": {1: H1}, "long": {1: LONG},
 
 def stability(rows, speeds, direction, harmonic=1):
     """Complex scatter of the last three planned measurements."""
+    return _stability(rows, speeds, direction, harmonic)[0]
+
+
+def _stability(rows, speeds, direction, harmonic):
+    """Return scatter or a concise diagnostic for a missing final triplet."""
     if len(speeds) < 3:
-        return None
-    samples = []
+        return None, "only %d planned speeds" % len(speeds)
+    samples, problems = [], []
     for speed in speeds[-3:]:
         found = [r for r in rows if r["speed"] == speed and r["h"] == harmonic
                  and r["dir"] == (1 if direction else -1)]
-        if len(found) != 1 or not found[0].get("ok"):
-            return None
-        samples.append(complex(*found[0]["c"]))
+        if len(found) != 1:
+            why = "duplicate" if found else "missing"
+        elif not found[0].get("ok"):
+            # Only known categories should appear in user-facing messages.
+            reasons = ("weak probe response", "below noise", "no improvement",
+                       "inconsistent probes", "correction too large",
+                       "model does not fit", "little improvement")
+            why = next((w for w in reasons
+                        if str(found[0].get("why")).startswith(w)), "rejected")
+        else:
+            samples.append(complex(*found[0]["c"]))
+            continue
+        problems.append("%g mm/s %s" % (speed, why))
+    if problems:
+        return None, ", ".join(problems)
     last = samples[-1]
-    if not abs(last) or not all(math.isfinite(abs(c)) for c in samples):
-        return None
-    return max(abs(c - last) for c in samples) / abs(last)
+    if not all(math.isfinite(abs(c)) for c in samples):
+        return None, "non-finite sample"
+    if not abs(last):
+        return None, "zero last coefficient"
+    return max(abs(c - last) for c in samples) / abs(last), None
 
 
 def _taper(points, top, envelope, where):
@@ -127,7 +146,7 @@ def _refit(store, report, names, cutoff, mode, bounds):
                 pts = tabs[d].get(h)
                 if not pts and h not in requested:
                     continue
-                score = stability(selected[n]["report"], plan, d, h)
+                score, why = _stability(selected[n]["report"], plan, d, h)
                 if (h in requested and score is not None
                         and score <= LIMIT[h] and pts
                         and pts[-1][0] == top and pts[-1][1]):
@@ -142,9 +161,16 @@ def _refit(store, report, names, cutoff, mode, bounds):
                         top * eligible[d, h][1])
                 else:
                     msg = "standard fade"
-                notes[n][h, d] = "%g mm/s, %s, %s" % (
-                    top, "insufficient data" if score is None else
-                    "scatter %.1f%%" % (100 * score), msg)
+                detail = ("insufficient data" if score is None else
+                          "scatter %.1f%%" % (100 * score))
+                if mode == "high_speed" and h in requested:
+                    if why:
+                        detail = why
+                    elif score > LIMIT[h]:
+                        detail += " exceeds %.0f%% limit" % (100 * LIMIT[h])
+                    elif pts and (d, h) not in eligible:
+                        detail += ", no nonzero endpoint at cutoff"
+                notes[n][h, d] = "%g mm/s, %s, %s" % (top, detail, msg)
         if eligible:
             for d in tables.DIRS:
                 for h, pts in tabs[d].items():
@@ -154,10 +180,13 @@ def _refit(store, report, names, cutoff, mode, bounds):
     if mode == "high_speed":
         missing = sorted(set(bounds) - extended)
         if missing:
+            details = ["%s H%d%s: %s" % (name, h, "+" if d else "-", text)
+                       for name, info in notes.items()
+                       for (h, d), text in sorted(info.items()) if h in missing]
             raise ProfileError(
                 "no eligible direction for %s: need three accepted, stable "
-                "final points and a nonzero endpoint. No file written" %
-                ", ".join("H%d" % h for h in missing))
+                "final points and a nonzero endpoint. No file written. %s" %
+                (", ".join("H%d" % h for h in missing), " / ".join(details)))
     return result, notes
 
 

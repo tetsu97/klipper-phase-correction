@@ -17,7 +17,15 @@ int generate(int micro, int dir) {
     for (int j=0; j<n; j++) {
         double x = j * 0.2 / micro;
         double t = .010 + (x + .0013 * sin(31.4159265359*x)) / 160.;
-        if (stepcompress_append(sc, dir, 0., t)) return -1;
+        int direction = dir;
+        if (dir == 2) {
+            // Alternating ramps with pauses and three reversals.
+            int leg = j / (150 * micro);
+            double u = (j % (150 * micro)) / (150. * micro);
+            direction = leg & 1;
+            t = .010 + .25 * leg + .2 * (u + .08 * sin(6.28318530718*u));
+        }
+        if (stepcompress_append(sc, direction, 0., t)) return -1;
     }
     stepcompress_commit(sc);
     return stepcompress_flush(sc, 1000000000ULL);

@@ -157,11 +157,13 @@ OPENBLAS_NUM_THREADS=1 python3 "$tool/history_batch.py" /path/to/klipper
   estimator. A rotating harmonic can contaminate nearby orders. Use raw
   repeat measurements to evaluate uncertainty before changing any gates.
 * History compiles a standalone harness with GCC against a trusted firmware
-  checkout. Each row gives tree, microsteps, direction, compressed records,
+  checkout and uses CFFI. Each row gives tree, microsteps, direction, compressed records,
   query count, then median milliseconds for individual ctypes calls, NumPy
-  and C (three runs each). Includes extraction in both batch timings. It
-  checks exact agreement at sample clocks and around step edges. Restricted
-  to synthetic one-direction last-edge histories at 160 mm/s, 48 MHz, 2 µs.
+  the standalone C sweep and the plugin adapter (three runs each). All batch
+  timings include extraction. The adapter uses an identity clock conversion.
+  Checks exact agreement at sample clocks and around step edges with synthetic
+  last-edge histories (48 MHz, 2 µs). Directions 0 and 1 run at 160 mm/s.
+  Case 2 includes ramps, idle gaps and reversals.
   Neither real MCU traffic nor the full measurement loop is timed.
 
 To check the noise proxy against actual repeatability, place the matching

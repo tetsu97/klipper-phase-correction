@@ -1,0 +1,72 @@
+import os
+import sys
+import unittest
+from types import SimpleNamespace
+
+import numpy as np
+try:
+    import cffi
+except ImportError:
+    cffi = None
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _pc import load
+from test_phase_sk import CC, build
+
+history = load("history")
+
+
+@unittest.skipUnless(cffi and CC, "needs CFFI and a C compiler")
+class History(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ffi = ffi = cffi.FFI()
+        ffi.cdef("""
+          struct packet { int step_count, add; uint64_t first_clock, last_clock;
+                          int64_t start_position; unsigned int interval; };
+          int phase_history_batch(const int64_t *, int, const int64_t *,
+                                  double *, int);
+        """)
+        cls.lib = ffi.dlopen(build()._name)
+
+    def setUp(self):
+        # Newest first. Forward steps at 10, 15, 21, reverse at 35, 38, 40.
+        self.packets = self.ffi.new("struct packet[]",
+                                    [[-3, -1, 35, 40, 4, 4],
+                                     [3, 1, 10, 21, 1, 4]])
+        self.t = np.arange(5, 45)
+        self.pos = 1 + np.searchsorted([10, 15, 21], self.t, side="right")
+        self.pos -= np.searchsorted([35, 38, 40], self.t, side="right")
+        self.stepper = SimpleNamespace(
+            get_mcu=lambda: SimpleNamespace(print_time_to_clock=int),
+            dump_steps=lambda *args: (self.packets, 2),
+            get_past_mcu_position=lambda x: self.pos[x-5])
+        self.st = SimpleNamespace(stepper=self.stepper, ffi=self.ffi, plib=self.lib)
+
+    def lookup(self):
+        return history.lookup(self.st, self.t, "last-edge")
+
+    def test_edges(self):
+        np.testing.assert_array_equal(self.lookup(), self.pos)
+
+    def test_unknown_and_truncated(self):
+        for mode in ("nearest-edge", None):
+            self.assertIsNone(history.lookup(self.st, self.t, mode))
+        for n in (0, history.MAX_RECORDS):
+            self.stepper.dump_steps = lambda *args: (None, n)
+            self.assertIsNone(self.lookup())
+
+    def test_reset_or_invalid_packet(self):
+        for name, value in (("start_position", 7), ("step_count", 0),
+                            ("interval", 0), ("last_clock", 42), ("add", 40000)):
+            old = getattr(self.packets[0], name)
+            setattr(self.packets[0], name, value)
+            self.assertIsNone(self.lookup())
+            setattr(self.packets[0], name, old)
+
+    def test_unsorted_or_firmware_disagrees(self):
+        self.t[11] = 8
+        self.assertIsNone(self.lookup())
+        self.t[11] = 16
+        self.pos[20] += 1
+        self.assertIsNone(self.lookup())

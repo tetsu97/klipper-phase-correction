@@ -12,6 +12,7 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 #include <math.h>    // floor, sin, fabs
+#include <stdint.h>
 #include <stddef.h>  // offsetof
 #include <stdlib.h>  // calloc, free
 #include "compiler.h" // __visible
@@ -497,5 +498,62 @@ phase_sk_set_table(struct stepper_kinematics *sk, int dir, int slot, int n
     }
 #endif
     t->n = n;
+    return 0;
+}
+
+// Read-only lookup for completed, standard last-edge histories. The caller
+// normalizes dump_steps() into oldest-first rows of six signed 64-bit values.
+// No access to firmware objects, queues or step-generation state.
+
+static int64_t
+ps_edge_offset(const int64_t *row, int64_t j)
+{
+    return j * row[3] + (j * (j + 1) / 2) * row[5];
+}
+
+int __visible
+phase_history_batch(const int64_t *rows, int nr, const int64_t *clocks,
+                    double *out, int n)
+{
+    if (nr < 1 || nr > 16384 || n < 1 || !rows || !clocks || !out)
+        return -1;
+    for (int j = 0; j < nr; j++) {
+        const int64_t *r = rows + 6*j;
+        // Reject resets, unexpected packet sizes and discontinuities.
+        if (r[0] < 0 || r[1] < r[0] || r[2] < -(1LL<<52) || r[2] > (1LL<<52)
+            || r[3] < 1 || r[3] > INT32_MAX || !r[4] || r[4] < -65535
+            || r[4] > 65535 || r[5] < -32768 || r[5] > 32767)
+            return -1;
+        int64_t last = llabs(r[4]) - 1;
+        if (r[3] + r[5]*last <= 0 || ps_edge_offset(r, last) != r[1]-r[0])
+            return -1;
+        if (j) {
+            const int64_t *prev = r - 6;
+            if (r[0] <= prev[1] || r[2] != prev[2] + prev[4])
+                return -1;
+        }
+    }
+    int j = 0;
+    for (int i = 0; i < n; i++) {
+        int64_t t = clocks[i];
+        if (t < 0 || (i && t < clocks[i-1]))
+            return -1;
+        while (j+1 < nr && rows[6*(j+1)] <= t)
+            j++;
+        const int64_t *r = rows + 6*j;
+        int lo = 0, hi = llabs(r[4]);
+        if (t >= r[1])
+            lo = hi;
+        else if (t >= r[0]) {
+            while (lo < hi) {
+                int mid = (lo + hi + 1) / 2;
+                if (ps_edge_offset(r, mid-1) <= t - r[0])
+                    lo = mid;
+                else
+                    hi = mid-1;
+            }
+        }
+        out[i] = r[2] + (r[4] > 0 ? lo : -lo);
+    }
     return 0;
 }

@@ -23,6 +23,8 @@ SRC = os.path.join(HERE, "phase_sk.c")
 HEADERS = ("itersolve.h", "trapq.h", "list.h", "compiler.h")
 
 DEFS = """
+    int phase_history_batch(const int64_t *rows, int nr, const int64_t *clocks,
+                            double *out, int n);
     struct stepper_kinematics *phase_sk_alloc(void);
     void phase_sk_free(struct stepper_kinematics *sk);
     void phase_sk_limits(int *maxh, int *nspd);

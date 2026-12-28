@@ -421,6 +421,8 @@ class Runner:
         keep = gcmd.get_int("RAW", 1 if pc.keep_raw else 0, minval=0,
                             maxval=1)
         self.raw = RawStore() if keep else None
+        self.batch_history = gcmd.get_int("BATCH_HISTORY", 0, minval=0, maxval=1)
+        self.history_counts = {"batch": 0, "fallback": 0}
         self.idex = None      # Idex on a printer with [dual_carriage]
 
     def info(self, msg):
@@ -1196,8 +1198,14 @@ class Runner:
             raise self.gcmd.error("invalid accelerometer timestamps from [%s]"
                                   % m.chip_name)
         stepper = m.st.stepper
-        mcu = past_positions(stepper, t, v,
-                             getattr(self.pc, "step_history", None))
+        convention = getattr(self.pc, "step_history", None)
+        positions = None
+        if getattr(self, "batch_history", False):
+            from . import history
+            positions = history.lookup(m.st, t, convention)
+            self.history_counts["fallback" if positions is None else "batch"] += 1
+        mcu = (positions if positions is not None
+               else past_positions(stepper, t, v, convention))
         ref = m.st.reference()
         sign = m.st.dir_sign()
         theta = ref[1] + sign * 2.0 * math.pi * (mcu - ref[0]) / \
@@ -1534,6 +1542,8 @@ class Runner:
         data.setdefault("accel_rates", {k: round(v, 1) for k, v in
                                         self.accel_rates.items()})
         data.setdefault("axes_check", self.axes_report())
+        if getattr(self, "batch_history", False):
+            data["history_counts"] = self.history_counts
         # the tables loaded when the report is written: after a calibration
         # the new ones, after a verification the ones its "on" arm used
         # (restored by then), so a panel can tell whether a report belongs

@@ -1100,6 +1100,15 @@ change. About 1.5 s per stroke.
   `PHASE_CORRECTION_VERIFY` for numbers with confidence intervals. With
   `RAW=1` it also writes `live-<session>.json` and the raw data.
 
+## Experimental step history lookup
+
+Add `BATCH_HISTORY=1` to CALIBRATE or VERIFY to try batched position lookup
+on firmware with last-edge step history. The default is off. This only reads
+completed strokes. Nearest-edge histories, unsupported packet formats, full
+buffers and failed cross-checks use the standard firmware lookup. Reports
+include the number of strokes on each path in `history_counts` when requested.
+This option leaves the correction, step compression and sensor limits unchanged.
+
 ## Raw data
 
 With `RAW=1` (or `keep_raw: True`) CALIBRATE, VERIFY, CALIBRATE_LUT and

@@ -1,6 +1,9 @@
 """Measure live-firmware chelper code in an isolated process, no printer."""
 import ctypes as ct
 import multiprocessing
+import re
+from types import SimpleNamespace
+import cffi
 from pathlib import Path
 import statistics
 import subprocess
@@ -13,6 +16,34 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / 'tests'))
 from history_probe import assumed, sources
+from _pc import load
+
+history = load('history')
+
+
+def adapter(target, t):
+    """Use the actual plugin with real chelper packets and a clock stub."""
+    root = Path(sys.argv[1]) / 'klippy' / 'chelper'
+    struct = re.search(r'struct pull_history_steps\s*\{[^}]+\};',
+                       (root/'__init__.py').read_text()).group()
+    ffi = cffi.FFI()
+    ffi.cdef(struct + """
+        int pull(struct pull_history_steps *, int);
+        int64_t reference(uint64_t);
+        int phase_history_batch(const int64_t *, int, const int64_t *,
+                                double *, int);
+    """)
+    lib = ffi.dlopen(str(target))
+
+    def dump(count, start, end):
+        records = ffi.new("struct pull_history_steps[]", count)
+        return records, lib.pull(records, count)
+    mcu = SimpleNamespace(print_time_to_clock=int)
+    stepper = SimpleNamespace(get_mcu=lambda: mcu, dump_steps=dump,
+                              get_past_mcu_position=lambda x: lib.reference(int(x)))
+    st = SimpleNamespace(ffi=ffi, plib=lib, stepper=stepper)
+    return lambda: history.lookup(st, t, 'last-edge')
+
 
 
 def ptr(arr):
@@ -37,7 +68,7 @@ def measure(target, micro, direction):
         raise RuntimeError('empty or truncated history')
     block = a[:size][::-1]
     check = np.concatenate([block[k][::max(1, size//100)] for k in names[:2]])
-    t = np.unique(np.concatenate([np.arange(0, 38000000, 15000),
+    t = np.unique(np.concatenate([np.arange(1, 48000000 if direction == 2 else 38000000, 15000),
                                   check, check-1, check+1])).astype(np.int64)
     out = np.empty_like(t)
 
@@ -66,7 +97,7 @@ def measure(target, micro, direction):
 
     expected = direct()
     times = []
-    for fn in [direct, vector, batch]:
+    for fn in [direct, vector, batch, adapter(target, t)]:
         ms = []
         for _ in range(3):
             start = time.perf_counter()
@@ -87,9 +118,10 @@ if __name__ == '__main__':
         target = tmp+'/bench.so'
         subprocess.run(['gcc', '-O2', '-shared', '-fPIC', '-w', '-I', str(root),
                         '-o', target, str(HERE/'history_batch.c'),
+                        str(HERE.parents[1]/'phase_correction'/'phase_sk.c'),
                         *sources(str(root)), '-lm', '-lpthread'], check=True)
         for micro in (16, 32, 64, 256):
-            for sign in (0, 1):
+            for sign in (0, 1, 2):
                 # Isolate all firmware globals, including the message queue.
                 proc = multiprocessing.Process(target=measure,
                                                args=(target, micro, sign))

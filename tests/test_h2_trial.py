@@ -114,6 +114,17 @@ class Review(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "only H2"):
             self.decisions(r)
 
+    def test_h1_rise_is_visible_even_if_combined_displacement_falls(self):
+        r = verify()
+        for row in r["rows"]:
+            row["noise_h"]["1"] = .01
+            if row["arm"] == r["arms"][2]:
+                row["disp_h"]["1"] = 4.
+        point = next(lab.review(r, *r["arms"][1:]))
+        self.assertEqual(point[-1], "rise")
+        self.assertAlmostEqual(point[-4], 100.)
+        self.assertEqual(point[6], "improved")
+
     def test_invalid_comparison(self):
         r = verify()
         with self.assertRaises(ValueError):

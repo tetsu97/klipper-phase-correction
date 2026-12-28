@@ -252,7 +252,11 @@ data, link warnings, missing coverage and a weak H2 reference. A clear
 increase in H2, combined harmonic displacement or broadband displacement
 is flagged as `worse`. An `improved` row requires both H2 and combined
 harmonic upper bounds below zero and no clear broadband increase.
-Check the broadband interval separately. An unchanged direction serves
+Check the broadband interval and the separate `H1_check` column. A
+`rise` means the lower H1 bound is above zero, even if the combined
+result improved. Investigate that speed before extending H2. This
+additional diagnostic leaves the primary comparison unchanged.
+An unchanged direction serves
 as a control for repeatability. With trial coefficient telemetry, equal
 coefficients are labelled `control` and changes outside H2 are rejected.
 For older reports, check which directions changed in the profiles yourself.

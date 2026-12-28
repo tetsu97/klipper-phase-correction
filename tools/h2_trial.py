@@ -106,6 +106,7 @@ METRICS = ("disp_harm", "H2", "disp_band")
 FIELDS = ["stepper", "direction", "motor_mm_s", "reference", "trial", "pairs",
           "result"] + [m + suffix for m in METRICS
                        for suffix in ("_pct", "_low95", "_high95")]
+FIELDS += ["H1_pct", "H1_low95", "H1_high95", "H1_check"]
 
 
 def contrast(controls, trials):
@@ -121,6 +122,24 @@ def contrast(controls, trials):
             or any(a[h] != b[h] for h in a if h != 2)):
         raise ValueError("the trial must change only H2 at a fixed speed")
     return a[2] != b[2]
+
+
+def h1_check(strokes, motor, v, ref, arm):
+    """Separate diagnostic. H2 can fall while H1 rises at the same speed."""
+    import trial_compare as tc
+    unavailable = [None, None, None, "unavailable"]
+    if any(not math.isfinite(r.get("H1") or 0.) or not (r.get("H1") or 0.) > 0
+           for r in strokes):
+        return unavailable
+    controls = [r for r in strokes if r["arm"] == ref]
+    noise = [r["noise_h"].get("1") for r in controls]
+    if any(x is None or not math.isfinite(x) or x < 0 for x in noise):
+        return unavailable
+    if sum(r["H1"] for r in controls) <= 2 * sum(x + .00005 for x in noise):
+        return [None, None, None, "below_noise"]
+    cell = tc.stats.compare(strokes, motor, [v], "H1", ref, arm)["cells"][0]
+    return [100 * x for x in [cell["change"]] + cell["ci"]] + [
+        "rise" if cell["ci"][0] > 0 else "no_clear_rise"]
 
 
 def review(report, ref, arm):
@@ -145,6 +164,7 @@ def review(report, ref, arm):
             cell.setdefault(r["rep"], {})[r["arm"]] = r
     for (motor, d, v), pairs in sorted(cells.items()):
         result, values = "uncertain", [None] * 9
+        h1 = [None, None, None, "unavailable"]
         controls = [p[ref] for p in pairs.values()]
         strokes = [r for p in pairs.values() for r in p.values()]
         if (motor, v) in retained:
@@ -169,13 +189,14 @@ def review(report, ref, arm):
             for m in METRICS:
                 cell = tc.stats.compare(strokes, motor, [v], m, ref, arm)["cells"][0]
                 values.extend(100 * x for x in [cell["change"]] + cell["ci"])
+            h1 = h1_check(strokes, motor, v, ref, arm)
             if contrast(controls, [p[arm] for p in pairs.values()]) is False:
                 result = "control"
             elif any(lo > 0 for lo in values[1::3]):
                 result = "worse"
             elif values[2] < 0 and values[5] < 0:
                 result = "improved"
-        yield [motor, d, v, ref, arm, len(pairs), result] + values
+        yield [motor, d, v, ref, arm, len(pairs), result] + values + h1
 
 
 def main():

@@ -14,7 +14,42 @@ class SwitchSim(delta_sim.DeltaSim):
     def __init__(self, config):
         self.sensor = config.get_name().split()[-1]
         self.command = "SW_REPORT_" + self.sensor.upper()
+        self.mode = config.getchoice("scenario", ["standard", "stress", "loss"],
+                                     "standard")
+        self.captures = 0
         super().__init__(config)
+
+    def motor_position(self, name, h, th, t):
+        if self.mode != "stress":
+            return super().motor_position(name, h, th, t)
+        # Delay only the injected fourth-order error. Its phase now
+        # depends on speed and changes sign with the velocity.
+        delayed = np.interp(t - .0005, t, th)
+        for k, (um, phi) in self.errors[name].items():
+            angle = delayed if k == 4 else th
+            h = h + .001 * um * np.cos(k * angle + phi)
+        return h
+
+    def sensor_output(self, t, acc):
+        self.captures += 1
+        if self.mode == "loss" and self.captures >= 5:
+            logging.info("SWSIM lost capture %d", self.captures)
+            return []
+        if self.mode == "stress":
+            # A causal damped mode on X (125 Hz, 5% damping) plus a
+            # seeded noise floor. Truncate after more than six time constants.
+            f = 2*np.pi*125
+            time = np.arange(512)/delta_sim.RATE
+            impulse = np.exp(-.05*f*time)*np.sin(f*np.sqrt(1-.05**2)*time)
+            impulse /= impulse.sum()
+            acc[:, 0] += .15*np.convolve(acc[:, 0], impulse)[:len(t)]
+            acc += self.rng.normal(0., 80., acc.shape)
+        rows = super().sensor_output(t, acc)
+        if self.mode == "stress" and self.captures > 1:
+            # Missing 25 samples in the middle of a cruise (7.8 ms).
+            mid = len(rows)//2
+            del rows[mid:mid+25]
+        return rows
 
     def position(self, kin, heights):
         x, y, z = [heights["stepper_" + a] for a in "xyz"]

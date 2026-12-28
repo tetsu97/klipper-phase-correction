@@ -152,3 +152,29 @@ favors holding coefficients. Real-printer validation is still required.
 Use [trial_compare.py](../HIGH-SPEED.md#compare-two-profiles-from-the-same-run)
 to compare any two VERIFY arms in an existing report. It reads local
 files only and requires Python 3.9+ with NumPy.
+
+## Virtual sensor regression
+
+On Linux with a last-edge firmware checkout and its Python environment,
+run `A=~/klipper PY=~/klippy-env/bin/python bash tests/run_virtual.sh`.
+This uses a temporary firmware copy and MCU file output. The copied
+verifier has a fixed shuffle seed. Each batch lookup is compared at every
+sample with the firmware step history. CoreXY motor speeds are 40, 100
+and 180 mm/s, with three OFF/ON pairs per speed, direction and motor.
+
+The stress case delays the H4 disturbance by 0.5 ms, adds a damped 125 Hz
+mode on X, extra noise and a 25-sample gap. It checks warning delivery
+and residual displacement per cell. A separate capture failure must abort
+calibration without replacing the saved profile. These are deliberately
+synthetic regressions. They do not measure transport headroom, real motor
+response or achievable vibration reduction on any particular machine.
+
+For the optional Shake&Tune integration, use a trusted v7 checkout with
+its host tests and dependencies installed in the test Python environment.
+The fixture uses the v7 virtual accelerometer for both versions. Add
+`ST6=/path/to/v6` to repeat with the fixed 2 mm/s start. This tests the
+firmware command, saved records, capability detection and state restoration.
+
+```sh
+A=~/klipper PY=~/klippy-env/bin/python ST=/path/to/v7 bash tests/run_shaketune.sh
+```

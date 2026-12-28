@@ -1,0 +1,111 @@
+#!/bin/bash
+# Offline only. Run with A=~/klipper PY=~/klippy-env/bin/python.
+set -euo pipefail
+A=${A:-$HOME/klipper}
+PY=${PY:-$HOME/klippy-env/bin/python}
+T=$(cd "$(dirname "$0")" && pwd)
+parent=${W:-${TMPDIR:-/tmp}}
+mkdir -p "$parent"
+W=$(mktemp -d "$(cd "$parent" && pwd)/pc-virtual.XXXXXXXX")
+echo "CoreXY simulation $W"
+tar -C "$A" --exclude=phase_correction --exclude='*.so' --exclude=__pycache__ -cf - klippy | tar -C "$W" -xf -
+tar -C "$T/.." --exclude='*.so' --exclude=__pycache__ -cf - phase_correction | tar -C "$W/klippy/extras" -xf -
+cp "$T"/{delta_sim,switchsim}.py "$W/klippy/extras/"
+cd "$W"
+# Synthetic CoreXY, MCU file output only. Never send these commands to hardware.
+sed -e 's/kinematics: corexz/kinematics: corexy/' \
+    -e 's/^max_velocity: .*/max_velocity: 450/' \
+    -e 's/^max_accel: .*/max_accel: 10000/' \
+    -e 's/switchsim head/switchsim xy/' "$T/switchwire.cfg" > base.cfg
+cat >> base.cfg <<CFG
+[phase_correction]
+debug: True
+auto_enable: False
+accel_chip: switchsim xy
+profile: $W/profile.json
+results_dir: $W
+compression_error: ${ERROR:-0.000002}
+CFG
+cat > init.gcode <<'G'
+SET_KINEMATIC_POSITION X=125 Y=125 Z=100
+PHASE_CORRECTION_REF STEPPER=stepper_x MSCNT=100
+PHASE_CORRECTION_REF STEPPER=stepper_y MSCNT=100
+G
+# Fix only the copied verifier's shuffle for a reproducible testing order.
+sed -i 's/random.Random()/random.Random(618)/' klippy/extras/phase_correction/verify.py
+# Compare every returned position at identical sample times. Only the
+# private copy carries this expensive test oracle.
+cat >> klippy/extras/phase_correction/history.py <<'PYTHON'
+
+original_lookup = lookup
+
+def lookup(st, t, convention):
+    positions = original_lookup(st, t, convention)
+    expected = [st.stepper.get_past_mcu_position(x) for x in t]
+    np.testing.assert_array_equal(positions, expected)
+    return positions
+PYTHON
+batch() {
+    "$PY" klippy/klippy.py sim.cfg -i sim.gcode -o "$1.bin" -d "$T/h723.dict" \
+        -l "$1.log" > "$1-console.log" 2>&1 || { tail -25 "$1.log"; exit 1; }
+    if grep -Eq 'Traceback|Transition to shutdown' "$1.log"; then exit 1; fi
+}
+for scenario in standard stress; do
+    mkdir "$scenario"
+    sed -e "/^\[switchsim xy\]/a scenario: $scenario" \
+        -e "s!^results_dir: .*!results_dir: $W/$scenario!" base.cfg > sim.cfg
+    cp init.gcode sim.gcode
+    cat >> sim.gcode <<'G'
+PHASE_CORRECTION_CALIBRATE SPEEDS=40,100,180 ACCEL=8000 BATCH_HISTORY=1
+M400
+G
+    batch "$scenario-train"
+    cp profile.json "$scenario/saved.json"
+    cp init.gcode sim.gcode
+    cat >> sim.gcode <<'G'
+PHASE_CORRECTION_VERIFY SPEEDS=40,100,180 ACCEL=8000 REPEATS=3 BATCH_HISTORY=1
+M400
+G
+    batch "$scenario-verify"
+    cmp profile.json "$scenario/saved.json"
+    "$PY" - "$scenario" <<'PY'
+from collections import Counter
+import json
+from pathlib import Path
+from statistics import median
+import sys
+root = Path(sys.argv[1])
+for kind in ("calibration", "verify"):
+    path, = root.glob(kind+"-*.json")
+    data = json.loads(path.read_text())
+    counts = data["history_counts"]
+    assert counts["batch"] and not counts["fallback"], counts
+    print(root, kind, counts)
+rows = data["rows"]
+assert Counter((r["arm"], r["stepper"], r["dir"], r["speed"]) for r in rows) == {
+    (arm, m, d, v): 3 for arm in ("off", "on") for m in ("stepper_x", "stepper_y")
+    for d in (-1, 1) for v in (40, 100, 180)}
+for m in ("stepper_x", "stepper_y"):
+    ratios = []
+    for v in (40, 100, 180):
+        for d in (-1, 1):
+            cell = [r for r in rows if (r["stepper"], r["speed"], r["dir"]) == (m, v, d)]
+            off, on = [median(r["disp_harm"] for r in cell if r["arm"] == a)
+                       for a in ("off", "on")]
+            ratios.append(on/off)
+    print(root, m, "median residual %.3f, worst %.3f" % (median(ratios), max(ratios)))
+    assert median(ratios) < .5 and max(ratios) < 1
+PY
+done
+grep -q 'dropped data during a stroke' stress-verify.log || grep -q 'dropped data during a stroke' stress-verify-console.log
+# Drop all sensor data part way through a new calibration.
+sed '/^\[switchsim xy\]/a scenario: loss' base.cfg > sim.cfg
+cp init.gcode sim.gcode
+echo "PHASE_CORRECTION_CALIBRATE SPEEDS=40,100,180 ACCEL=8000 BATCH_HISTORY=1" >> sim.gcode
+"$PY" klippy/klippy.py sim.cfg -i sim.gcode -o loss.bin -d "$T/h723.dict" \
+    -l loss.log > loss-console.log 2>&1 || true
+grep -q 'SWSIM lost capture 5' loss.log
+grep -q 'no accelerometer samples' loss.log loss-console.log
+if grep -q 'Traceback' loss.log loss-console.log; then exit 1; fi
+cmp profile.json stress/saved.json
+echo "Dropped samples warned. Sensor loss rejected and profile unchanged."

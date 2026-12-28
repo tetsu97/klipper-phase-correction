@@ -99,8 +99,7 @@ class DeltaSim:
             ref = ps.reference()
             th = ref[1] + ps.dir_sign() * 2.0 * math.pi * (
                 steps - ref[0]) / ps.phases()
-            for k, (um, phi) in self.errors[name].items():
-                h = h + 0.001 * um * np.cos(k * th + phi)
+            h = self.motor_position(name, h, th, t)
             heights[name] = np.convolve(np.pad(h, 4 * over, mode="edge"), w,
                                         mode="valid")
             held = float(np.ptp(base + st.get_step_dist() * steps))
@@ -111,8 +110,16 @@ class DeltaSim:
         k = np.arange(over, n - over, over)
         d = over // 2
         acc = (xyz[k + d] - 2.0 * xyz[k] + xyz[k - d]) / (d * dt) ** 2
+        return self.sensor_output(t[k], acc)
+
+    def motor_position(self, name, h, th, t):
+        for k, (um, phi) in self.errors[name].items():
+            h = h + 0.001 * um * np.cos(k * th + phi)
+        return h
+
+    def sensor_output(self, t, acc):
         acc = acc + self.rng.normal(0.0, NOISE, acc.shape)
-        return [(t[i], a[0], a[1], a[2]) for i, a in zip(k, acc)]
+        return [(ti, a[0], a[1], a[2]) for ti, a in zip(t, acc)]
 
     def check_cruise(self, pc, kin, t):
         # Exclude the sensor preflight. Use the same velocity window and

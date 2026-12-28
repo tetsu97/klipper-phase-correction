@@ -3,8 +3,8 @@ import sys
 import unittest
 from types import SimpleNamespace
 
-import numpy as np
 try:
+    import numpy as np
     import cffi
 except ImportError:
     cffi = None
@@ -13,10 +13,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pc import load
 from test_phase_sk import CC, build
 
-history = load("history")
+if cffi:
+    history = load("history")
 
 
-@unittest.skipUnless(cffi and CC, "needs CFFI and a C compiler")
+@unittest.skipUnless(cffi and CC, "needs NumPy, CFFI and a C compiler")
 class History(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

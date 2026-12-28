@@ -103,6 +103,64 @@ class Experiment(unittest.TestCase):
                 self.build(report(), limit)
         self.assertFalse(self.store.has())
 
+    def test_blend_changes_only_one_h1_table_and_keeps_taper(self):
+        for d, direction in enumerate(("negative", "positive")):
+            data = report((30., 40., 52., 64., 80.))
+            st = data["steppers"][X]
+            st["gap_points"] = [52.]
+            for r in st["report"]:
+                if r["dir"] == (-1, 1)[d] and r["h"] == 1:
+                    if r["speed"] == 52.:
+                        r.update(c=[.0, .02], gap=True)
+                    if r["speed"] == 80.:
+                        r.update(ok=False)
+            original = copy.deepcopy(data)
+            plain = tables.refit(self.store, data, "table", [X])[0][X][0]
+            for w in (25, 50):
+                result, _ = ex.blend_h1(self.store, data, X, w, direction)
+                tabs, prov = result[X]
+                self.assertEqual(tabs[1-d], plain[1-d])
+                self.assertEqual(tabs[d][2], plain[d][2])
+                self.assertEqual(tabs[d][1][-1], plain[d][1][-1])
+                self.assertEqual(tabs[d][1][-1][1], 0.)
+                expected = .02 * (w / 100 + 1j * (1 - w / 100))
+                self.assertLess(abs(models.lookup(tabs[d][1], 52.) - expected),
+                                6e-6)
+                self.assertIsNone(prov["source"])
+            self.assertEqual(data, original)
+            self.assertFalse(self.store.has())
+
+    def test_blend_wraps_phase_on_the_short_arc(self):
+        data = report()
+        for i, r in enumerate(data["steppers"][X]["report"]):
+            if r["h"] == 1:
+                r["c"] = [-.02, .002 if i < 8 else -.002]
+        result, _ = ex.blend_h1(self.store, data, X, 50, "negative")
+        t = result[X][0][0][1]
+        self.assertLess(models.lookup(t, 90.).real, -.0199)
+        self.assertLess(abs(t[1][2] - t[2][2]), .11)
+
+    def test_blend_rejects_bad_sources_and_sparse_directions(self):
+        for opts in (dict(merged=True), dict(split=True), dict(kept=True),
+                     dict(members=[X, "stepper_x1"]), dict(fingerprint=None)):
+            data = report()
+            data["steppers"][X].update(opts)
+            with self.assertRaises(profiles.ProfileError):
+                ex.blend_h1(self.store, data, X, 25, "negative")
+        for value in (0., math.nan, math.inf, .061):
+            data = report()
+            for r in data["steppers"][X]["report"][:8]:
+                if r["dir"] == -1 and r["h"] == 1:
+                    r["c"] = [value, .0]
+            with self.assertRaises(profiles.ProfileError):
+                ex.blend_h1(self.store, data, X, 50, "negative")
+        for data in (report((30., 40.)), dict(report(), warm=True),
+                     dict(report(), joint=True), dict(report(), axes="xyz"),
+                     dict(report(), harmonics=[2])):
+            with self.assertRaises(profiles.ProfileError):
+                ex.blend_h1(self.store, data, X, 25, "negative")
+        self.assertFalse(self.store.has())
+
     def test_command_is_file_only_and_checks_current_kinematics(self):
         import tempfile
         import types
@@ -153,6 +211,24 @@ class Experiment(unittest.TestCase):
             saved = profiles.read(pc.resolve_file("trial.json"))
             self.assertEqual(saved["steppers"][X]["source"], "original")
             self.assertNotIn("extrapolation", saved)
+            blend = dict(EXTRAPOLATION="off", MAX_MOTOR_SPEED=None,
+                         STEPPER=X, H1_BLEND="25", H1_DIRECTION="negative",
+                         OUT="blend.json")
+            for bad in (dict(OUT=None), dict(OUT="input.json"),
+                        dict(OUT="profile.json"), dict(STEPPER=None),
+                        dict(H1_BLEND="75"), dict(H1_BLEND="0"),
+                        dict(H1_DIRECTION=""), dict(H1_DIRECTION="both"),
+                        dict(MODEL="static"), dict(MAX_MOTOR_SPEED=90),
+                        dict(EXTRAPOLATION="adaptive")):
+                with self.assertRaises(RuntimeError):
+                    command(**dict(blend, **bad))
+            self.assertFalse(os.path.exists(pc.resolve_file("blend.json")))
+            command(**blend)
+            trial = profiles.read(pc.resolve_file("blend.json"))
+            self.assertEqual(trial["h1_blend"], 25)
+            self.assertEqual(trial["h1_direction"], "negative")
+            self.assertNotIn("source", trial["steppers"][X])
+            self.assertFalse(self.store.has())
             high = dict(EXTRAPOLATION="high_speed", H1_HOLD=150, H1_END=200,
                         OUT="fast.json")
             for bad in (dict(OUT=None), dict(H1_END=None), dict(H2_HOLD=150),

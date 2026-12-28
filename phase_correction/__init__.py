@@ -2637,12 +2637,26 @@ class PhaseCorrection:
                 bounds[h] = tuple(settings.finite_param(
                     gcmd, k, None, above=0.) for k in keys)
         experiment = mode != "off" or cutoff is not None
-        if experiment:
+        blend = str(gcmd.get("H1_BLEND", "0"))
+        direction = gcmd.get("H1_DIRECTION", "").lower()
+        if blend not in ("0", "25", "50"):
+            raise gcmd.error("H1_BLEND must be 0, 25 or 50")
+        blend = int(blend)
+        if blend:
+            if (experiment or not gcmd.get("STEPPER", None)
+                    or direction not in ("negative", "positive")):
+                raise gcmd.error("H1_BLEND requires STEPPER= and "
+                                 "H1_DIRECTION=negative or positive, "
+                                 "without speed experiments")
+            extra.update(h1_blend=blend, h1_direction=direction)
+        elif direction:
+            raise gcmd.error("H1_DIRECTION requires H1_BLEND=25 or 50")
+        if experiment or blend:
             if model != "table" or not outfile:
                 raise gcmd.error(
-                    "speed experiments require MODEL=table and OUT=")
+                    "table experiments require MODEL=table and OUT=")
             if self.fade_start is not None:
-                raise gcmd.error("speed experiments require the default fade")
+                raise gcmd.error("table experiments require the default fade")
             # Even with groups: none, a shared belt is outside this test.
             for n in names:
                 if (len(self.group_of(n)) != 1 or n not in self.kin_rows
@@ -2652,10 +2666,14 @@ class PhaseCorrection:
             dest = os.path.join(self.results_dir, outfile.strip())
             if os.path.realpath(dest) == os.path.realpath(path):
                 raise gcmd.error("OUT= would overwrite REPORT=")
-            extra.update(extrapolation=mode, max_motor_speed=cutoff)
+            if experiment:
+                extra.update(extrapolation=mode, max_motor_speed=cutoff)
         try:
             report = profiles.read(path)
-            if experiment:
+            if blend:
+                res, notes = extrapolate.blend_h1(
+                    self.store, report, names[0], blend, direction)
+            elif experiment:
                 res, notes = extrapolate.refit(
                     self.store, report, names, cutoff, mode, bounds)
             else:

@@ -1,8 +1,9 @@
-# Optional upper-speed experiment for REFIT OUT= profiles.
+# Optional table experiments for REFIT OUT= profiles.
 # This file may be distributed under the terms of the GNU GPLv3 license.
+import cmath
 import math
 
-from . import profiles, tables
+from . import models, profiles, tables
 from .profiles import ProfileError
 
 
@@ -106,11 +107,10 @@ def refit(store, report, names, cutoff, mode, bounds=None):
         raise ProfileError("invalid experiment input (%s)" % e)
 
 
-def _refit(store, report, names, cutoff, mode, bounds):
+def _fresh_motors(store, report, names):
     if (report.get("warm") or report.get("joint")
             or report.get("axes") != "along"):
         raise ProfileError("use a fresh single-motor ALONG calibration")
-    selected = {}
     for n, st in report["steppers"].items():
         members = st.get("members") or [n]
         if not set(names).intersection(members):
@@ -123,6 +123,12 @@ def _refit(store, report, names, cutoff, mode, bounds):
             raise ProfileError("%s: need a fresh single-motor report" % n)
         if set(store.own(n)) - set(tables.report_harmonics(report, st)):
             raise ProfileError("%s: need all configured harmonics" % n)
+        yield n, st
+
+
+def _refit(store, report, names, cutoff, mode, bounds):
+    selected = {}
+    for n, st in _fresh_motors(store, report, names):
         # Exclude gap probes chosen using information above the cutoff.
         gaps = set(st.get("gap_points") or [])
         plan = sorted(v for v in st["speeds"] if v not in gaps
@@ -188,6 +194,67 @@ def _refit(store, report, names, cutoff, mode, bounds):
                 "final points and a nonzero endpoint. No file written. %s" %
                 (", ".join("H%d" % h for h in missing), " / ".join(details)))
     return result, notes
+
+
+def _centre(values):
+    """Approximate geometric median of complex H1, as in phase_bench."""
+    z = sum(values) / len(values)
+    for _ in range(80):
+        weights = [1. / max(abs(c - z), 1e-12) for c in values]
+        new = sum(c * w for c, w in zip(values, weights)) / sum(weights)
+        if abs(new - z) < 1e-10:
+            break
+        z = new
+    return z
+
+
+def blend_h1(store, report, name, percent, direction):
+    """Change one H1 direction of a full table refit, including gap points."""
+    if percent not in (25, 50) or direction not in ("negative", "positive"):
+        raise ProfileError("use H1_BLEND=25 or 50 and H1_DIRECTION=negative"
+                           " or positive")
+    d = int(direction == "positive")
+    try:
+        # Validate the unmodified tables first. Blending must never hide
+        # an invalid correction or borrow H1 from the installed profile.
+        result, notes = tables.refit(store, report, "table", [name])
+        fresh = dict(_fresh_motors(store, report, [name]))
+        st = fresh[name]
+        tabs, prov = result[name]
+        pts = tabs[d].get(1) or []
+        speeds = {v for v, m, _ in pts if m}
+        if len(speeds) < 3:
+            raise ProfileError("need three nonzero H1 speeds in this direction")
+        values = {}
+        for r in st["report"]:
+            if not r.get("ok") or r["h"] != 1:
+                continue
+            if r["dir"] not in (-1, 1):
+                raise ProfileError("invalid H1 direction")
+            if r["dir"] != (1 if d else -1):
+                continue
+            v, c = round(r["speed"], 2), complex(*r["c"])
+            if not abs(c) <= models.cap(1) or r["speed"] not in st["speeds"]:
+                raise ProfileError("invalid H1 measurement")
+            if v in speeds:
+                values[v] = c
+        if set(values) != speeds:
+            raise ProfileError("H1 points do not match the report")
+        mid = _centre([values[v] for v in sorted(speeds)])
+        w = percent / 100.
+        blended = []
+        for v, m, p in pts:
+            if m:
+                z = (1 - w) * cmath.rect(m, p) + w * mid
+                m, p = round(abs(z), 5), round(cmath.phase(z), 4)
+            blended.append((v, m, p))
+        tabs[d][1] = profiles.validate_points(blended, name)
+        profiles.check_limits(tabs, store.own(name), name)
+        prov["source"] = None
+        notes[name][1, d] = "H1 blend %d%% from %d speeds" % (percent, len(speeds))
+        return result, notes
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as e:
+        raise ProfileError("invalid H1 blend input (%s)" % e)
 
 
 def protected_speeds(rows, plan, harmonics):

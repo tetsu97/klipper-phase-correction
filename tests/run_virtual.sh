@@ -62,7 +62,9 @@ G
     batch "$scenario-train"
     cp profile.json "$scenario/saved.json"
     cp init.gcode sim.gcode
-    cat >> sim.gcode <<'G'
+    report=$(basename "$scenario"/calibration-*.json)
+    cat >> sim.gcode <<G
+PHASE_CORRECTION_REFIT REPORT=$report STEPPER=stepper_x MODEL=table H1_BLEND=25 H1_DIRECTION=negative OUT=blend.json
 PHASE_CORRECTION_VERIFY SPEEDS=40,100,180 ACCEL=8000 REPEATS=3 BATCH_HISTORY=1
 M400
 G
@@ -75,6 +77,15 @@ from pathlib import Path
 from statistics import median
 import sys
 root = Path(sys.argv[1])
+trial = json.loads((root / "blend.json").read_text())
+assert trial["h1_blend"] == 25 and trial["h1_direction"] == "negative"
+assert list(trial["steppers"]) == ["stepper_x"]
+before = json.loads((root / "saved.json").read_text())["steppers"]["stepper_x"]
+after = trial["steppers"]["stepper_x"]
+assert "source" not in after
+for d, hs in before["tables"].items():
+    for h, pts in hs.items():
+        assert (after["tables"][d][h] != pts) == (d == "neg" and h == "1")
 for kind in ("calibration", "verify"):
     path, = root.glob(kind+"-*.json")
     data = json.loads(path.read_text())

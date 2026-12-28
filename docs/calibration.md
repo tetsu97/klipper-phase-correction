@@ -1141,7 +1141,7 @@ across and in Z, their ratios and warnings).
 | `PHASE_CORRECTION_LOAD [FILE=]` | Load a profile (default: the configured `profile`). A relative `FILE=` is looked up in the results directory. The whole file is checked first; on any error (also a report or another JSON file) the previous tables stay. Motors that are not in the file keep their current tables (refused when one of them was calibrated together with a motor in the file, `JOINT=1`: `CLEAR` first). `SAVE` afterwards writes everything to the configured profile. |
 | `PHASE_CORRECTION_CLEAR [STEPPER=]` | Clear tables in memory. The saved profile comes back at the next restart; follow with `SAVE` to make it permanent. |
 | `PHASE_CORRECTION_SETTINGS [<OPTION>=<value>] [<OPTION>=default] [RESET=1]` | Show or change the measurement settings that the web panel's Settings tab edits (see [configuration](configuration.md#settings-from-the-web-panel)). Option names as in `printer.cfg`, e.g. `CALIBRATION_MAX_SPEED=200`, `CALIBRATION_SPEEDS=20,40,80`, `CALIBRATION_CENTER=auto`, `ACCEL_CHIP="adxl345 toolhead"`; `=default` goes back to `printer.cfg`. Refused while a measurement runs. |
-| `PHASE_CORRECTION_REFIT REPORT= [MODEL=static] [STEPPER=] [OUT=] [MAX_MOTOR_SPEED=] [EXTRAPOLATION=off]` | Rebuild the tables from a saved `calibration-*.json` with another model, without moving the printer. Reports of another format (`schema`) are refused. Without `OUT=` the result is applied (then `SAVE`; refused while printing); with `OUT=name.json` it is written as a separate profile in the results directory, e.g. for a `VERIFY ARMS=` comparison (a plain file name; it may not replace the profile, `settings.json` or a report). |
+| `PHASE_CORRECTION_REFIT REPORT= [MODEL=static] [STEPPER=] [OUT=] [MAX_MOTOR_SPEED=] [EXTRAPOLATION=off] [H1_BLEND=0] [H1_DIRECTION=]` | Rebuild the tables from a saved `calibration-*.json` with another model, without moving the printer. Reports of another format (`schema`) are refused. Without `OUT=` the result is applied (then `SAVE`; refused while printing); with `OUT=name.json` it is written as a separate profile in the results directory, e.g. for a `VERIFY ARMS=` comparison (a plain file name; it may not replace the profile, `settings.json` or a report). |
 
 ENABLE, DISABLE, LOAD, CLEAR, `STATUS MSCNT=1`, REFIT without `OUT=` and the
 measurements are refused while a print is running or paused, because each of
@@ -1152,6 +1152,37 @@ print.
 
 The status is in Moonraker as the `phase_correction` object; see
 [status.md](status.md).
+
+### Experimental H1 smoothing
+
+Use a build with H1 blending support. Older versions can silently ignore
+these parameters. Check that the REFIT output explicitly says
+`H1 blend 25%` or `H1 blend 50%` before comparing files.
+
+Use a fresh `AXES=along` calibration of one independent motor with all its
+configured harmonics and a driver fingerprint. Start with the same report
+and `MODEL=table` as the active profile. Replace the filename and adjust the
+motor speeds for your printer. REFIT only writes files here. VERIFY moves
+the printer, so home it, clear the bed and supervise it.
+
+```text
+PHASE_CORRECTION_REFIT REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table STEPPER=stepper_x H1_BLEND=25 H1_DIRECTION=negative OUT=h125.json
+PHASE_CORRECTION_REFIT REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table STEPPER=stepper_x H1_BLEND=50 H1_DIRECTION=negative OUT=h150.json
+PHASE_CORRECTION_VERIFY STEPPER=stepper_x ARMS=on,file:h125.json,file:h150.json SPEEDS=44,48,52,56,60 REPEATS=4
+```
+
+With `H1_BLEND=25` or `50`, REFIT moves each nonzero H1 coefficient
+by that percentage toward the geometric median of the accepted complex
+coefficients in the selected direction (`negative` or `positive`). It
+requires at least three nonzero measured speeds and includes accepted
+gap points. Zero anchors, other harmonics and the opposite direction
+follow the ordinary table refit. The default is off.
+
+Use a separate `OUT=` file, the default fade and no speed experiment.
+Shared motors, WARM, MERGE, SPLIT, JOINT and kept results are excluded.
+Check individual speeds as well as the average. Blending can mask a real
+phase change. If only one point looks unusual, remeasure it and check
+the speeds on either side before changing the whole direction.
 
 ### Experimental H1 fade
 

@@ -347,11 +347,11 @@ def analyse(run_dir, cal=None, ref_db=None):
     txt = "\n".join(lines)
     open(os.path.join(run_dir, "result.txt"), "w").write(txt + "\n")
     print(txt)
-    plot(run_dir, res, spectra, noise, period, off_db, unit)
+    plot(run_dir, res, spectra, noise, period, off_db, unit, rate)
     return res
 
 
-def plot(run_dir, res, spectra, noise, period, off_db, unit):
+def plot(run_dir, res, spectra, noise, period, off_db, unit, rate):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -384,7 +384,7 @@ def plot(run_dir, res, spectra, noise, period, off_db, unit):
                 ps = spectra.get((axis, v, state))
                 if not ps:
                     continue
-                f = np.fft.rfftfreq(2 * (len(ps[0]) - 1), 1. / RATE)
+                f = np.fft.rfftfreq(2 * (len(ps[0]) - 1), 1. / rate)
                 p = np.mean(ps, axis=0)
                 ax2.semilogx(f[1:], 10 * np.log10(p[1:] + 1e-30) + off_db,
                              color=c, lw=1, label=state.upper())
@@ -394,7 +394,7 @@ def plot(run_dir, res, spectra, noise, period, off_db, unit):
                              label="background")
             for h in HARMONICS:
                 fh = h * v / period
-                if fh < RATE / 2:
+                if fh < rate / 2:
                     ax2.axvline(fh, color="#bbb", lw=0.6, ls=":")
                     ax2.text(fh, 0.97, " H%d" % h, fontsize=7, color="#777",
                              transform=ax2.get_xaxis_transform(),

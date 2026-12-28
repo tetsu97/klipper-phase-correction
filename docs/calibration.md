@@ -1141,7 +1141,7 @@ across and in Z, their ratios and warnings).
 | `PHASE_CORRECTION_LOAD [FILE=]` | Load a profile (default: the configured `profile`). A relative `FILE=` is looked up in the results directory. The whole file is checked first; on any error (also a report or another JSON file) the previous tables stay. Motors that are not in the file keep their current tables (refused when one of them was calibrated together with a motor in the file, `JOINT=1`: `CLEAR` first). `SAVE` afterwards writes everything to the configured profile. |
 | `PHASE_CORRECTION_CLEAR [STEPPER=]` | Clear tables in memory. The saved profile comes back at the next restart; follow with `SAVE` to make it permanent. |
 | `PHASE_CORRECTION_SETTINGS [<OPTION>=<value>] [<OPTION>=default] [RESET=1]` | Show or change the measurement settings that the web panel's Settings tab edits (see [configuration](configuration.md#settings-from-the-web-panel)). Option names as in `printer.cfg`, e.g. `CALIBRATION_MAX_SPEED=200`, `CALIBRATION_SPEEDS=20,40,80`, `CALIBRATION_CENTER=auto`, `ACCEL_CHIP="adxl345 toolhead"`; `=default` goes back to `printer.cfg`. Refused while a measurement runs. |
-| `PHASE_CORRECTION_REFIT REPORT= [MODEL=static] [STEPPER=] [OUT=] [MAX_MOTOR_SPEED=] [EXTRAPOLATION=off] [H1_BLEND=0] [H1_DIRECTION=]` | Rebuild the tables from a saved `calibration-*.json` with another model, without moving the printer. Reports of another format (`schema`) are refused. Without `OUT=` the result is applied (then `SAVE`; refused while printing); with `OUT=name.json` it is written as a separate profile in the results directory, e.g. for a `VERIFY ARMS=` comparison (a plain file name; it may not replace the profile, `settings.json` or a report). |
+| `PHASE_CORRECTION_REFIT REPORT= [MODEL=static] [STEPPER=] [OUT=] [MAX_MOTOR_SPEED=] [EXTRAPOLATION=off] [H1_BLEND=0] [H1_OMIT=] [H1_DIRECTION=]` | Rebuild the tables from a saved `calibration-*.json` with another model, without moving the printer. Reports of another format (`schema`) are refused. Without `OUT=` the result is applied (then `SAVE`; refused while printing); with `OUT=name.json` it is written as a separate profile in the results directory, e.g. for a `VERIFY ARMS=` comparison (a plain file name; it may not replace the profile, `settings.json` or a report). |
 
 ENABLE, DISABLE, LOAD, CLEAR, `STATUS MSCNT=1`, REFIT without `OUT=` and the
 measurements are refused while a print is running or paused, because each of
@@ -1168,6 +1168,48 @@ If the original table is active, compare `ARMS=off,on,file:static.json`
 with [VERIFY](#phase_correction_verify). Reuse prior verification results
 if the relevant variants and speeds were already measured. A calibration
 report cannot reconstruct an independent vibration measurement.
+
+### Checking a calibration point
+
+Check a saved calibration without moving, modifying the report or loading
+a profile. The usual CHECK without REPORT still checks printer readiness.
+
+```text
+PHASE_CORRECTION_CHECK REPORT=calibration-YYYYMMDD-HHMMSS.json STEPPER=stepper_x
+```
+
+For a fresh, independent ALONG calibration (schema 2 or 3), CHECK lists
+accepted points worth measuring again. It compares each order and direction
+with its immediate planned neighbours using the same short phase arc as
+the runtime. It skips missing, zero, duplicate and rejected neighbours.
+A recheck means the neighbours agree within 15% of the larger magnitude
+and the measured coefficient differs from their interpolation by more
+than 20% and at least 1 mrad. These are exploratory thresholds. A real
+resonance can also trigger a recheck. An unflagged point can still be wrong.
+
+New reports include a per-motor `quality` list with the signal/noise ratio,
+fit error divided by noise, residual fraction and, where available, signed
+phase and amplitude differences from the neighbour estimate. Missing ratios
+are null. These flags alone never alter the calibration.
+
+To compare one interior H1 point with interpolation, use its exact **motor
+speed** and direction. Replace the example speeds with ones on your table.
+
+```text
+PHASE_CORRECTION_REFIT REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table STEPPER=stepper_x H1_OMIT=52 H1_DIRECTION=negative OUT=omit52.json
+```
+
+This rebuilds the table from the report and drops only that knot. It requires
+three consecutive accepted, nonzero H1 measurements with the requested
+one in the middle, a fresh independent motor report with all configured
+orders, default fade and a separate output file. Use it without blending
+or extrapolation. For a fair test, first make sure the unmodified table
+from the same calibration is active. VERIFY moves the printer. Home it,
+clear the bed and supervise the test.
+
+```text
+PHASE_CORRECTION_VERIFY STEPPER=stepper_x ARMS=on,file:omit52.json SPEEDS=48,52,56 REPEATS=5
+```
 
 ### Experimental H1 smoothing
 

@@ -35,7 +35,7 @@ import numpy as np
 from . import extrapolate, groups
 from . import merge
 from . import metrics
-from . import models
+from . import models, quality
 from .actuators import has_field
 from .links import trouble
 from .measure import (
@@ -1492,6 +1492,11 @@ class Calibration(Runner):
             "interval_checks": checks,
             "split": self.split_report(n)}
         if not kept and not st["split"] and len(m.members) == 1:
+            if (not self.axes3d and not st["merged"]
+                    and not getattr(self, "warm", False)):
+                st["quality"] = quality.assess(st["report"], st["speeds"])
+                for msg in quality.notices(n, st["quality"]):
+                    self.info(msg)
             st["protected_speeds"] = extrapolate.protected_speeds(
                 st["report"], sorted(st["speeds"]), st["harmonics"])
         if kept:

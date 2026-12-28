@@ -274,3 +274,36 @@ def protected_speeds(rows, plan, harmonics):
                 if (a in ok) != (b in ok):
                     protected.update((a, b))
     return sorted(protected)
+
+
+def omit_h1(store, report, name, speed, direction):
+    """Trial file only. Remove one measured interior knot, never a taper."""
+    if direction not in ("negative", "positive"):
+        raise ProfileError("H1_OMIT requires a direction")
+    d = int(direction == "positive")
+    try:
+        result, notes = tables.refit(store, report, "table", [name])
+        st = dict(_fresh_motors(store, report, [name]))[name]
+        tabs, prov = result[name]
+        pts = tabs[d].get(1) or []
+        plan = sorted(st["speeds"])
+        i = plan.index(speed)
+        triple = plan[i-1:i+2]
+        if (len(triple) != 3 or len(set(plan)) != len(plan)
+                or speed <= 0 or speed != round(speed, 2)):
+            raise ProfileError("need a unique interior measured speed")
+        for v in triple:
+            matches = [r for r in st["report"] if r["speed"] == v
+                       and r["dir"] == (1 if d else -1) and r["h"] == 1]
+            if len(matches) != 1 or not matches[0].get("ok"):
+                raise ProfileError("need three consecutive accepted H1 points")
+        j = next((k for k, (v, m, _) in enumerate(pts) if v == speed), 0)
+        if [v for v, m, _ in pts[j-1:j+2] if m > 0] != triple:
+            raise ProfileError("H1 table does not match the measured speeds")
+        tabs[d][1] = profiles.validate_points(pts[:j] + pts[j+1:], name)
+        profiles.check_limits(tabs, store.own(name), name)
+        prov["source"] = None
+        notes[name][1, d] = "H1 omitted at %g mm/s for comparison" % speed
+        return result, notes
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as e:
+        raise ProfileError("invalid H1 omission (%s)" % e)

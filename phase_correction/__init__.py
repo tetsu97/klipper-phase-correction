@@ -24,7 +24,7 @@ import os
 import time
 
 from . import (accel, core, corexz, diagnostics, extrapolate, groups, linkguard,
-               models, panel_status, plots, profiles, prompt, settings,
+               models, panel_status, plots, profiles, prompt, quality, settings,
                tables)
 from .actuators import capabilities
 from .plain import plain
@@ -1787,7 +1787,18 @@ class PhaseCorrection:
     cmd_CHECK_help = "Check calibration prerequisites and motor state"
 
     def cmd_CHECK(self, gcmd):
-        gcmd.respond_info(diagnostics.readiness(self))
+        report = gcmd.get("REPORT", None)
+        if report is None:
+            gcmd.respond_info(diagnostics.readiness(self))
+            return
+        names = self.get_names(gcmd)
+        try:
+            data = profiles.read(self.resolve_file(report))
+            msg = quality.review(data, names)
+        except (ProfileError, KeyError, TypeError, ValueError, AttributeError,
+                ArithmeticError) as e:
+            raise gcmd.error("calibration quality: %s" % e)
+        gcmd.respond_info(msg)
 
     cmd_STATUS_help = "Report phase correction state"
 
@@ -2637,12 +2648,22 @@ class PhaseCorrection:
                 bounds[h] = tuple(settings.finite_param(
                     gcmd, k, None, above=0.) for k in keys)
         experiment = mode != "off" or cutoff is not None
+        omit = None
+        if gcmd.get("H1_OMIT", None) is not None:
+            omit = settings.finite_param(gcmd, "H1_OMIT", None, above=0.)
         blend = str(gcmd.get("H1_BLEND", "0"))
         direction = gcmd.get("H1_DIRECTION", "").lower()
         if blend not in ("0", "25", "50"):
             raise gcmd.error("H1_BLEND must be 0, 25 or 50")
         blend = int(blend)
-        if blend:
+        if omit is not None:
+            if (blend or experiment or not gcmd.get("STEPPER", None)
+                    or direction not in ("negative", "positive")):
+                raise gcmd.error("H1_OMIT requires STEPPER= and "
+                                 "H1_DIRECTION=negative or positive, "
+                                 "without blending or speed experiments")
+            extra.update(h1_omit=omit, h1_direction=direction)
+        elif blend:
             if (experiment or not gcmd.get("STEPPER", None)
                     or direction not in ("negative", "positive")):
                 raise gcmd.error("H1_BLEND requires STEPPER= and "
@@ -2650,8 +2671,8 @@ class PhaseCorrection:
                                  "without speed experiments")
             extra.update(h1_blend=blend, h1_direction=direction)
         elif direction:
-            raise gcmd.error("H1_DIRECTION requires H1_BLEND=25 or 50")
-        if experiment or blend:
+            raise gcmd.error("H1_DIRECTION requires H1_BLEND or H1_OMIT")
+        if experiment or blend or omit is not None:
             if model != "table" or not outfile:
                 raise gcmd.error(
                     "table experiments require MODEL=table and OUT=")
@@ -2670,7 +2691,10 @@ class PhaseCorrection:
                 extra.update(extrapolation=mode, max_motor_speed=cutoff)
         try:
             report = profiles.read(path)
-            if blend:
+            if omit is not None:
+                res, notes = extrapolate.omit_h1(
+                    self.store, report, names[0], omit, direction)
+            elif blend:
                 res, notes = extrapolate.blend_h1(
                     self.store, report, names[0], blend, direction)
             elif experiment:

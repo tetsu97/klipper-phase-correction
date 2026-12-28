@@ -135,7 +135,7 @@ class Readiness(unittest.TestCase):
 
     def check(self):
         lines = []
-        self.pc.cmd_CHECK(Stub(respond_info=lines.append))
+        self.pc.cmd_CHECK(Stub(respond_info=lines.append, get={}.get))
         return lines[0]
 
     def test_custom_sensor_and_no_profile(self):

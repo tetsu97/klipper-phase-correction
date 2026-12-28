@@ -154,7 +154,7 @@ def has_tables(tables):
     return any(t for d in tables.values() for t in d.values())
 
 
-def parse(data, names, harmonics, sets=None):
+def parse(data, names, harmonics, sets=None, *, trial=False):
     """Validate a decoded profile.  Returns (steppers, warnings) where
     steppers = {name: {"tables", "fingerprint", "calibrated"}}.  sets:
     {name: the harmonics of that stepper} (harmonics_<stepper>; default
@@ -162,6 +162,8 @@ def parse(data, names, harmonics, sets=None):
     like one of a harmonic that is not configured at all."""
     if not isinstance(data, dict):
         raise ProfileError("profile is not a JSON object")
+    if "h2_trial" in data and not trial:
+        raise ProfileError("H2 trial profiles are for VERIFY file arms only")
     if data.get("type") is not None:
         # calibration/verify reports also have "steppers"
         raise ProfileError("not a phase correction profile (a %s report)"

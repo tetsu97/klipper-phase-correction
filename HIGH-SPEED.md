@@ -196,3 +196,66 @@ and their `out_of_band` flags are preserved. The offline comparison
 tool applies the same rule to older reports. Results describe only
 the common measurable orders. Use the per-order counts to check
 coverage before comparing different speeds.
+
+## Optional H2 experiment with a measured control (beta.5)
+
+Use this offline experiment to test an H2 extension when all three final
+measurements succeeded but their complex scatter exceeds 25%. A failed,
+missing or zero final measurement does not justify an extension. Use a
+fresh single-motor ALONG calibration with the default fade. Choose an
+exact planned motor speed from 80 through 150 mm/s, preferably below the
+last measured speed so the test stays within a known range.
+
+```sh
+python3 tools/h2_trial.py prepare calibration-YYYYMMDD-HHMMSS.json stepper_x 80 new-trial
+```
+
+The output directory must be new. The tool excludes gap probes and all
+measurements above the cutoff. It requires at least one ordinary H1 or
+H2 hold. Both files keep these eligible holds through 245 motor mm/s
+and fade to zero at 280. Only the directions printed by the tool change
+between files. In those directions the control keeps the normal H2 fade.
+The other file transitions to a reduced estimate by 1.1 times the cutoff,
+holds to 245 and reaches zero at 280. These are table boundaries, not
+suggested test speeds.
+
+The estimate combines 85% of each accepted correction with 15% of its
+linear cancellation estimate. It favors higher speeds and downweights
+outliers using three Cauchy reweighting passes. At least three samples
+must agree within the estimator scale. The result cannot exceed the
+largest of the final three magnitudes or depart from the endpoint phase
+by 0.2 rad or more. These are experimental limits from one machine.
+
+Copy the two JSON files to the profile directory under unused names.
+Keep the originals separate. Use only VERIFY file arms on the same
+driver setup. Beta.5 rejects these files for live profile loading.
+Older versions lack this protection. Never use FORCE or replace a
+printing profile with these files. Follow the motion precautions above.
+Example for a machine already checked at these motor speeds:
+
+```text
+PHASE_CORRECTION_VERIFY STEPPER=stepper_x ARMS=file:h2-hold.json,file:h2-fill.json SPEEDS=85,93,115,145 REPEATS=3
+```
+
+Download the VERIFY report and run the review with Python 3 and NumPy.
+Pass the exact control and trial arm names in that order.
+
+```sh
+python3 tools/h2_trial.py review verify-YYYYMMDD-HHMMSS.json file:h2-hold.json file:h2-fill.json > review.csv
+```
+
+Each row compares a single motor, direction and speed. Negative change
+means lower displacement. The intervals are pointwise 95% t intervals on
+paired log ratios over repeats, without adjustment for multiple tests.
+At least three complete repeats are required. The review flags disturbed
+data, link warnings, missing coverage and a weak H2 reference. A clear
+increase in H2, combined harmonic displacement or broadband displacement
+is flagged as `worse`. An `improved` row requires both H2 and combined
+harmonic upper bounds below zero and no clear broadband increase.
+Check the broadband interval separately. An unchanged direction serves
+as a control for repeatability. With trial coefficient telemetry, equal
+coefficients are labelled `control` and changes outside H2 are rejected.
+For older reports, check which directions changed in the profiles yourself.
+Compare the speeds actually reported
+against the requested list. No result approves an unmeasured speed,
+quantifies sound pressure or automatically installs a profile.

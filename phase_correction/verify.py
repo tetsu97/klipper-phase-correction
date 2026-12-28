@@ -286,7 +286,7 @@ class Verification(Runner):
                     data = profiles.read(path)
                     parsed, _ = profiles.parse(
                         data, pc.names, pc.harmonics,
-                        getattr(pc, "motor_harmonics", None))
+                        getattr(pc, "motor_harmonics", None), trial=not previous)
                     if previous:
                         self._backup = (data, parsed)
                 else:

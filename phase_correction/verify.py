@@ -739,6 +739,8 @@ class Verification(Runner):
     def _report(self, plans, rows, spec):
         """Build the report without formatting console or prompt text."""
         arms, ref = self.arms, self.arms[0]
+        common = verification_stats.common_band(
+            rows, {n: self.motor_hs(n) for n in self.leaders})
         srows, dist_out = self._paired_rows(rows)
         by_arm = self._comparisons(plans, srows)
         unread, worse, sweep = {}, {}, {}
@@ -776,6 +778,8 @@ class Verification(Runner):
             "disturbed": dist_out or None,
             "link": link or None,
             "by_arm": by_arm}
+        if common:
+            report["mixed_band"] = common
         if arms == ["off", "on", "previous"]:
             # Pair within the same speed, direction and repeat. Intervals
             # against OFF cannot tell us which of two profiles is better.
@@ -878,6 +882,11 @@ class Verification(Runner):
         pc = self.pc
         arms, ref = self.arms, self.arms[0]
         lines = []
+        for item in report.get("mixed_band", []):
+            lines.append("%s at %g mm/s omitted %s from harmonic totals "
+                         "because sensor bandwidth varied between strokes."
+                         % (item["stepper"], item["speed"], ", ".join(
+                             "H%d" % h for h in item["excluded"])))
         cal_range, outside = {}, {}
         for name in self.leaders:
             if not self.sweep:

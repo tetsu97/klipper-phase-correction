@@ -182,3 +182,14 @@ displacement column stays blank when unavailable. Review rows flagged
 disturbed and check the noise floor separately. Relative dBFS depends on
 the recording setup. A quieter microphone recording alone cannot establish
 a mechanical improvement outside the accelerometer band.
+
+### Comparing strokes at the sensor limit
+
+If an order falls outside the measured band on only some strokes at
+the same motor speed, VERIFY excludes that order from the harmonic
+totals for that motor and speed across all arms. The report lists
+these exclusions in `mixed_band`. Individual `disp_h` measurements
+and their `out_of_band` flags are preserved. The offline comparison
+tool applies the same rule to older reports. Results describe only
+the common measurable orders. Use the per-order counts to check
+coverage before comparing different speeds.

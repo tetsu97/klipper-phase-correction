@@ -36,7 +36,9 @@ def measurements(report):
     if not groups or any(a != set(report["arms"]) for a in groups.values()):
         raise ValueError("incomplete set of arms in VERIFY report")
     rows = []
-    for r in report["rows"]:
+    strokes = [dict(r) for r in report["rows"]]
+    stats.common_band(strokes, report.get("motor_harmonics") or {})
+    for r in strokes:
         if (r["stepper"], r["rep"], r["speed"], r["dir"]) in drop:
             continue
         row = dict(r)

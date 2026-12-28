@@ -1,4 +1,5 @@
 """Pair VERIFY strokes across profiles, directions, speeds and repeats."""
+import math
 from pathlib import Path
 import sys
 import unittest
@@ -47,3 +48,24 @@ class TrialCompare(unittest.TestCase):
         report["rows"] = report["rows"][:-2]
         with self.assertRaises(ValueError):
             list(tc.comparisons(report))
+
+    def test_band_edge_never_counts_a_placeholder_as_an_improvement(self):
+        report = fixture()
+        r = report["rows"][0]
+        r["disp_h"]["2"] = 100.
+        r["disp_harm"] = math.hypot(100., 4.)
+        report["rows"][1]["out_of_band"] = [2]
+        row = next(tc.comparisons(report))
+        self.assertAlmostEqual(row[10], -50.)
+        self.assertEqual(r["disp_h"]["2"], 100.)
+        self.assertGreater(r["disp_harm"], 100.)
+
+    def test_common_band_preserves_motor_subset_and_raw_orders(self):
+        rows = [dict(stepper='x', speed=480, disp_h={1: 3., 2: 12., 4: 4.},
+                     disp_harm=9., disp_harm_all=13., out_of_band=mask)
+                for mask in ([], [4])]
+        notes = tc.stats.common_band(rows, {'x': [1, 4]})
+        self.assertEqual(notes[0]['excluded'], [4])
+        for r in rows:
+            self.assertEqual(r['disp_harm'], 3.)
+            self.assertAlmostEqual(r['disp_harm_all'], math.hypot(3., 12.))

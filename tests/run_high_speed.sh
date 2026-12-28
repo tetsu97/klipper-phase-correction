@@ -32,7 +32,7 @@ PHASE_CORRECTION_REF STEPPER=stepper_x MSCNT=100
 PHASE_CORRECTION_REF STEPPER=stepper_y MSCNT=100
 G
 batch() {
-    "$PY" klippy/klippy.py sim.cfg -i sim.gcode -o /dev/null -d "$T/h723.dict" \
+    "$PY" klippy/klippy.py sim.cfg -i sim.gcode -o "$1.bin" -d "$T/h723.dict" \
         -l "$1.log" > "$1-console.log" 2>&1 || { tail -25 "$1.log"; exit 1; }
     if grep -Eq 'Traceback|Transition to shutdown' "$1.log"; then exit 1; fi
 }
@@ -46,11 +46,11 @@ cp init.gcode sim.gcode
 cat >> sim.gcode <<G
 PHASE_CORRECTION_REFIT REPORT=$cal MODEL=table EXTRAPOLATION=high_speed H1_HOLD=580 H1_END=640 OUT=h1.json
 PHASE_CORRECTION_REFIT REPORT=$cal MODEL=table EXTRAPOLATION=high_speed H1_HOLD=580 H1_END=640 H2_HOLD=410 H2_END=460 OUT=both.json
-PHASE_CORRECTION_VERIFY SPEEDS=280,400,566 MAX_SPEED=410 ACCEL=8000 REPEATS=3 ARMS=off,on,file:h1.json,file:both.json
+PHASE_CORRECTION_VERIFY SPEEDS=280,300,400,480,566,600 MAX_SPEED=430 ACCEL=8000 REPEATS=3 ARMS=off,on,file:h1.json,file:both.json
 M400
 G
 batch compare
 cmp profile.json saved.json
 grep -q '"trial_coefficients"' verify-*.json
 "$PY" "$T/high_speed_check.py"
-echo "CoreXY 280/400/566 simulation passed"
+echo "CoreXY 280 to 600 simulation passed"

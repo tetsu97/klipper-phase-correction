@@ -81,3 +81,34 @@ def total(pairs, speeds):
     out["change"], out["ci"] = metrics.log_ratio_ci(lr)
     out.update(off_um=float(np.mean(offs)), on_um=float(np.mean(ons)))
     return out
+
+
+def common_band(rows, motor_harmonics):
+    """Use the same orders in RSS for every stroke at one motor speed.
+
+    At the sensor limit, measured sample rate can fluctuate across arms.
+    Preserve individual measurements for per-order analysis. Only recalculate
+    the aggregate where coverage actually differs. Supports JSON string keys.
+    """
+    groups = {}
+    for row in rows:
+        groups.setdefault((row["stepper"], row["speed"]), []).append(row)
+    notes = []
+    for (name, speed), group in sorted(groups.items()):
+        masks = [set(r.get("out_of_band", ())) for r in group]
+        if all(mask == masks[0] for mask in masks):
+            continue
+        excluded = set.union(*masks)
+        mixed = sorted(excluded - set.intersection(*masks))
+        orders = motor_harmonics.get(name)
+        if orders is None and any("disp_harm_all" in r for r in group):
+            raise ValueError("need motor_harmonics for mixed coverage")
+        for r in group:
+            data = {int(h): x for h, x in r["disp_h"].items()
+                    if int(h) not in excluded}
+            r["disp_harm"] = math.sqrt(sum(x*x for h, x in data.items()
+                                           if orders is None or h in orders))
+            if "disp_harm_all" in r:
+                r["disp_harm_all"] = math.sqrt(sum(x*x for x in data.values()))
+        notes.append(dict(stepper=name, speed=speed, excluded=mixed))
+    return notes

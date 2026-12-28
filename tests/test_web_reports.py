@@ -79,6 +79,8 @@ assert.equal(f.args(),"");
                      html.index("function repeatAdvice(")]
         code += html[html.index("function verifies("):
                      html.index("function isStale(")]
+        code += html.split("// >>> profile comparison")[1].split(
+            "// <<< profile comparison")[0]
         code += html[html.index("function logAvg("):
                      html.index("function verKpi(")]
         subprocess.run([NODE, "-"], input=code + r"""

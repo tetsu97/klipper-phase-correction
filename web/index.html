@@ -1308,6 +1308,15 @@ function nextStep() {
     msg = `<b>${mism ? "Recalibrate" : "Next: calibrate"}</b> · about ${estMin("calibration")} min for ${leaders(p).length} motor${leaders(p).length > 1 ? "s" : ""}${Object.keys(p.groups || {}).length ? " (a motor group counts once)" : ""}. The toolhead runs fast strokes across the whole bed.`;
     act = "b-cal";
   } else if (!r.verified) {
+    if (r.homed && !r.why && canCompare(p)) {
+      return `<div class="card next"><div class="row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div><b>Next: verify the new profile</b><br>Compare off, current and previous in one run.
+        Both profiles stay saved.${p.verify_midpoints ? " Open Speeds to include midpoints." : ""}</div>
+        <div class="row" style="flex-wrap:wrap;gap:8px">
+          <button class="btn primary" data-click="b-compare">Verify and compare…</button>
+          <button class="btn" data-click="b-verify">Verify off vs on…</button>
+        </div></div></div>`;
+    }
     msg = `<b>Next: verify the correction</b> · about ${estMin("verify")} min. Measures the vibration with the correction on and off; until then the numbers below are the calibration's estimate.`;
     act = "b-verify";
   } else if (!r.homed) {
@@ -1378,7 +1387,7 @@ function viewOverview() {
     <span class="k">Harmonics</span><span>${esc(hsText(p.harmonics) || "–")}${hsOwn(p) ? `<br><span class="muted">per motor:</span> ${esc(hsOwnText(p))}` : ""}</span>
     <span class="k">Profile saved</span><span>${esc(p.saved || "never")}</span>
     ${p.previous ? `<span class="k">Previous</span><span>saved ${esc(p.previous)} <button class="btn" id="b-restore" style="margin-left:8px;padding:2px 10px" ${runState().busy || runState().printing ? "disabled" : ""} title="swap the current profile with the previous one (again swaps back)">Restore…</button>
-    ${p.compare_previous ? `<button class="btn" id="b-compare" ${r.why ? "disabled" : ""} title="${esc(r.why || "Compare without swapping profiles")}">Compare with previous…</button>` : ""}</span>` : ""}
+    ${canCompare(p) ? `<button class="btn" id="b-compare" ${r.why ? "disabled" : ""} title="${esc(r.why || "Compare without swapping profiles")}">Compare with previous…</button>` : ""}</span>` : ""}
     <span class="k">Correction</span><span>${p.enabled ? "on" : "off"}${Object.entries(p.active || {}).length ? " (" + Object.entries(p.active).map(([n, a]) => `${esc(n)} ${a ? "attached" : "idle"}`).join(", ") + ")" : ""}</span>
     ${Object.keys((p.checks || {}).accel || {}).length ? `<span class="k">Accelerometer</span><span>${Object.entries(p.checks.accel).map(([n, a]) => `${esc(n)} <b>${esc(a.chip || "none")}</b> <span class="muted">(${esc(a.source)})</span>${/, also (possible|present):/.test(a.source || "") ? ' <span style="color:var(--warn)">chosen by the config order</span>' : ""}${a.chip && !a.found ? ' <span style="color:var(--crit)">not in the config</span>' : ""}`).join("<br>")} <a href="?tab=settings" class="small">change</a></span>` : ""}
     <span class="k">Results</span><span class="muted">${esc(resultsDir() || p.profile || "–")}</span>
@@ -1554,7 +1563,7 @@ async function fillOverview() {
     const done = new Set();
     for (const [key, v] of Object.entries(vok))
       if (verifies(v.data) && !isStale(v, cals[key], key)) covered(v.data, key).forEach(s => done.add(s));
-    let h = `<div class="tiles" style="margin-bottom:12px">`;
+    let h = comparisonOverview(vers, want) + `<div class="tiles" style="margin-bottom:12px">`;
     const names = uniq(Object.keys(vers).concat(Object.keys(cals))).sort();
     for (const n of names) {
       const s = vers[n] && verSummary(vers[n].data)[n], k = cals[n] && calKpi(cals[n].data.steppers[n]);
@@ -2161,45 +2170,102 @@ function verifyHelp(an) {
   </ul></details>`;
 }
 // >>> profile comparison
-function comparisonVerdict(data, n, current) {
-  const d = data.current_vs_previous[n], ci = d.total.ci;
-  if (!current) return "Historical result. Compare again before changing profiles.";
+function canCompare(p) {
+  return !!(p.saved && p.previous && p.compare_previous && !p.forced &&
+    !p.profile_error && p.profile_ok !== false && !Object.keys(p.profile_problems || {}).length);
+}
+function comparisonCurrent(data, n) {
+  const p = pc();
+  return !p.forced && !p.profile_error && p.profile_ok !== false &&
+    data.previous_saved && data.previous_saved === p.previous &&
+    covered(data, n).every(m => !p.profile_problems?.[m]) && fits(data, n, true) === true;
+}
+// A whole-profile recommendation needs one complete run. Never pool
+// different reports or infer agreement from a missing motor or direction.
+function comparisonOverview(vers, want) {
+  const first = vers[want[0]], data = first?.data;
+  if (!canCompare(pc()) || !first?.file || !data?.current_vs_previous ||
+      !Array.isArray(data.arms) || data.arms.join(",") !== "off,on,previous" || data.sweep ||
+      !want.every(n => vers[n]?.file === first.file && comparisonCurrent(data, n))) return "";
+  const decisions = want.map(n => comparisonDecision(data, n, true));
+  const choice = decisions[0]?.choice;
+  const agree = choice && decisions.every(d => d.choice === choice);
+  const title = !agree ? "Review before switching profiles" : choice === "on"
+    ? "Keep the current profile" : "Review the previous profile before restoring";
+  const details = want.map((n, i) => {
+    const d = decisions[i];
+    const label = d.choice === "on" ? "Current profile measured lower" :
+      d.choice === "previous" ? "Previous profile measured lower" : d.text;
+    return `<li><b>${esc(n)}</b> · ${label}</li>`;
+  }).join("");
+  return `<div class="card"><h3>${title}</h3><ul>${details}</ul>
+    <div class="sub">Motor harmonics at the tested speeds. Restore swaps all motors. No profile has been changed by verification.</div></div>`;
+}
+function completeDirections(rows, cells, repeats) {
+  if (!Array.isArray(rows) || !Number.isInteger(repeats) || repeats < 3 ||
+      rows.length !== 2*cells.length) return false;
+  const missing = new Set(cells.flatMap(c => [-1,1].map(d => [c.speed,d].join("/"))));
+  return missing.size === rows.length && rows.every(r => Number.isFinite(r?.speed) &&
+    [-1,1].includes(r.direction) && r.pairs === repeats &&
+    ["improved","regression","inconclusive"].includes(r.status) &&
+    (r.reason == null || ["interval","small"].includes(r.reason)) &&
+    Array.isArray(r.ci) && r.ci.length === 2 && r.ci.every(Number.isFinite) &&
+    r.ci[0] <= r.ci[1] && (r.status !== "improved" || r.ci[1] < 0) &&
+    (r.status !== "regression" || r.ci[0] > 0) &&
+    missing.delete([r.speed,r.direction].join("/")));
+}
+function comparisonDecision(data, n, current) {
+  const review = text => ({text});
+  const d = data.current_vs_previous?.[n], ci = d?.total?.ci;
+  if (!current) return review("Historical result. Compare again before changing profiles.");
   const kept = data.disturbed?.[n]?.kept_speeds;
   if (Array.isArray(kept) && kept.length)
-    return "Disturbed strokes retained at " + esc(kept.join(", ")) + " mm/s. Repeat before choosing a profile.";
-  if (data.moves?.[n]) return "Combined move. Review all moves before choosing a profile.";
-  if (!d.cells.length || !Array.isArray(ci) || ci.length !== 2 ||
+    return review("Disturbed strokes retained at " + esc(kept.join(", ")) + " mm/s. Repeat before choosing a profile.");
+  if (data.moves?.[n]) return review("Combined move. Review all moves before choosing a profile.");
+  if (!d?.cells?.length || !Array.isArray(d.cells) || !Array.isArray(ci) || ci.length !== 2 ||
       !ci.every(Number.isFinite) || ci[0] > ci[1] ||
       d.cells.some(c => speedEvidence(c) === "missing" || c.blocks < 3 || c.pairs !== 2 * c.blocks))
-    return "Incomplete comparison. Repeat with at least three complete repeats.";
+    return review("Incomplete comparison. Repeat with at least three complete repeats.");
   if (Array.isArray(d.evidence)) {
-    const lower = d.evidence.some(r => r.status === "improved");
-    const higher = d.evidence.some(r => r.status === "regression");
+    const lower = d.evidence.some(r => r?.status === "improved");
+    const higher = d.evidence.some(r => r?.status === "regression");
     if (lower && higher || lower && ci[0] > 0 || higher && ci[1] < 0)
-      return "Mixed result. Check individual directions before switching.";
+      return review("Mixed result. Check individual directions before switching.");
     if (!lower && !higher)
-      return "Inconclusive by direction. Repeat before choosing a profile.";
+      return review("Inconclusive by direction. Repeat before choosing a profile.");
   }
   const up = d.cells.some(c => speedEvidence(c) === "higher");
   const down = d.cells.some(c => speedEvidence(c) === "lower");
-  if (up && down) return "Mixed result. Check the speeds you print at before switching.";
-  if (ci[1] < 0 && !up) return "Current profile has lower vibration overall on this motor. Keep it.";
-  if (ci[0] > 0 && !down) return "Previous profile has lower vibration overall on this motor. Review all motors before using Restore.";
-  return "No clear overall winner. Keep the current profile pending more measurements.";
+  if (up && down) return review("Mixed result. Check the speeds you print at before switching.");
+  const choice = ci[1] < 0 && !up ? "on" : ci[0] > 0 && !down ? "previous" : null;
+  if (!choice) return review("No clear overall winner. Repeat before choosing a profile.");
+  if (!completeDirections(d.evidence, d.cells, data.repeats) ||
+      d.cells.some(c => c.blocks !== data.repeats) ||
+      (Array.isArray(data.mixed_band) && data.mixed_band.some(r => r?.stepper === n)))
+    return review("Incomplete direction or sensor coverage. Verify again before switching.");
+  const off = data.by_arm?.[choice]?.[n]?.disp_harm;
+  if (!completeDirections(off?.evidence, d.cells, data.repeats) ||
+      !off.evidence.some(r => r.status === "improved") ||
+      off.evidence.some(r => r.status === "regression") ||
+      !Array.isArray(off.total?.ci) || off.total.ci.length !== 2 ||
+      !off.total.ci.every(Number.isFinite) || off.total.ci[0] > off.total.ci[1] || off.total.ci[1] >= 0)
+    return review("Check the comparison with correction off before choosing a profile.");
+  return {choice, text: choice === "on"
+    ? "Current profile has lower vibration overall on this motor. Keep it."
+    : "Previous profile has lower vibration overall on this motor. Review all motors before using Restore."};
 }
 function profileComparison(data, n) {
   const d = data.current_vs_previous?.[n];
   if (!d || !Array.isArray(d.cells) || !d.total) return "";
-  const off = data.by_arm.on[n].disp_harm.cells;
-  const prev = data.by_arm.previous[n].disp_harm.cells;
+  const off = data.by_arm?.on?.[n]?.disp_harm?.cells;
+  const prev = data.by_arm?.previous?.[n]?.disp_harm?.cells;
+  if (!Array.isArray(off) || !Array.isArray(prev)) return "";
   const series = [
     {name:"Off", color:css("--off"), points:off.map(c => [c.speed,c.off_um])},
     {name:"Previous", color:css("--s3"), points:prev.map(c => [c.speed,c.on_um])},
     {name:"Current", color:css("--on"), points:off.map(c => [c.speed,c.on_um])}
   ];
-  const p = pc(), members = covered(data, n);
-  const current = !p.forced && !p.profile_error && data.previous_saved && data.previous_saved === p.previous &&
-    members.every(m => !p.profile_problems?.[m]) && fits(data, n, true) === true;
+  const current = comparisonCurrent(data, n);
   const overall = d.total.ci?.length === 2 && d.total.ci.every(Number.isFinite)
     ? " · paired 95 % CI " + pct(d.total.ci[0]) + " … " + pct(d.total.ci[1]) : "";
   const range = c => speedEvidence(c) === "missing" ? "Insufficient data" :
@@ -2214,7 +2280,7 @@ function profileComparison(data, n) {
     <div class="sub">Previous saved ${esc(data.previous_saved || "unknown")} · negative means lower motor vibration with the current profile${overall}</div>
     ${legend(series.map(s => ({label:s.name,color:s.color})))}
     ${chart({series, xlog:d.cells.length > 1, xLabel:"speed [mm/s]", yLabel:"motor vibration [µm]",unit:"µm",xUnit:"mm/s",height:220})}
-    <p><b>${comparisonVerdict(data,n,current)}</b></p>
+    <p><b>${comparisonDecision(data,n,current).text}</b></p>
     <div style="overflow-x:auto"><table class="data"><tr><th>mm/s</th><th>Previous µm</th><th>Current µm</th><th>Change</th><th>Paired 95 % CI</th><th>Both directions pooled</th></tr>${rows}</table></div>
     <div class="sub">Paired by direction and repeat. Restore swaps the whole profile. This comparison changes no saved tables.</div></div>`;
 }
@@ -3799,7 +3865,7 @@ async function verifyDialog(compare) {
   const p = pc(), previous = p.previous;
   const snapshot = state => JSON.stringify([state.previous, state.saved, state.tables_id, state.trim]);
   const before = compare && snapshot(p);
-  if (compare && (!previous || !p.compare_previous || !stillOk())) return;
+  if (compare && (!canCompare(p) || !stillOk())) return;
   const f = spForm("verify"), af = accelForm(), sw = sweepForm();
   if (compare) f.secOf = () => 1.5 * spInfo("verify").sec;
   const intro = compare ? `<b>Compare off, current and previous (${esc(previous)})</b> in one run.
@@ -3815,7 +3881,7 @@ async function verifyDialog(compare) {
   }, "Start verification") && ok() && stillOk()) {
     // a sweep makes its own speeds: only the toolhead limit of the speed form applies
     const sp = sw.on() ? f.args().replace(/ (?:SPEEDS|MIDPOINTS)=\S+/g, "") : f.args();
-    if (compare && snapshot(pc()) !== before) {
+    if (compare && (!canCompare(pc()) || snapshot(pc()) !== before)) {
       S.cmdError = {cmd:"Compare", msg:"Profiles changed. Open the comparison again."};
       setTab("overview"); return;
     }

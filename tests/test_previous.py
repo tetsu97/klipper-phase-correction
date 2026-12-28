@@ -107,6 +107,34 @@ class Previous(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "needs node")
 class Panel(unittest.TestCase):
+    def test_follow_up_after_calibration(self):
+        html = (HERE.parent / "web/index.html").read_text(encoding="utf-8")
+        code = html[html.index("function nextStep()"):html.index("// the link guard (linkguard.py)")]
+        code += html[html.index("function canCompare("):html.index("function comparisonCurrent(")]
+        subprocess.run(["node", "-"], text=True, check=True, input=code + r"""
+const assert = require("assert").strict, esc=String, estMin=()=>2, leaders=()=>["x"];
+const p = {saved:"now",previous:"then",compare_previous:true,verify_midpoints:true};
+const state = {p,ok:true,homed:true}, runState = () => state;
+assert.match(nextStep(),/data-click="b-compare"/);
+assert.match(nextStep(),/data-click="b-verify"/);
+assert.match(nextStep(),/midpoints/);
+assert.doesNotMatch(nextStep(),/PHASE_CORRECTION_|RESTORE/);
+for (const key of ["verified","busy","printing","why"]) {
+  state[key]=true;
+  assert.doesNotMatch(nextStep(),/b-compare/);
+  delete state[key];
+}
+state.homed=false;
+assert.match(nextStep(),/b-home/);
+assert.doesNotMatch(nextStep(),/b-compare/);
+state.homed=true;
+for (const change of [{profile_ok:false},{previous:null},{compare_previous:false},
+    {profile_problems:{x:"driver"}},{forced:true},{saved:null}]) {
+  state.p={...p,...change};
+  assert.doesNotMatch(nextStep(),/b-compare/);
+}
+""")
+
     def test_verdict_and_staleness(self):
         html = (HERE.parent / "web/index.html").read_text(encoding="utf-8")
         code = html[html.index("const pct ="):html.index("const rms =")]
@@ -118,13 +146,22 @@ class Panel(unittest.TestCase):
         code += html[html.index("function covered("):html.index("function isStale(")]
         subprocess.run(["node", "-"], text=True, check=True, input=code + r"""
 const assert = require("assert").strict, esc=String, fmt=String;
-const pc=()=>({previous:"then",tables_id:{x:"now"}}), css=String, legend=()=>"",
+const state={saved:"today",previous:"then",compare_previous:true,tables_id:{x:"now",y:"y1"}};
+const pc=()=>state, css=String, legend=()=>"",
       chart=x=>{assert.equal(x.series.length,3);return "chart";};
 const cell={speed:20,pairs:6,blocks:3,ci:[.1,.3],change:.2,off_um:5,on_um:6};
 const d={total:{ci:[.1,.3],change:.2},cells:[cell]};
-const a={x:{disp_harm:d}}, data={type:"verify",by_arm:{on:a,previous:a},previous_saved:"then",
-  tables_id:{x:"now"},current_vs_previous:{x:d}};
+const dirs=(speed,status="improved")=>[-1,1].map(direction=>({speed,direction,pairs:3,status,
+  ci:status==="improved"?[-.5,-.1]:[.1,.5]}));
+const a={x:{disp_harm:{cells:d.cells,total:{ci:[-.6,-.4]},evidence:dirs(20)}}};
+const data={type:"verify",arms:["off","on","previous"],repeats:3,
+  by_arm:{on:a,previous:a},previous_saved:"then",
+  tables_id:{x:"now",y:"y1"},current_vs_previous:{x:d}};
+const vers={x:{file:"same",data},y:{file:"same",data}};
+const overview=()=>comparisonOverview(vers,["x","y"]);
 const render=()=>profileComparison(data,"x");
+assert(render().includes("Incomplete direction"));
+d.evidence=dirs(20,"regression");
 assert(render().includes("Review all motors"));
 data.meta={steppers:{x:{trim:.9}}};
 assert(render().includes("Historical"));
@@ -143,6 +180,39 @@ d.cells.push({...cell,ci:[-.6,-.2],change:-.4,speed:30});
 assert(render().includes("Mixed result"));
 d.cells.shift();
 d.total.ci=[-.4,-.1];
+d.evidence=dirs(30);
+a.x.disp_harm.evidence=dirs(30);
+a.y=a.x;
+assert(overview().includes("Review before switching"));
+data.current_vs_previous.y=JSON.parse(JSON.stringify(d));
+assert(overview().includes("Keep the current profile"));
+vers.y.file="other";
+assert.equal(overview(),"");
+vers.y.file="same";
+state.tables_id.y="other";
+assert.equal(overview(),"");
+state.tables_id.y="y1";
+state.profile_problems={y:"changed"};
+assert.equal(overview(),"");
+delete state.profile_problems;
+state.forced=true;
+assert.equal(overview(),"");
+delete state.forced;
+data.current_vs_previous.y={total:{ci:[.1,.2]},cells:[cell],evidence:dirs(20,"regression")};
+a.y={disp_harm:{total:{ci:[-.6,-.4]},evidence:dirs(20)}};
+assert(overview().includes("Review before switching"));
+d.evidence[0].direction=1;
+assert(render().includes("Incomplete direction"));
+d.evidence=dirs(30);
+d.evidence[1].reason="disturbed";
+assert(render().includes("Incomplete direction"));
+d.evidence=dirs(30);
+data.mixed_band=[{stepper:"x",speed:30}];
+assert(render().includes("sensor coverage"));
+delete data.mixed_band;
+a.x.disp_harm.evidence=dirs(30,"regression");
+assert(render().includes("correction off"));
+a.x.disp_harm.evidence=dirs(30);
 assert(render().includes("Keep it"));
 d.evidence=[{status:"inconclusive"}];
 assert(render().includes("Inconclusive by direction"));

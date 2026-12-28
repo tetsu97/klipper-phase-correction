@@ -151,8 +151,18 @@ below).
   harmonics marked, and an on/off map in dB over speed and frequency. In
   **Overview → Profile**, choose **Compare with previous** to [measure
   three states](calibration.md#compare-with-the-previous-profile).
-  The panel highlights changes by speed and only suggests a winner with
-  at least three complete repeats per speed and a clear overall interval.
+  After calibration, **Verify and compare** opens the same confirmation
+  dialog when a matching backup is available. You can also choose **Verify
+  off vs on**. Open **Speeds** to include midpoints on supported versions.
+  Neither option starts a second run automatically.
+
+  Overview recommends a profile only when one report covers all configured
+  motors and they agree. Each motor needs at least three complete repeats
+  per speed, usable data in both directions, a clear overall interval and
+  support from the directional checks. The preferred profile also needs to
+  improve on correction off without a confirmed regression in either
+  direction. Older reports without directional evidence remain readable.
+  Compare again to obtain a recommendation.
   If too many disturbed strokes had to stay in the data, repeat the
   comparison at the indicated speeds. For combined moves the panel
   shows the measured differences without recommending a profile.

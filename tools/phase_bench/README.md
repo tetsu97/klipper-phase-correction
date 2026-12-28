@@ -178,3 +178,23 @@ values indicate underestimation. Incomplete groups, flagged strokes, alias
 risks and zero levels are excluded. Check the sample counts and group by
 harmonic. With few repeats, individual scatter estimates are highly variable.
 Keep this output local as it includes motor and arm names.
+
+### Host latency replay
+
+On Linux, point the benchmark at a **copy** of a trusted firmware tree and
+a local, complete RAW capture. Use the firmware Python environment plus
+NumPy. No live printer, serial device or configuration is opened.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python tools/phase_bench/host_profile.py /tmp/fw raw-verify-EXAMPLE.npz --raw
+```
+
+Compare separate fresh processes with and without `--raw`. All timing arrays
+give median, p95, p99 and max in milliseconds. A 5 ms heartbeat shares
+the firmware reactor with callbacks replaying recorded samples at 12 ms
+intervals after each callback returns. GC runs under reactor control.
+High-water RSS includes preloaded fixtures. The peak delta is more useful
+than absolute RSS. This measures conversion, projection, cruise selection,
+lock-in, optional retention and FFT. It excludes MCU history lookup, USB,
+physical motion, compression and report generation. A late heartbeat in
+this accelerated replay is not a measured printer shutdown.

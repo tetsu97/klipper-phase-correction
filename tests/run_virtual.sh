@@ -64,6 +64,8 @@ G
     cp init.gcode sim.gcode
     report=$(basename "$scenario"/calibration-*.json)
     cat >> sim.gcode <<G
+PHASE_CORRECTION_CHECK REPORT=$report STEPPER=stepper_x
+PHASE_CORRECTION_REFIT REPORT=$report STEPPER=stepper_x MODEL=table H1_OMIT=100 H1_DIRECTION=negative OUT=omit.json
 PHASE_CORRECTION_REFIT REPORT=$report STEPPER=stepper_x MODEL=table H1_BLEND=25 H1_DIRECTION=negative OUT=blend.json
 PHASE_CORRECTION_VERIFY SPEEDS=40,100,180 ACCEL=8000 REPEATS=3 BATCH_HISTORY=1
 M400
@@ -82,6 +84,11 @@ assert trial["h1_blend"] == 25 and trial["h1_direction"] == "negative"
 assert list(trial["steppers"]) == ["stepper_x"]
 before = json.loads((root / "saved.json").read_text())["steppers"]["stepper_x"]
 after = trial["steppers"]["stepper_x"]
+omit = json.loads((root / "omit.json").read_text())
+assert omit["h1_omit"] == 100
+expected = json.loads(json.dumps(before["tables"]))
+expected["neg"]["1"] = [p for p in expected["neg"]["1"] if p[0] != 100]
+assert omit["steppers"]["stepper_x"]["tables"] == expected
 assert "source" not in after
 for d, hs in before["tables"].items():
     for h, pts in hs.items():
@@ -120,3 +127,33 @@ grep -q 'no accelerometer samples' loss.log loss-console.log
 if grep -q 'Traceback' loss.log loss-console.log; then exit 1; fi
 cmp profile.json stress/saved.json
 echo "Dropped samples warned. Sensor loss rejected and profile unchanged."
+# Calibration with the optional local recheck enabled, on the quiet plant.
+mkdir robust
+sed "s!^results_dir: .*!results_dir: $W/robust!" base.cfg > sim.cfg
+cp init.gcode sim.gcode
+echo "PHASE_CORRECTION_CALIBRATE STEPPER=stepper_x SPEEDS=40,52,64 ROBUST=1 GAPS=0 ACCEL=3000" >> sim.gcode
+batch robust
+"$PY" - robust/calibration-*.json <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1]) as f:
+    motor = json.load(f)["steppers"]["stepper_x"]
+assert motor["quality"] and motor["robust"]["decision"] == "unchanged"
+assert not motor["kept"]
+PYTHON
+mkdir transient
+sed -e '/^\[switchsim xy\]/a scenario: transient' \
+    -e "s!^results_dir: .*!results_dir: $W/transient!" base.cfg > sim.cfg
+batch transient
+"$PY" - transient/calibration-*.json <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+st = data["steppers"]["stepper_x"]
+out = st["robust"]
+print("Transient", out["decision"], out.get("candidate"))
+assert out["decision"] == "accepted", out
+assert out["flagged"] and not st["kept"]
+assert sum(x["kind"] == "robust_verify" for x in data["runs"]) == 24
+PYTHON

@@ -2,6 +2,11 @@
 
 ## 0.18.0-beta.6 (2026-12-28)
 
+* [Review saved calibration points](docs/calibration.md#checking-a-calibration-point)
+  with CHECK REPORT=. REFIT H1_OMIT= writes a separate comparison table.
+* [ROBUST=1](docs/calibration.md#experimental-robust-recheck) optionally
+  remeasures one suspect H1 point per independent motor and checks the
+  change with new paired measurements before keeping it.
 * Compare [H1 smoothing](docs/calibration.md#experimental-h1-smoothing)
   in one direction with `REFIT MODEL=table H1_BLEND=25` or `50`.
   Requires an independent motor, explicit direction and separate output

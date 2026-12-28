@@ -123,6 +123,7 @@ def high_plan_note(m, speeds, current=None):
 
 
 class Calibration(Runner):
+    robust = False
     joint_run = False   # JointCalibration: a JOINT=1 run
     merges = {}     # MERGE=1 (load_merge); empty: a normal calibration
     gaps = False    # GAPS=1: measure the flagged gaps in the same run
@@ -206,6 +207,11 @@ class Calibration(Runner):
             raise gcmd.error("MERGE=1 needs SPEEDS= (the speeds to measure "
                              "again or to add)")
         self.model = gcmd.get("MODEL", self.cfg.get("model", "table")).lower()
+        self.robust = bool(gcmd.get_int("ROBUST", 0, minval=0, maxval=1))
+        self.robust_results = {}
+        if self.robust:
+            from . import robust
+            robust.check(self)
         if self.model not in models.MODELS:
             raise gcmd.error("MODEL must be one of %s"
                              % ", ".join(models.MODELS))
@@ -683,6 +689,10 @@ class Calibration(Runner):
             return fits[s]
         p, other = {}, 0
         for e in entries:
+            if e.get("robust"):
+                # The selected coefficient passed the comparison. The
+                # original G at this suspect point is not a trusted prior.
+                continue
             key = (float(e["speed"]), int(e["dir"]))
             h = int(e["h"])
             s, then = origin(e)
@@ -1154,6 +1164,9 @@ class Calibration(Runner):
             models.low_hold(self.pc.steppers[m.name].fingerprint()),
             models.failed_from_report(report, hs),
             models.hold_max(m.period))
+        if self.robust:
+            from . import robust
+            tables = robust.recheck(self, m, plan, report, tables)
         return tables, report, notes
 
     def run(self):
@@ -1191,6 +1204,10 @@ class Calibration(Runner):
             self.prior = self.load_prior()
         if self.split:
             self.check_split()
+        if self.robust:
+            from . import robust
+            self.info("ROBUST may add up to %d strokes per motor beyond "
+                      "the time estimate" % robust.MAX_STROKES)
         est = sum(len(p) * CAL_SEC_PER_SPEED for p in plans.values())
         self.info("phase correction calibration: %s, harmonics %s, model %s, "
                   "centre %s Z%.1f, about %.0f min" % (
@@ -1492,6 +1509,8 @@ class Calibration(Runner):
             "interval_checks": checks,
             "split": self.split_report(n)}
         if not kept and not st["split"] and len(m.members) == 1:
+            if self.robust:
+                st["robust"] = self.robust_results[n]
             if (not self.axes3d and not st["merged"]
                     and not getattr(self, "warm", False)):
                 st["quality"] = quality.assess(st["report"], st["speeds"])

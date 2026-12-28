@@ -52,7 +52,7 @@ PHASE_CORRECTION_CALIBRATE [STEPPER=<name>] [SPEEDS=<mm/s,...>]
     [HARMONICS=1,2,...] [CENTER_X= CENTER_Y=] [Z_HEIGHT=]
     [MAX_SPEED=<toolhead mm/s>] [ACCEL=<motor mm/s^2>] [ACCEL_CHIP=<name>]
     [TRAVEL_SPEED=<mm/s>] [MODEL=table|static] [RAW=0|1] [GAPS=0|1]
-    [MERGE=1 [SOURCE=<session>]]
+    [MERGE=1 [SOURCE=<session>]] [ROBUST=0|1]
 ```
 
 All parameters are optional:
@@ -1168,6 +1168,41 @@ If the original table is active, compare `ARMS=off,on,file:static.json`
 with [VERIFY](#phase_correction_verify). Reuse prior verification results
 if the relevant variants and speeds were already measured. A calibration
 report cannot reconstruct an independent vibration measurement.
+
+### Experimental ROBUST recheck
+
+`PHASE_CORRECTION_CALIBRATE ROBUST=1` runs the full calibration and can
+remeasure **one suspect H1 point per independent motor**. Off by default.
+This moves the printer and saves the calibration as usual. Home first,
+clear the bed, supervise the run and keep your usual speed range. The
+additional work can cost up to 37 strokes per motor beyond the estimate.
+It can be a large fraction of a short calibration.
+
+Use a fresh `MODEL=table` run with all configured motor harmonics including
+H1, default fade and `AXES=along`. Incompatible with WARM, MERGE, SPLIT,
+JOINT or shared motors. GAPS may run first. With no suitable point ROBUST
+adds no motion. It uses only the configured accelerometer.
+
+1. Pick the largest H1 deviation flagged by the [neighbour check](#checking-a-calibration-point).
+   Repeat H1 with the other orders held at their new table values.
+   The probe is 10 mrad, reduced to 5 mrad for a strong but inconsistent
+   response. The planner requests 1.5 or 2 seconds of cruise, travel permitting.
+2. Screen distinct safe corrections at that speed. Compare the repeat,
+   a geometric median and a response-weighted mean of the repeat and its
+   neighbours, interpolation across the neighbours, and a half blend of
+   the median with the original point.
+3. Independently compare the best candidate against the ordinary calibration
+   **from this run**. Use four new randomized pairs at the point and at each
+   adjacent midpoint in the affected direction. The VERIFY evidence rule
+   must show improvement in the harmonic total at all three speeds and H1
+   at the centre, with no increase in the H1 estimate on the flanks. A
+   detected disturbance, missing bandwidth, unsuccessful repeat or
+   inconclusive result leaves the ordinary point intact.
+
+The saved report records the decision under the motor's `robust` entry,
+including the original measurement if replaced. A later warm start probes
+the replaced point again. The decision concerns a local change. Run VERIFY
+over your normal speed range to check the whole profile.
 
 ### Checking a calibration point
 

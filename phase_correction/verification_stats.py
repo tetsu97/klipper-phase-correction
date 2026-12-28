@@ -112,3 +112,66 @@ def common_band(rows, motor_harmonics):
                 r["disp_harm_all"] = math.sqrt(sum(x*x for x in data.values()))
         notes.append(dict(stepper=name, speed=speed, excluded=mixed))
     return notes
+
+
+def _direction_evidence(pairs, orders, repeats, disturbed, snr):
+    """Descriptive per-direction screen. Never change the existing estimator."""
+    logs, wins, losses = [], 0, 0
+    reason = "disturbed" if disturbed else None
+    if not orders:
+        reason = "outside_band"
+    for a, b in pairs:
+        x, y = a["disp_harm"], b["disp_harm"]
+        if not (x > 0 and y > 0 and math.isfinite(x) and math.isfinite(y)):
+            continue
+        logs.append(math.log(y) - math.log(x))
+        # noise_h is the per-order lock-in displacement floor, rounded
+        # to four decimals in um. Use the high end of each rounding bin.
+        floors = [r.get("noise_h") or {} for r in (a, b)]
+        noise = [f.get(h, f.get(str(h))) for f in floors for h in orders]
+        if not noise or any(z is None or not math.isfinite(z) or z < 0
+                            for z in noise):
+            reason = reason or "missing_noise"
+            continue
+        floor = snr * math.sqrt(sum((z + .00005)**2 for z in noise))
+        if abs(y - x) > max(.10*x, floor):
+            wins += int(y < x)
+            losses += int(y > x)
+    n = len(logs)
+    result = dict(status="inconclusive", pairs=n, lower=wins, higher=losses)
+    if reason or n < 3 or n != repeats:
+        result["reason"] = reason or "incomplete"
+        return result
+    change, ci = metrics.log_ratio_ci(logs)
+    result.update(change=change, ci=ci)
+    if ci[1] < 0 and wins * 2 > n:
+        result["status"] = "improved"
+    elif ci[0] > 0 and losses * 2 > n:
+        result["status"] = "regression"
+    else:
+        result["reason"] = "interval" if ci[0] <= 0 <= ci[1] else "small"
+    return result
+
+
+def evidence(rows, name, speeds, orders, ref, arm, repeats, snr):
+    """Assess paired harmonic totals at every speed, in each direction."""
+    lookup, excluded, disturbed = {}, {}, set()
+    for r in rows:
+        if r["stepper"] != name:
+            continue
+        v = r["speed"]
+        if "disturbed" in r:
+            disturbed.add(v)
+        excluded.setdefault(v, set()).update(r.get("out_of_band", ()))
+        if r["arm"] in (ref, arm):
+            lookup[v, r["dir"], r["rep"], r["arm"]] = r
+    results = []
+    for v in speeds:
+        hs = set(orders) - excluded.get(v, set())
+        for d in (-1, 1):
+            pairs = [(lookup[v, d, i, ref], lookup[v, d, i, arm])
+                     for i in range(repeats)
+                     if (v, d, i, ref) in lookup and (v, d, i, arm) in lookup]
+            entry = _direction_evidence(pairs, hs, repeats, v in disturbed, snr)
+            results.append(dict(entry, speed=v, direction=d))
+    return results

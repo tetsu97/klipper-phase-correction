@@ -154,6 +154,8 @@ class Trim(Verification):
         if gcmd.get("ARMS", None) is not None:
             raise gcmd.error("TRIM measures off and on; no ARMS=")
         Verification.__init__(self, pc, gcmd)
+        if getattr(self, "add_midpoints", False):
+            raise gcmd.error("MIDPOINTS=1 requires VERIFY")
         why = getattr(pc, "joint_mix", lambda names: None)(self.names)
         if why:
             raise gcmd.error(why)

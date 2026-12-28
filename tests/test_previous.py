@@ -93,6 +93,8 @@ class Previous(unittest.TestCase):
         self.assertEqual(set(report["by_arm"]), {"on", "previous"})
         a = report["current_vs_previous"][X]
         self.assertAlmostEqual(a["total"]["change"], -.8)
+        self.assertAlmostEqual(a["evidence"][0]["change"], -.8)
+        self.assertEqual(a["evidence"][0]["status"], "improved")
         self.assertEqual(a["cells"][0]["blocks"], 3)
         v.finish(plans, rows, spec)
         self.assertIn("current vs previous -80.0%", v.lines[-1])
@@ -142,6 +144,11 @@ assert(render().includes("Mixed result"));
 d.cells.shift();
 d.total.ci=[-.4,-.1];
 assert(render().includes("Keep it"));
+d.evidence=[{status:"inconclusive"}];
+assert(render().includes("Inconclusive by direction"));
+d.evidence.push({status:"regression"});
+assert(render().includes("Mixed result"));
+delete d.evidence;
 d.cells[0].pairs=5;
 assert(render().includes("Incomplete"));
 assert.equal(profileComparison({},"x"),"");

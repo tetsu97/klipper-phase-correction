@@ -94,6 +94,10 @@ class Verification(Runner):
         if self.by_moves:
             self.isolate = False
         self.sweep = self.parse_sweep(gcmd)
+        self.midpoints = {}
+        self.add_midpoints = gcmd.get_int("MIDPOINTS", 0, minval=0, maxval=1)
+        if self.add_midpoints and self.sweep:
+            raise gcmd.error("MIDPOINTS=1 and SWEEP= cannot be combined")
         if self.by_moves and self.sweep:
             raise gcmd.error("MOVES=1 and SWEEP= cannot be combined")
         self.given_speeds = None if self.sweep else parse_speeds(
@@ -524,7 +528,32 @@ class Verification(Runner):
             self.motors[n], self.sweep_speeds(self.motors[n])
             if self.sweep else self.given_speeds, VER_FE)
             for n in self.leaders}
+        if getattr(self, "add_midpoints", False):
+            for name, plan in plans.items():
+                self.midpoints[name] = self.insert_midpoints(self.motors[name], plan)
+            if not any(self.midpoints.values()):
+                raise self.gcmd.error("MIDPOINTS=1 needs two usable speeds "
+                                      "with room for a midpoint")
         return plans, arm_tabs
+
+    def insert_midpoints(self, motor, plan):
+        """Expand only the already admitted range. Plan every extra stroke."""
+        added = []
+        for (lo, _), (hi, _) in zip(plan, plan[1:]):
+            speed = lo + (hi - lo) / 2.
+            if not lo < speed < hi:
+                raise self.gcmd.error("MIDPOINTS: speeds too close together")
+            delta, why = self.plan(motor, speed)
+            if delta is None:
+                self.info("%s: skipping midpoint %g mm/s - %s"
+                          % (motor.name, speed, why))
+            else:
+                added.append((speed, delta))
+        plan.extend(added)
+        plan.sort()
+        self.info("%s: added %d midpoints, %d speeds total"
+                  % (motor.name, len(added), len(plan)))
+        return [v for v, _ in added]
 
     def measure_arms(self, plans, arm_tabs):
         """All runs, arms and cells in random order; the tables and the
@@ -778,6 +807,8 @@ class Verification(Runner):
             "disturbed": dist_out or None,
             "link": link or None,
             "by_arm": by_arm}
+        if getattr(self, "add_midpoints", False):
+            report["midpoints"] = self.midpoints
         if common:
             report["mixed_band"] = common
         if arms == ["off", "on", "previous"]:
@@ -788,6 +819,18 @@ class Verification(Runner):
                 n: self.compare(srows, n, [v for v, _ in plans[n]],
                                 "disp_harm", "previous", "on")
                 for n in self.leaders}
+        if not self.sweep:
+            for name in self.leaders:
+                speeds = [v for v, _ in plans[name]]
+                comparisons = [(ref, arm, by_arm[arm][name]["disp_harm"])
+                               for arm in arms[1:]]
+                if "current_vs_previous" in report:
+                    comparisons.append(("previous", "on",
+                                        report["current_vs_previous"][name]))
+                for baseline, arm, result in comparisons:
+                    result["evidence"] = verification_stats.evidence(
+                        rows, name, speeds, self.motor_hs(name), baseline,
+                        arm, self.repeats, NOISE_SNR)
         return report
 
     def _disturbance_lines(self, report):
@@ -819,6 +862,25 @@ class Verification(Runner):
                         "the verification again" % (
                             self.motors[name].label, arm, count[arm], ref,
                             count[ref]))
+        return lines
+
+    @staticmethod
+    def _evidence_lines(result):
+        evidence = result.get("evidence")
+        if not evidence:
+            return []
+        lines = []
+        counts = [sum(e["status"] == key for e in evidence)
+                  for key in ("improved", "inconclusive", "regression")]
+        lines.append("  Speed/direction checks: %d improved, "
+                     "%d inconclusive, %d regression" % tuple(counts))
+        for key in ("regression", "inconclusive"):
+            hits = ["%g%s" % (e["speed"], "+" if e["direction"] > 0
+                              else "-") for e in evidence
+                    if e["status"] == key]
+            if hits:
+                lines.append("  %s (mm/s, direction): %s" %
+                             (key.capitalize(), ", ".join(hits)))
         return lines
 
     def _comparison_lines(self, plans, by_arm):
@@ -867,12 +929,13 @@ class Verification(Runner):
                                pct(tb["change"])))
                 else:
                     lines.append("%sno valid pairs" % head)
+                lines.extend(self._evidence_lines(res["disp_harm"]))
                 for c in ([] if self.sweep else res["disp_harm"]["cells"]):
                     if c["change"] is None:
-                        lines.append("  %5.0f mm/s: no valid pairs"
+                        lines.append("  %g mm/s: no valid pairs"
                                      % c["speed"])
                         continue
-                    lines.append("  %5.0f mm/s: %.2f -> %.2f um (%s [%s, %s])"
+                    lines.append("  %g mm/s: %.2f -> %.2f um (%s [%s, %s])"
                                  % (c["speed"], c["off_um"], c["on_um"],
                                     pct(c["change"]), pct(c["ci"][0]),
                                     pct(c["ci"][1])))
@@ -1026,6 +1089,7 @@ class Verification(Runner):
                 "%s: current vs previous %s" % (name, text))
             lines.append("%s: current vs previous %s. Negative is lower "
                          "motor vibration with current tables." % (name, text))
+            lines.extend(self._evidence_lines(result))
         lines.extend(self._warning_lines(plans, report))
         lines.extend(self._sweep_lines(plans, report["sweep"] or {}))
         lines.extend(self._link_lines(report["link"] or {}))

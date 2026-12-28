@@ -54,3 +54,27 @@ cmp profile.json saved.json
 grep -q '"trial_coefficients"' verify-*.json
 "$PY" "$T/high_speed_check.py"
 echo "CoreXY 280 to 600 simulation passed"
+# Fixed anchors and fractional motor-speed midpoints, in a fresh batch.
+mv verify-*.json original-verify.json
+cp init.gcode sim.gcode
+echo "PHASE_CORRECTION_VERIFY SPEEDS=145,160,175 MIDPOINTS=1 ACCEL=8000 REPEATS=3" >> sim.gcode
+echo M400 >> sim.gcode
+batch midpoints
+cmp profile.json saved.json
+"$PY" - <<'PY'
+import json
+from pathlib import Path
+path, = Path.cwd().glob("verify-*.json")
+data = json.loads(path.read_text())
+assert len(data["rows"]) == 2*5*2*2*3
+for motor in ("stepper_x", "stepper_y"):
+    assert data["midpoints"][motor] == [152.5, 167.5]
+    checks = data["by_arm"]["on"][motor]["disp_harm"]["evidence"]
+    assert {(c["speed"], c["direction"]) for c in checks} == {
+        (v, d) for v in (145, 152.5, 160, 167.5, 175) for d in (-1, 1)}
+    assert len(checks) == 10
+    assert all(c["pairs"] == 3 for c in checks)
+path.rename("midpoints.json")
+Path("original-verify.json").rename(path)
+PY
+echo "Fractional midpoints and paired evidence passed"

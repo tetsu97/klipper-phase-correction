@@ -2247,7 +2247,7 @@ class PhaseCorrection:
         self._measure(gcmd, "direct_test", "DirectTest")
 
     cmd_VERIFY_help = ("Measure phase correction ON vs OFF (moves the printer): "
-                       "[STEPPER=] [SPEEDS=] [REPEATS=3]")
+                       "[STEPPER=] [SPEEDS=] [REPEATS=3] [MIDPOINTS=1]")
 
     def cmd_VERIFY(self, gcmd):
         self._measure(gcmd, "verify", "Verification")

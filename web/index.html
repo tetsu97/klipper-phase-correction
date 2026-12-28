@@ -306,6 +306,26 @@ details.card > summary { cursor: pointer; }
   table.data { display: block; overflow-x: auto; white-space: nowrap; }
   .tile .v { font-size: 22px; }
 }
+.pc-quality .pc-top { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; margin:10px 0; }
+.pc-quality .pc-top div { padding:9px 10px; border:1px solid var(--border); border-radius:6px; }
+.pc-quality .pc-badges { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
+.pc-quality .pc-result { display:inline-flex; align-items:center; gap:6px; color:var(--ink); }
+.pc-quality .pc-result::before { content:""; width:9px; height:9px; background:var(--warn); border-radius:50%; }
+.pc-quality .improved::before { background:var(--good); }
+.pc-quality .regression::before { background:var(--crit); }
+.pc-quality td:last-child { white-space:normal; overflow-wrap:anywhere; }
+.pc-quality details { margin-top:10px; }
+.pc-quality p { margin:8px 0; }
+@media (max-width:620px) {
+  .pc-quality .paired thead { display:none; }
+  .pc-quality .paired tbody { display:block; }
+  .pc-quality .paired tr { display:grid; grid-template-columns:1fr auto; border-bottom:1px solid var(--grid); padding:6px 0; }
+  .pc-quality .paired td { border:0; padding:2px; white-space:normal; }
+  .pc-quality .paired td:nth-child(odd) { text-align:left; }
+  .pc-quality .paired td:nth-child(3)::before { content:"Change "; }
+  .pc-quality .paired td:nth-child(4)::before { content:"95% CI "; }
+  .pc-quality .paired td:nth-child(5)::after { content:" pairs"; }
+}
 </style>
 </head>
 <body>
@@ -1806,6 +1826,108 @@ function metaLine(data) {
   }
   return bits.join(" · ");
 }
+// Fixed-speed reports carry the decision for each paired direction. The
+// older, pooled confidence interval stays available on previous reports.
+function verifyQuality(data, n) {
+  const labels = {improved:"Improved", inconclusive:"Inconclusive", regression:"Regression"};
+  const reasons = {disturbed:"Disturbed strokes", incomplete:"Need 3+ complete repeats",
+    outside_band:"Outside sensor band", missing_noise:"Noise unavailable",
+    interval:"95% interval includes zero", small:"No majority above both thresholds"};
+  const added = data.midpoints?.[n];
+  const mids = new Set(Array.isArray(added) ? added : []);
+  const speedText = v => Number(v.toPrecision(10));
+  const changes = (data.mixed_band || []).filter(t => t.stepper === n)
+    .map(t => esc(t.speed) + " mm/s (" + esc(hsText(t.excluded || [])) + ")");
+  let html = changes.length ? `<div class="warnbox">Sensor coverage varied at ${changes.join(", ")}. The listed orders were omitted from the totals for all strokes at those speeds.</div>` : "";
+  const comparisons = data.arms.slice(1).map(arm =>
+    [arm, data.arms[0], data.by_arm?.[arm]?.[n]?.disp_harm?.evidence]);
+  const direct = data.current_vs_previous?.[n]?.evidence;
+  if (direct) comparisons.unshift(["current", "previous", direct]);
+  for (const [arm, ref, rows] of comparisons) {
+    if (!Array.isArray(rows) || !rows.length) continue;
+    const valid = rows.filter(r => Number.isFinite(r?.speed) && [-1,1].includes(r.direction) &&
+      typeof r.status === "string" && Object.prototype.hasOwnProperty.call(labels, r.status));
+    if (!valid.length) continue;
+    const summary = Object.entries(labels).map(([key,label]) =>
+      `<span class="pc-result ${key}">${label} <b>${valid.filter(r => r.status === key).length}</b></span>`).join("");
+    const speeds = uniq(valid.filter(r => r.status !== "improved").map(r => r.speed)).sort((a,b) => a-b);
+    const lines = valid.map(r => {
+      const ci = Array.isArray(r.ci) && r.ci.length === 2 && r.ci.every(Number.isFinite) ? r.ci.map(pct).join(" … ") : "–";
+      return `<tr><td>${speedText(r.speed)} ${r.direction > 0 ? "+" : "−"}${mids.has(r.speed) ? " · midpoint" : ""}</td>
+        <td><span class="pc-result ${r.status}">${labels[r.status]}</span></td>
+        <td>${pct(r.change)}</td><td>${ci}</td><td>${esc(r.pairs)}</td><td>${esc(reasons[r.reason] || "")}</td></tr>`;
+    });
+    html += `<section class="card pc-quality"><h3>Repeatability · ${esc(arm)} vs ${esc(ref)}</h3>
+      <div class="pc-badges">${summary}</div>
+      <div class="sub">Motor harmonics by speed and direction. Each check needs three complete repeats, a 95% interval clear of zero and a majority beyond 10% and the noise threshold.</div>
+      ${speeds.length ? `<p><b>Recheck</b> · ${speeds.map(speedText).join(", ")} mm/s</p>` : ""}
+      <details><summary>Paired results by direction</summary>
+      <div style="overflow-x:auto"><table class="data paired"><thead><tr><th>mm/s</th><th>Result</th><th>Change</th><th>95% interval</th><th>Pairs</th><th>Reason</th></tr></thead><tbody>${lines.join("")}</tbody></table></div></details></section>`;
+  }
+  return html;
+}
+
+function calibrationQuality(data, n, st, hs) {
+  const plan = uniq((st.speeds || []).filter(v => Number.isFinite(v) && v > 0 &&
+    !(st.gap_points || []).includes(v))).sort((a,b) => a-b);
+  if (!plan.length || !st.report?.length) return "";
+  const sample = data.accel_rates?.[st.accel_chip];
+  const band = Number.isFinite(sample) && sample > 0 && st.period_mm > 0 ? sample * .375 : null;
+  const fresh = st.members?.length === 1 && st.members[0] === n && st.fingerprint &&
+    !st.split && !st.kept && !st.merged && !st.joint && !data.warm && !data.joint &&
+    data.axes === "along" && data.model === "table" &&
+    !st.report.some(r => r.carried || r.warm || r.split);
+  const retry = new Set(), details = [], limits = [], summary = [];
+  for (const h of hs.filter(h => Number.isInteger(h) && h > 0)) {
+    const max = band && band * st.period_mm / h;
+    if (max && max < plan[plan.length-1]) limits.push(`H${h} ≈ ${fmt(max,1)} mm/s`);
+    for (const dir of [1,-1]) {
+      const label = `H${h} ${dir > 0 ? "+" : "−"}`;
+      const rows = st.report.filter(r => r.h === h && r.dir === dir && !r.gap);
+      const measured = plan.filter(v => rows.some(r => r.speed === v) || (max && v <= max));
+      const failed = [];
+      for (const v of measured) {
+        const points = rows.filter(r => r.speed === v);
+        if (points.length === 1 && points[0].ok) continue;
+        const reason = points.length > 1 ? "duplicate" : points.length ? points[0].why || "skipped" : "missing";
+        failed.push(`${v} · ${esc(reason)}`);
+        if (!/^(weak probe response|below noise|no improvement|little improvement)/i.test(reason) &&
+            (!max || v <= max) && !st.kept && !st.split && !st.joint && !data.joint) retry.add(v);
+      }
+      const eligible = h === 1 || h === 2;
+      const limit = h === 1 ? .35 : .25;
+      const edge = profileEdge(rows, eligible ? plan : measured, dir, h);
+      const score = edge && Number.isFinite(edge.score) ? fmt(100*edge.score,1) + "%" : "–";
+      const top = plan[plan.length-1], pts = st.tables?.[`${h}-${dir > 0 ? "pos" : "neg"}`];
+      const tail = pts?.[pts.length-1];
+      let note = "Measured only";
+      if (eligible && fresh) {
+        if (plan.length < 3) note = "Need three speeds";
+        else if (max && top > max && !rows.some(r => r.speed === top)) note = "Outside sensor band";
+        else if (!edge) {
+          const missing = plan.slice(-3).filter(v => !rows.some(r => r.speed === v && r.ok));
+          note = missing.length ? `No accepted point at ${missing.join(", ")} mm/s` : "Check endpoint coefficients";
+        }
+        else if (edge.score > limit) note = `Scatter above ${100*limit}%`;
+        else if (!edge.stable || !tail || Math.abs(tail[0]-top) > .00501 || !(tail[1] > 0)) note = "No active endpoint";
+        else note = "Stable endpoint";
+      } else if (eligible) note = "Needs fresh individual table";
+      if (eligible) summary.push(`<div><b>${label}</b> · ${score}<br><span class="small muted">${note}</span></div>`);
+      details.push(`<tr><td>${label}</td><td>${measured.length-failed.length}/${measured.length}</td><td>${score}</td><td>${failed.join("<br>") || "–"}</td></tr>`);
+    }
+  }
+  if (!details.length) return "";
+  return `<section class="card pc-quality"><h3>Calibration quality</h3>
+    <div class="pc-top">${summary.join("")}</div>
+    <div class="sub">H1 and H2 scatter over the last three planned speeds · ${plan.slice(-3).join(", ")} mm/s. High-speed REFIT checks each direction separately with limits of 35% for H1 and 25% for H2.</div>
+    ${!fresh ? '<p>Extension checks need a fresh, individual ALONG calibration with the table model.</p>' : ""}
+    ${limits.length ? `<p><b>Sensor band</b> · ${fmt(band,0)} Hz · ${limits.join(" · ")}</p>` : ""}
+    ${retry.size ? `<p><b>Check these speeds again</b> · ${[...retry].sort((a,b) => a-b).join(", ")} mm/s</p>` : ""}
+    <details><summary>Measurements and skipped points by direction</summary>
+    <div style="overflow-x:auto"><table class="data"><thead><tr><th>Order</th><th>Accepted</th><th>Scatter</th><th>Speed (mm/s) and reason</th></tr></thead><tbody>${details.join("")}</tbody></table></div>
+    <div class="sub">For higher orders, scatter describes the last three in-band speeds. No extension is proposed for them. Speeds beyond the sensor band are excluded from missing points.</div></details></section>`;
+}
+
 function viewCalibration(data, n) {
   // a run that kept the previous calibration: what it measured is under
   // rejected_* (report / tables stay empty for readers that would refit it)
@@ -1832,6 +1954,7 @@ function viewCalibration(data, n) {
   h += axesWarn(data, n) + intervalWarn(st, mergeTarget(data, n));
   const ml = metaLine(data);
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
+  h += calibrationQuality(data, n, st, hs);
   // first the one curve everybody reads (same look as the verification)
   h += `<div class="card"><h3>All motor harmonics, before vs after</h3><div class="sub">in-run estimate, skipped points counted as unchanged${esc(ownHs)}${st.merged ? ` · only the ${nFresh} speed${nFresh === 1 ? "" : "s"} measured in this run (the carried-over ones are in the detail below)` : ""} · shaded = vibration removed · <b>Verify</b> measures it</div>${onOffChart({ c: { cells: calCurve(fresh) } }, "c", 220, ["before", "after"])}</div>`;
   if (!st0.kept && !st.split && st.period_mm > 0)
@@ -2049,6 +2172,14 @@ function comparisonVerdict(data, n, current) {
       !ci.every(Number.isFinite) || ci[0] > ci[1] ||
       d.cells.some(c => speedEvidence(c) === "missing" || c.blocks < 3 || c.pairs !== 2 * c.blocks))
     return "Incomplete comparison. Repeat with at least three complete repeats.";
+  if (Array.isArray(d.evidence)) {
+    const lower = d.evidence.some(r => r.status === "improved");
+    const higher = d.evidence.some(r => r.status === "regression");
+    if (lower && higher || lower && ci[0] > 0 || higher && ci[1] < 0)
+      return "Mixed result. Check individual directions before switching.";
+    if (!lower && !higher)
+      return "Inconclusive by direction. Repeat before choosing a profile.";
+  }
   const up = d.cells.some(c => speedEvidence(c) === "higher");
   const down = d.cells.some(c => speedEvidence(c) === "lower");
   if (up && down) return "Mixed result. Check the speeds you print at before switching.";
@@ -2084,7 +2215,7 @@ function profileComparison(data, n) {
     ${legend(series.map(s => ({label:s.name,color:s.color})))}
     ${chart({series, xlog:d.cells.length > 1, xLabel:"speed [mm/s]", yLabel:"motor vibration [µm]",unit:"µm",xUnit:"mm/s",height:220})}
     <p><b>${comparisonVerdict(data,n,current)}</b></p>
-    <div style="overflow-x:auto"><table class="data"><tr><th>mm/s</th><th>Previous µm</th><th>Current µm</th><th>Change</th><th>Paired 95 % CI</th><th>Current</th></tr>${rows}</table></div>
+    <div style="overflow-x:auto"><table class="data"><tr><th>mm/s</th><th>Previous µm</th><th>Current µm</th><th>Change</th><th>Paired 95 % CI</th><th>Both directions pooled</th></tr>${rows}</table></div>
     <div class="sub">Paired by direction and repeat. Restore swaps the whole profile. This comparison changes no saved tables.</div></div>`;
 }
 // <<< profile comparison
@@ -2109,7 +2240,8 @@ function viewVerify(data, n) {
   const ml = metaLine(data);
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
   h += profileComparison(data, n);
-  h += repeatAdvice(data, n);
+  h += verifyQuality(data, n);
+  if (!s.disp_harm.evidence?.length) h += repeatAdvice(data, n);
   h += verifyHelp(an);
   const cats = s.disp_harm.cells.map(c => String(c.speed));
   const bar = (metric, color, label) => ({ name: label, color, values: s[metric].cells.map(c => {
@@ -3491,30 +3623,37 @@ function spForm(type) {
   // api.secOf(motor): seconds per speed of one motor when it differs
   // (a pair with SPLIT=1); api.draw(el) after it changed
   const api = { secOf: null };
+  const offerMids = type === "verify" && pc().verify_midpoints === true;
+  let mids = false;
   const secOf = i => (api.secOf && api.secOf(info.names[i])) || info.sec;
   // at least one point within the toolhead limit for every motor
   const valid = () => { const use = spList(st, info).filter(v => !st.off.includes(v)), lim = spLimit(st, info);
-    return st.max > 10 && use.length > 0 && info.un.every(u => use.some(v => v * u <= lim + 1e-9)); };
+    return st.max > 10 && use.length > 0 && info.un.every(u => use.some(v => v * u <= lim + 1e-9)) &&
+      (!mids || info.un.some(u => use.filter(v => v * u <= lim + 1e-9).length >= 2)); };
   const draw = el => {
     const all = spList(st, info), use = all.filter(v => !st.off.includes(v));
     const lim = spLimit(st, info);
     // per motor: the points within the limit (the plugin skips the others)
     const runs = info.un.map(u => use.filter(v => v * u <= lim + 1e-9).length);
     const skipped = info.un.map((u, i) => use.length - runs[i]);
-    const min = Math.round(runs.reduce((a, b, i) => a + b * secOf(i), 0) / 60);
+    const extra = n => mids ? Math.max(0, n-1) : 0;
+    const min = Math.round(runs.reduce((a, b, i) => a + (b + extra(b)) * secOf(i), 0) / 60);
+    const count = mids ? use.length + " anchors + up to " + extra(use.length) + " midpoints" :
+      use.length + " speed" + (use.length === 1 ? "" : "s");
     const notes = [];
     if (!(st.max > 10)) notes.push("the toolhead limit must be above 10 mm/s");
+    if (mids && !runs.some(n => n >= 2)) notes.push("Midpoints need at least two usable speeds on one motor");
     if (!use.length) notes.push("no speed selected");
     else if (runs.some(n => !n)) notes.push("no point within the toolhead limit for a motor: raise the limit or add slower points");
     if (Math.max(...skipped)) notes.push(`${Math.max(...skipped)} point(s) above the toolhead limit ${fmt(lim, 0)} mm/s are skipped${info.un.length > 1 && new Set(skipped).size > 1 ? " on some motors" : ""}`);
     if (use.some(v => v < 20)) notes.push("below 20 mm/s many points are skipped (weak signal)");
     if (type === "calibration" && use.length) notes.push(`above ~${fmt(1.25 * Math.max(...use.filter(v => v * Math.min(...info.un) <= lim + 1e-9), 0), 0)} mm/s motor speed the correction fades out`);
     el.querySelector("#sp-chips").innerHTML = all.map(v => `<span class="chip ${st.off.includes(v) ? "off" : "active"}" data-v="${v}" title="motor ${v} mm/s ≈ toolhead ${info.un.map(u => fmt(v * u, 0)).join(" / ")} mm/s">${v}</span>`).join("");
-    el.querySelector("#sp-sum").innerHTML = `${use.length} speed${use.length === 1 ? "" : "s"} × ${info.un.length} motor${info.un.length === 1 ? "" : "s"} ≈ ${min} min${notes.length ? `<br>${notes.map(esc).join("<br>")}` : ""}`;
+    el.querySelector("#sp-sum").innerHTML = `${count} × ${info.un.length} motor${info.un.length === 1 ? "" : "s"} ≈ ${min} min${notes.length ? `<br>${notes.map(esc).join("<br>")}` : ""}`;
     el.querySelectorAll("[data-preset]").forEach(c => c.classList.toggle("active", c.dataset.preset === st.preset));
     el.querySelectorAll("#sp-chips .chip").forEach(c => c.onclick = () => {
       const v = +c.dataset.v; st.off = st.off.includes(v) ? st.off.filter(x => x !== v) : st.off.concat([v]); draw(el); });
-    el.querySelector("#sp-head").textContent = `· ${use.length} speeds · about ${min} min`;
+    el.querySelector("#sp-head").textContent = `· ${count} · about ${min} min`;
     // never start a run that is not what the dialog shows
     document.getElementById("dlg-yes").disabled = !valid();
   };
@@ -3524,15 +3663,18 @@ function spForm(type) {
     <div class="sp-row"><span class="muted">Motor speed</span><input type="number" id="sp-lo" min="2" max="1000" step="1" value="${esc(st.lo)}"> – <input type="number" id="sp-hi" min="2" max="1000" step="1" value="${esc(st.hi)}"> mm/s</div>
     <div class="sp-row"><span class="muted">Toolhead limit</span><input type="number" id="sp-max" min="11" max="2000" step="5" value="${esc(st.max)}"> mm/s${info.vmax ? ` <span class="muted">(max_velocity ${fmt(info.vmax, 0)})</span>` : ""}</div>
     <div class="chips" id="sp-chips"></div>
+    ${offerMids ? '<label class="toggle"><input type="checkbox" id="sp-midpoints"> Measure halfway between adjacent usable speeds (extra strokes)</label>' : ""}
     <div class="muted" id="sp-sum" style="margin-top:6px"></div>
     <div class="sp-row"><a href="#" id="sp-reset">reset</a><span class="muted">for this run only; defaults: <a href="?tab=settings">Settings</a> · click a speed to leave it out · motor speed${unTxt !== "1.00" ? `, toolhead = motor × ${esc(unTxt)}` : ""}</span></div>
   </details>`;
   const bind = el => {
     el.querySelectorAll("[data-preset]").forEach(c => c.onclick = () => { st.preset = c.dataset.preset; st.off = []; draw(el); });
+    if (offerMids) el.querySelector("#sp-midpoints").onchange = e => { mids = e.target.checked; draw(el); };
     const num = (id, key) => el.querySelector(id).oninput = e => { const x = parseFloat(e.target.value); st[key] = isFinite(x) ? x : 0; if (key !== "max") st.off = []; draw(el); };
     num("#sp-lo", "lo"); num("#sp-hi", "hi"); num("#sp-max", "max");
     el.querySelector("#sp-reset").onclick = e => {
       e.preventDefault(); const d = spLoad(type, info);
+      if (offerMids) { mids = false; el.querySelector("#sp-midpoints").checked = false; }
       Object.assign(st, { preset: "standard", lo: info.def[0] || d.lo, hi: info.def[info.def.length - 1] || d.hi, max: info.max, off: [] });
       el.querySelector("#sp-lo").value = st.lo; el.querySelector("#sp-hi").value = st.hi; el.querySelector("#sp-max").value = st.max; draw(el); };
     draw(el);
@@ -3543,6 +3685,7 @@ function spForm(type) {
     const same = use.length === info.def.length && use.every((v, i) => v === info.def[i]);
     let a = "";
     if (!same) a += ` SPEEDS=${use.join(",")}`;
+    if (mids) a += " MIDPOINTS=1";
     if (st.max !== info.max) a += ` MAX_SPEED=${st.max}`;
     return a;
   };
@@ -3671,7 +3814,7 @@ async function verifyDialog(compare) {
     if (!compare) sw.bind(el, () => { document.getElementById("dlg-yes").disabled = !ok(); });
   }, "Start verification") && ok() && stillOk()) {
     // a sweep makes its own speeds: only the toolhead limit of the speed form applies
-    const sp = sw.on() ? f.args().replace(/ SPEEDS=\S+/, "") : f.args();
+    const sp = sw.on() ? f.args().replace(/ (?:SPEEDS|MIDPOINTS)=\S+/g, "") : f.args();
     if (compare && snapshot(pc()) !== before) {
       S.cmdError = {cmd:"Compare", msg:"Profiles changed. Open the comparison again."};
       setTab("overview"); return;

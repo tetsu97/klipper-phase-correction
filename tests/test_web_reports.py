@@ -11,6 +11,66 @@ HTML = Path(__file__).resolve().parents[1] / "web/index.html"
 
 @unittest.skipUnless(NODE, "requires Node")
 class Reports(unittest.TestCase):
+    def test_quality_cards(self):
+        html = HTML.read_text(encoding="utf-8")
+        code = html[html.index("const esc = s =>"):html.index("const fmtTime =")]
+        code += html[html.index("function verifyQuality("):html.index("function viewCalibration(")]
+        code += html[html.index("function profileEdge("):html.index("function profilePreview(")]
+        subprocess.run([NODE, "-"], input=code + r"""
+const assert = require("assert").strict, hsText = a => a.join(",");
+const data = {arms:["off","on"], axes:"along", model:"table", accel_rates:{chip:3200}};
+assert.equal(verifyQuality(data, "x"), "");
+const evidence = [{speed:152.5, direction:1, status:"regression", pairs:3, change:.5, ci:[.4,.6]},
+                  {speed:160, direction:-1, status:"inconclusive", reason:"disturbed", pairs:3},
+                  {speed:160, direction:1, status:"<unknown>"}];
+data.by_arm = {on:{x:{disp_harm:{evidence}}}};
+data.mixed_band = [{stepper:"x", speed:160, excluded:[4]}];
+data.midpoints = {x:[152.5]};
+const card = verifyQuality(data, "x");
+assert.match(card, /Regression <b>1/);
+assert.match(card, /152.5 .*midpoint/);
+assert.match(card, /Disturbed strokes/);
+assert.match(card, /Sensor coverage varied/);
+assert.doesNotMatch(card, /<unknown>/);
+const speeds = [80,100,120,280];
+const st = {speeds, accel_chip:"chip", period_mm:.8, members:["x"], fingerprint:"ok",
+  tables:{"1-pos":[[280,.01,0]]}, report:speeds.map(speed => ({speed, dir:1, ok:true, h:1, c:[.01,0]}))};
+st.report.push({speed:120, dir:-1, ok:false, h:4, why:"<skipped>"});
+const summary = calibrationQuality(data, "x", st, [1,4]);
+assert.match(summary,/Stable endpoint/);
+assert.match(summary,/H4 ≈ 240.0/);
+assert.match(summary,/120 · &lt;skipped&gt;/);
+assert.doesNotMatch(summary,/<skipped>/);
+assert.doesNotMatch(calibrationQuality(data,"x",st,[4]), /280 · missing/);
+assert.doesNotMatch(calibrationQuality({...data, warm:true},"x",st,[1]), /Stable endpoint/);
+""", text=True, check=True)
+
+    def test_midpoints_off_by_default_and_capability_gated(self):
+        html = HTML.read_text(encoding="utf-8")
+        code = html[html.index("const esc = s =>"):html.index("const fmtTime =")]
+        code += html[html.index("const SP_POINTS ="):html.index('document.getElementById("b-toggle").onclick')]
+        subprocess.run([NODE, "-"], input=code + r"""
+const assert = require("assert").strict, S = {status:{}}, nodes = {};
+const p = {speeds:{verify:[145,160,175]}}, pc = () => p;
+const node = id => nodes[id] || (nodes[id] = {});
+const document = {getElementById:node}, el = {querySelector:node, querySelectorAll:() => []};
+assert.doesNotMatch(spForm("verify").html, /sp-midpoints/);
+p.verify_midpoints = true;
+assert.doesNotMatch(spForm("calibration").html, /sp-midpoints/);
+const f = spForm("verify");
+assert.match(f.html, /sp-midpoints/);
+f.bind(el);
+assert.equal(f.args(),"");
+node("#sp-midpoints").onchange({target:{checked:true}});
+assert.equal(f.args()," MIDPOINTS=1");
+assert.match(node("#sp-head").textContent, /2 midpoints/);
+node("#sp-max").oninput({target:{value:"145"}});
+assert(!f.valid());
+node("#sp-reset").onclick({preventDefault:()=>{}});
+assert(f.valid());
+assert.equal(f.args(),"");
+""", text=True, check=True)
+
     def test_overview_with_calibration_before_first_verify(self):
         html = HTML.read_text(encoding="utf-8")
         code = html[html.index("async function fillOverview()"):

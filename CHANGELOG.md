@@ -2,6 +2,17 @@
 
 ## 0.18.0-beta.5 (2026-12-28)
 
+* [VERIFY](docs/calibration.md#phase_correction_verify) reports improved,
+  inconclusive or regression per speed and direction, including direct
+  current vs previous comparisons. The optional MIDPOINTS=1 adds one
+  measurement speed between adjacent usable speeds for this run.
+* Show paired results, calibration gaps, rejected measurements, sensor
+  limits and H1/H2 endpoint scatter in the panel. Existing reports still
+  open. No new hardware is required.
+* Add an [offline H2 experiment](HIGH-SPEED.md#optional-h2-experiment-with-a-measured-control-beta5)
+  with a measured control and H1 checks. Its trial files are for VERIFY
+  only. The optional audio analysis tool now plots imported WAV spectra
+  using the file's sample rate.
 * Compare the same measurable orders across all VERIFY strokes at each
   motor speed. Report changes in sensor coverage in mixed_band and keep
   the raw per-order readings. Offline trial_compare.py also handles

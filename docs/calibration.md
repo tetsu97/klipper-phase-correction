@@ -755,7 +755,7 @@ a printer is still to come. Please report your results (README, FAQ).
 
 ```
 PHASE_CORRECTION_VERIFY [STEPPER=] [SPEEDS=] [REPEATS=3] [ARMS=off,on]
-    [SWEEP=1|FROM:TO:STEP] [FORCE=1] [CENTER_X= CENTER_Y=] [Z_HEIGHT=]
+    [MIDPOINTS=0|1] [SWEEP=1|FROM:TO:STEP] [FORCE=1] [CENTER_X= CENTER_Y=] [Z_HEIGHT=]
     [MAX_SPEED=] [ACCEL=] [ACCEL_CHIP=] [TRAVEL_SPEED=] [RAW=0|1]
 ```
 
@@ -774,6 +774,56 @@ order; no value from the calibration report is reused.
   10–20 mm/s, where its frequency is 12–25 Hz.
 * Every verified motor needs a loaded calibration that matches its driver
   setup (use `STEPPER=` to verify only one motor and its group).
+
+**Check between speeds** (beta.5). In the panel, open Verify and expand
+the speed settings. Select the halfway option for this run, or run
+
+```
+PHASE_CORRECTION_VERIFY STEPPER=stepper_y SPEEDS=145,160,175 MIDPOINTS=1
+```
+
+This checks 145, **152.5**, 160, **167.5** and 175 motor mm/s. Each motor
+uses its own sorted list of usable verification speeds. To test interpolation
+between calibration points, supply those speeds explicitly. The default list
+comes from VERIFY. Every extra speed must pass the same motion checks. If no
+motor has room for a midpoint the command stops before measuring.
+
+With three repeats, two arms and both directions, five speeds take 60
+measurement strokes per motor. The extra speeds count towards the totals.
+Use identical speed lists when comparing runs. The JSON `midpoints` field
+lists the added speeds per motor. This option defaults to off and cannot be
+combined with SWEEP or TRIM. VERIFY leaves the saved profile unchanged.
+
+**Reading the direction checks** (beta.5). Fixed-speed VERIFY reports
+`improved`, `regression` or `inconclusive` separately for each motor,
+speed, direction and comparison against the first arm. The Compare action
+also pairs current directly against previous. The console lists speeds to
+review. Expand the panel's repeatability card for the individual changes,
+pair counts and reasons. These checks use the printer's accelerometer alone.
+
+* The check uses the motor's harmonic RSS. Where sensor coverage changes
+  across strokes, only orders measured throughout that speed count. See
+  `mixed_band` for the orders omitted because coverage varied.
+* All requested repeats must have a positive pair, with at least three
+  repeats. A disturbed stroke makes the whole speed inconclusive. Missing
+  noise estimates or no common measurable orders also prevent a decision.
+* A 95% t interval on paired log ratios must exclude zero change. In the
+  same direction as that change, a strict majority of pairs must exceed
+  both 10% of the reference value and twice the combined noise floor.
+  The floor combines the per-order noise estimates from both strokes by
+  root-sum-square, allowing for rounding.
+* These are per-comparison checks. There is no adjustment for testing many
+  speeds. Confirm isolated regressions in a repeat run. An inconclusive
+  result can also mean the change was too small to distinguish. The pooled
+  speed and range statistics remain available.
+* JSON readers can use `by_arm.<arm>.<motor>.disp_harm.evidence` and
+  `current_vs_previous.<motor>.evidence`. Older reports lack these fields.
+
+The calibration panel also shows skipped points, estimated sensor limits
+and endpoint scatter for high-speed REFIT. It uses the final three planned
+speeds, excluding gap points, and checks H1 and H2 separately in each
+direction. Treat it as a preview. REFIT checks the actual requested cutoff
+and reports why a direction was excluded. See [High-speed trials](../HIGH-SPEED.md).
 
 **Fine sweep** (`SWEEP=1`): many speeds instead of 10, one repeat
 (`REPEATS=` still works), to find a residual *between* the calibration

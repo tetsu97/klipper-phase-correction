@@ -83,6 +83,7 @@ def snapshot(pc, version):
             "calibrate": pc.calibrate_status(),
             "previous": pc.previous_status(),
             "compare_previous": True,
+            "verify_midpoints": True,
             "checks": {"numpy": pc.has_numpy,
                        "accelerometer": bool(pc._accel_chips) or any(
                            a["found"] for a in sensors.values()),

@@ -211,3 +211,47 @@ excluding reply polling. Wall time and the heartbeat include polling.
 `cpu_s` is host CPU time. Add `child_cpu_s` for combined CPU time, excluding
 startup. Child peak RSS can include shared pages. Check `totals`, `retries`
 and `truncated` before comparing timings. No worker runs in the plugin.
+
+### Check an isolated H1 phase turn
+
+Run the diagnostic on a full calibration report. Run the separate synthetic
+replay on the numeric corpus prepared above. Both commands are offline.
+
+```sh
+python3 "$tool/h1_recheck.py" /path/to/calibration-EXAMPLE.json
+python3 "$tool/recheck_replay.py" "$lab/corpus" > "$lab/rechecks.csv"
+```
+
+The diagnostic returns at most one suggestion per motor and direction.
+It uses only three consecutive planned, accepted H1 points with a nonzero
+response and a positive noise estimate. The two neighbours must agree
+within 10 degrees. The middle phase must reverse the local trend and deviate
+by at least 10 degrees from the shortest arc interpolated at its speed.
+The phase change, measured as a chord at the original magnitude, must
+exceed three times the combined noise estimate. Each coefficient uses
+`noise / abs(G)`, with the two neighbours weighted by interpolation
+distance and the three contributions combined in quadrature. The largest
+qualifying absolute phase departure wins. A null suggestion can also
+indicate insufficient data. These thresholds are experimental.
+
+A narrow physical resonance can produce the same pattern. Remeasure the
+point, keep the original profile and independently verify both the point and
+nearby speeds before drawing conclusions. A suggestion never edits a table,
+starts motion or changes the extrapolation model.
+
+The replay excludes group 0. For every H1 direction with at least three
+accepted points, it first tests the unchanged series (`angle=0`). It then
+rotates each interior accepted coefficient separately by ±15 and ±30 degrees.
+Only a selection at the injected speed counts as a hit. Unaltered flags
+measure the extra work a policy could request. They have no error labels.
+
+* `before_sq` is the summed squared coefficient error in rad² relative to
+  the stored series. `ideal_sq` restores the stored value at the selected
+  speed. A wrong selection leaves the injected error in place.
+* `repeat_sq` includes the average squared error of 32 simulated individual
+  repeats at the selected speed. Each draw uses independent circular
+  Gaussian noise with RMS `noise / abs(G)` around the stored value. A wrong
+  selection can therefore add error even on an unchanged series.
+* The stored value serves as synthetic ground truth. These trials measure
+  localization and model sensitivity. They cannot establish actual
+  vibration reduction or identify which original measurements were wrong.

@@ -153,6 +153,22 @@ class Experiment(unittest.TestCase):
             saved = profiles.read(pc.resolve_file("trial.json"))
             self.assertEqual(saved["steppers"][X]["source"], "original")
             self.assertNotIn("extrapolation", saved)
+            high = dict(EXTRAPOLATION="high_speed", H1_HOLD=150, H1_END=200,
+                        OUT="fast.json")
+            for bad in (dict(OUT=None), dict(H1_END=None), dict(H2_HOLD=150),
+                        dict(H2_END=170), dict(EXTRAPOLATION="off"),
+                        dict(H1_HOLD=math.nan), dict(H1_END=math.inf),
+                        dict(OUT="profile.json"), dict(MODEL="static")):
+                with self.assertRaises(RuntimeError):
+                    command(**dict(high, **bad))
+            self.assertFalse(os.path.exists(pc.resolve_file("fast.json")))
+            command(**high)
+            fast = profiles.read(pc.resolve_file("fast.json"))
+            self.assertEqual(fast["motor_speed_bounds"]["1"],
+                             {"hold": 150, "end": 200})
+            self.assertTrue(any("hold through 150" in line
+                                for line in fast["extension_notes"]))
+            self.assertFalse(self.store.has())
 
     def test_beta3_modes_and_no_cross_talk(self):
         def build(mode, data):
@@ -193,3 +209,71 @@ class Experiment(unittest.TestCase):
                     r["ok"] = False
             t = ex.refit(self.store, data, [X], 100, "long_h2")[0]
             self.assertEqual(t, ex.refit(self.store, data, [X], 100, "long")[0])
+
+    def test_explicit_motor_speeds_preserve_earlier_points_and_shared_fade(self):
+        data = report((180., 220., 280.))
+        for x in data["steppers"][X]["report"]:
+            if x["dir"] == -1 and x["h"] == 2 and x["speed"] == 220:
+                x["ok"] = False
+        before = copy.deepcopy(data)
+        bounds = {1: (580., 640.), 2: (410., 460.)}
+        res, notes = ex.refit(self.store, data, [X], None, "high_speed", bounds)
+        t, provenance = res[X]
+        self.assertIsNone(provenance["source"])
+        self.assertFalse(self.store.has())
+        self.assertEqual(data, before)
+        self.assertAlmostEqual(abs(models.lookup(t[1][1], 566)), .02)
+        self.assertAlmostEqual(abs(models.lookup(t[1][1], 610)), .01)
+        self.assertAlmostEqual(abs(models.lookup(t[1][2], 400)), .01)
+        self.assertAlmostEqual(abs(models.lookup(t[1][2], 566)), 0.)
+        self.assertAlmostEqual(abs(models.lookup(t[0][2], 400)), 0.)
+        self.assertAlmostEqual(t[0][2][-1][0], 350.)
+        self.assertIn("standard fade", notes[X][2, 0])
+        self.assertIn("hold through 580", notes[X][1, 0])
+        base = self.build(data, None, False)
+        for d in (0, 1):
+            for h in (1, 2):
+                self.assertEqual(t[d][h][:len(base[d][h])], base[d][h])
+
+    def test_explicit_h2_only_and_unchanged_higher_orders(self):
+        data = report()
+        data["harmonics"].extend((4, 8))
+        st = data["steppers"][X]
+        st["report"].extend(dict(speed=v, h=h, dir=d, c=[.005, 0.], ok=True)
+                            for v in st["speeds"] for h in (4, 8) for d in (-1, 1))
+        store = tables.TableStore([X], data["harmonics"])
+        t = ex.refit(store, data, [X], 100., "high_speed", {2: (150., 170.)})[0]
+        for d in (0, 1):
+            for h in (1, 4, 8):
+                self.assertEqual(t[X][0][d][h][-1][:2], (125., 0.))
+            self.assertAlmostEqual(t[X][0][d][2][-1][0], 170.)
+
+    def test_explicit_bounds_need_a_real_extension(self):
+        for bounds in (None, {}, {4: (120, 150)}, {1: (None, 200)},
+                       {2: (150, None)}, {1: (100, 160)}, {2: (120, 125)},
+                       {1: (150, 150)}, {1: (200, 190)}, {2: (150, math.inf)},
+                       {1: (math.nan, 160)}, {1: (150, 150.01)}):
+            with self.assertRaises(profiles.ProfileError, msg=str(bounds)):
+                ex.refit(self.store, report(), [X], 100, "high_speed", bounds)
+        for mode in ("off", "long", "adaptive_h2"):
+            with self.assertRaises(profiles.ProfileError):
+                ex.refit(self.store, report(), [X], 100, mode, {1: (150, 200)})
+
+    def test_no_silent_duplicate_arm_if_h2_unavailable(self):
+        data = report()
+        for row in data["steppers"][X]["report"]:
+            if row["speed"] == 80 and row["h"] == 2:
+                row["ok"] = False
+        with self.assertRaisesRegex(profiles.ProfileError, "no eligible direction for H2"):
+            ex.refit(self.store, data, [X], 100, "high_speed",
+                     {1: (150, 200), 2: (130, 170)})
+
+    def test_trial_coefficients_honor_global_fade_on_ineligible_motor(self):
+        from test_homing_mute import plugin_module
+        plugin_module()
+        from phase_correction.verify import trial_coefficients
+        t = self.build(report(), adaptive=False)
+        self.assertAlmostEqual(trial_coefficients(t, -1, [1], 115, .8)[1]["c"][0],
+                               .01)
+        self.assertEqual(trial_coefficients(t, 1, [2], 566, .8)[2],
+                         {"hz": 1415., "c": [0., 0.]})

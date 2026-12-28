@@ -34,7 +34,7 @@ from .stepper import (MAXH, STOCK_MAX_ERROR, TMC_DRIVERS, CorrectedStepper,
                       merge_motor_notes)
 from .links import trouble
 
-VERSION = "0.18.0-beta.3"
+VERSION = "0.18.0-beta.4"
 
 
 # a profile that does not match the drivers at startup is checked again
@@ -2622,6 +2622,15 @@ class PhaseCorrection:
             cutoff = settings.finite_param(gcmd, "MAX_MOTOR_SPEED", None,
                                            above=0.)
         extra = {"refit": os.path.basename(path)}
+        bounds = {}
+        for h in extrapolate.LIMIT:
+            keys = ("H%d_HOLD" % h, "H%d_END" % h)
+            if any(gcmd.get(k, None) is not None for k in keys):
+                if mode != "high_speed":
+                    raise gcmd.error("%s requires EXTRAPOLATION=high_speed"
+                                     % " or ".join(keys))
+                bounds[h] = tuple(settings.finite_param(
+                    gcmd, k, None, above=0.) for k in keys)
         experiment = mode != "off" or cutoff is not None
         if experiment:
             if model != "table" or not outfile:
@@ -2643,7 +2652,7 @@ class PhaseCorrection:
             report = profiles.read(path)
             if experiment:
                 res, notes = extrapolate.refit(
-                    self.store, report, names, cutoff, mode)
+                    self.store, report, names, cutoff, mode, bounds)
             else:
                 res, notes = tables.refit(self.store, report, model, names)
         except ProfileError as e:
@@ -2652,6 +2661,11 @@ class PhaseCorrection:
         for n, nt in notes.items():
             lines += ["%s H%d%s: %s" % (n, h, "+" if d else "-", t)
                       for (h, d), t in sorted(nt.items())]
+        if bounds:
+            extra["motor_speed_bounds"] = {
+                str(h): {"hold": hold, "end": end}
+                for h, (hold, end) in bounds.items()}
+            extra["extension_notes"] = lines[:]
         if outfile:
             try:
                 outfile = self.output_file(outfile)

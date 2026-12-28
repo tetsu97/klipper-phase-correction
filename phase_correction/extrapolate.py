@@ -13,7 +13,7 @@ H2 = (1.12, 1.45)
 LIMIT = {1: .35, 2: .25}
 MODES = {"off": {}, "adaptive": {1: H1}, "long": {1: LONG},
          "h2": {2: H2}, "adaptive_h2": {1: H1, 2: H2},
-         "long_h2": {1: LONG, 2: H2}}
+         "long_h2": {1: LONG, 2: H2}, "high_speed": {}}
 
 
 def stability(rows, speeds, direction, harmonic=1):
@@ -49,7 +49,31 @@ def _taper(points, top, envelope, where):
     return profiles.validate_points(out, where)
 
 
-def refit(store, report, names, cutoff, mode):
+def _envelopes(mode, bounds, top, motor):
+    """Convert explicit motor speeds to the same units as the presets."""
+    if mode != "high_speed":
+        if bounds:
+            raise ProfileError("H1_HOLD/H1_END and H2_HOLD/H2_END require "
+                               "EXTRAPOLATION=high_speed")
+        return MODES[mode]
+    if not bounds or not set(bounds) <= set(LIMIT):
+        raise ProfileError("high_speed needs H1_HOLD and H1_END, "
+                           "H2_HOLD and H2_END, or both pairs")
+    out = {}
+    for h, (hold, end) in bounds.items():
+        if (hold is None or end is None or not math.isfinite(hold)
+                or not math.isfinite(end) or not top > 0
+                or hold < STANDARD[0]*top or end <= max(hold, STANDARD[1]*top)
+                or not math.isfinite(end*STANDARD[1])):
+            raise ProfileError(
+                "%s: H%d_HOLD must be at least %g motor mm/s and H%d_END "
+                "must exceed both HOLD and %g motor mm/s" % (
+                    motor, h, top*STANDARD[0], h, top*STANDARD[1]))
+        out[h] = (hold/top, end/top)
+    return out
+
+
+def refit(store, report, names, cutoff, mode, bounds=None):
     """Create independent table profiles. No live tables or input mutated."""
     if mode not in MODES:
         raise ProfileError("unknown extrapolation mode")
@@ -58,12 +82,12 @@ def refit(store, report, names, cutoff, mode):
     if not isinstance(report, dict) or report.get("type") != "calibration":
         raise ProfileError("expected a calibration report")
     try:
-        return _refit(store, report, names, cutoff, mode)
+        return _refit(store, report, names, cutoff, mode, bounds)
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as e:
         raise ProfileError("invalid experiment input (%s)" % e)
 
 
-def _refit(store, report, names, cutoff, mode):
+def _refit(store, report, names, cutoff, mode, bounds):
     if (report.get("warm") or report.get("joint")
             or report.get("axes") != "along"):
         raise ProfileError("use a fresh single-motor ALONG calibration")
@@ -92,22 +116,27 @@ def _refit(store, report, names, cutoff, mode):
         selected[n] = dict(st, speeds=plan, report=rows)
     clipped = dict(report, steppers=selected, session=None)
     result, notes = tables.refit(store, clipped, "table", names)
+    extended = set()
     for n, (tabs, _) in result.items():
         plan = selected[n]["speeds"]
         top = round(plan[-1], 2)
+        requested = _envelopes(mode, bounds, top, n)
         eligible = {}
         for d in tables.DIRS:
             for h in LIMIT:
                 pts = tabs[d].get(h)
-                if not pts and h not in MODES[mode]:
+                if not pts and h not in requested:
                     continue
                 score = stability(selected[n]["report"], plan, d, h)
-                if (h in MODES[mode] and score is not None
+                if (h in requested and score is not None
                         and score <= LIMIT[h] and pts
                         and pts[-1][0] == top and pts[-1][1]):
-                    eligible[d, h] = MODES[mode][h]
+                    eligible[d, h] = requested[h]
+                    extended.add(h)
                 if not pts:
                     msg = "no table"
+                elif (d, h) in eligible and mode == "high_speed":
+                    msg = "hold through %g, zero at %g motor mm/s" % tuple(bounds[h])
                 elif (d, h) in eligible:
                     msg = "stable extension to %g mm/s" % (
                         top * eligible[d, h][1])
@@ -122,6 +151,13 @@ def _refit(store, report, names, cutoff, mode):
                     envelope = eligible.get((d, h), STANDARD)
                     tabs[d][h] = _taper(pts, top, envelope, "%s H%d" % (n, h))
             profiles.check_limits(tabs, store.own(n), n)
+    if mode == "high_speed":
+        missing = sorted(set(bounds) - extended)
+        if missing:
+            raise ProfileError(
+                "no eligible direction for %s: need three accepted, stable "
+                "final points and a nonzero endpoint. No file written" %
+                ", ".join("H%d" % h for h in missing))
     return result, notes
 
 

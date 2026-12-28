@@ -1,0 +1,133 @@
+# High-speed CoreXY trials · 0.18.0-beta.4
+
+**Test an extended H1 profile without replacing your printing profile.**
+This beta adds explicit hold and end speeds for H1 and H2. Start with
+one independent motor on a standard CoreXY machine. The existing
+[Switchwire procedure](SWITCHWIRE.md) still uses its own speeds.
+
+## Install and check
+
+Use an idle printer with an existing working calibration. Back up the
+configuration and profiles. Keep the original plugin checkout for rollback.
+For a ZIP installation, use the account that owns Klipper. If the plugin
+is already linked to a different checkout, first run
+`bash install.sh -u --no-moonraker --no-panel` from that checkout while idle.
+Keep Moonraker running for the installer’s print check.
+
+```sh
+cd ~
+unzip klipper-phase-correction-0.18.0-beta.4.zip
+cd klipper-phase-correction-0.18.0-beta.4
+bash install.sh --no-moonraker --no-panel --no-matplotlib
+```
+
+Restart the Klipper service while idle. Confirm `PHASE_CORRECTION_STATUS`
+shows **0.18.0-beta.4** before using the options below. Older versions
+may ignore parameters. This ZIP leaves the update manager and web panel
+alone. Keep the extracted folder in place. To roll back, uninstall the
+beta with the same uninstall command, reinstall from the original checkout
+and restart the service. No MCU flashing is required.
+
+## Know the speed units
+
+* `SPEEDS`, `MAX_MOTOR_SPEED`, `H1_HOLD`, `H1_END`, `H2_HOLD` and
+  `H2_END` use **motor mm/s**. `MAX_SPEED` and `calibration_max_speed`
+  limit **toolhead mm/s** during measurement. REFIT changes neither.
+* Standard CoreXY motors run at |vx + vy| and |vx − vy|. On a 45° diagonal
+  at 400 mm/s one motor reaches 566 mm/s. On a straight X move at the
+  same speed both run at 400. A single-motor test isolates one diagonal.
+* Harmonic frequency is order × motor speed / electrical period in mm.
+  With a 0.8 mm period and 3200 samples/s the plugin uses up to 1200 Hz.
+  At 400 motor mm/s H1 and H2 are 500 and 1000 Hz. At 566 they are
+  707.5 and 1415 Hz. Use your own period and measured sample rate.
+  Prefer actual measurements whenever possible.
+
+## Create trial profiles without motion
+
+Use a fresh single-motor `AXES=along` calibration with matching drivers,
+all configured harmonics and default fades. Shared motors, joint, split,
+warm, kept and merged data are excluded. Pick an unused output name for
+each file. Substitute your report name and motor throughout. The following
+examples assume a last planned motor speed of 280 mm/s.
+
+```text
+PHASE_CORRECTION_REFIT STEPPER=stepper_y REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table OUT=base.json MAX_MOTOR_SPEED=280
+PHASE_CORRECTION_REFIT STEPPER=stepper_y REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table OUT=trial-h1.json MAX_MOTOR_SPEED=280 EXTRAPOLATION=high_speed H1_HOLD=580 H1_END=640
+```
+
+Review the console output for **each direction**. Only after a successful
+H1 comparison, optionally create the same trial with H2 extended separately.
+
+```text
+PHASE_CORRECTION_REFIT STEPPER=stepper_y REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=table OUT=trial-both.json MAX_MOTOR_SPEED=280 EXTRAPOLATION=high_speed H1_HOLD=580 H1_END=640 H2_HOLD=410 H2_END=460
+```
+
+* HOLD keeps the last coefficient through that speed. END is where its
+  amplitude reaches **zero**. Supply a complete pair per requested order.
+  HOLD must be at least 1.05 times the last selected planned speed.
+  END must exceed HOLD and 1.25 times that planned speed.
+* Each direction needs three accepted final planned points, with maximum
+  complex difference from the last point of 35% for H1 and 25% for H2.
+  All other orders and ineligible directions retain their standard fade
+  or earlier zero. The same 32-knot and correction limits apply.
+* If an entire requested order fails the stability check, REFIT reports
+  an error and writes nothing. An older file with that name could still
+  exist. Do not test a stale file. If H2 fails, continue with H1 alone.
+  The three examples use the same cutoff and exclude inserted gap points.
+  See [REFIT details](docs/calibration.md#experimental-h1-fade).
+
+## Compare at known speeds first
+
+**VERIFY moves the printer.** Use a homed, idle machine with clear travel
+and supervise it. Stay within known mechanical and firmware limits.
+Leave compression, link guard, current and acceleration settings unchanged.
+Do not use FORCE or SAVE for these tests. The sample below assumes
+the listed motor speeds are already proven on your printer. Replace them
+as needed. A useful first experiment is a lower calibration cutoff and
+a comparison inside the original measured range.
+
+```text
+PHASE_CORRECTION_VERIFY STEPPER=stepper_y SPEEDS=220,280,300 REPEATS=3 ARMS=off,on,file:base.json,file:trial-h1.json
+```
+
+Increase the test range in stages only where the machine supports it.
+To compare both extensions, append `,file:trial-both.json` to ARMS.
+The example H2 extension is already zero above 460 motor mm/s. Check
+the actual accepted speeds in the report. VERIFY may skip a speed
+for travel or velocity limits. A skipped speed provides no evidence.
+Stop on unexpected noise, motion, timing faults or link warnings.
+
+The REFIT examples write separate files. VERIFY interleaves the arms and
+restores the original tables. Check status and the original profile after
+the trial. This procedure never makes the extension the printing default.
+
+## Read the result and optionally compare sound
+
+In individual-motor VERIFY reports containing a high_speed file, every
+row has `trial_cruise` (start and end in printer time) and `period_mm`.
+A trial file row includes `trial_coefficients` with nominal frequency
+and complex [real, imaginary] correction in radians. These values include
+the upper fade and precede low-speed blending, trim and compression.
+Check `out_of_band` before using `disp_h`. An out-of-band zero is a
+placeholder. Inspect the broader band, disturbed strokes and link report.
+For paired comparisons, keep motor, speed, direction and repeat together.
+
+Optionally record one continuous mono 16- or 32-bit PCM WAV at 48 kHz,
+with fixed gain and position, no AGC or noise reduction. Note the WAV
+time at the center of the first and last **measured cruises**, excluding
+preflight and travel. On a computer with Python and NumPy, replace the
+example timestamps with those two centers in seconds.
+
+```sh
+python3 tools/trial_audio.py verify-YYYYMMDD-HHMMSS.json recording.wav --first 5.42 --last 182.73 > comparisons.csv
+```
+
+The tool runs offline. It aligns the two anchors linearly and uses the
+central 80% of the shorter cruise per pair. Check the alignment at several
+intermediate speeds. With a Hann window it compares unweighted 45 Hz to
+10 kHz levels and resolvable H1/H2/H4/H8 bands (±3% or two bins, whichever
+is wider). Negative deltas indicate a reduction relative to OFF. The
+displacement column stays blank when unavailable. Review rows flagged
+disturbed and check the noise floor separately. Relative dBFS depends on
+the recording setup. A quieter microphone recording alone cannot establish
+a mechanical improvement outside the accelerometer band.

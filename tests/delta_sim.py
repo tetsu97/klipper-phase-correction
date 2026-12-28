@@ -140,6 +140,7 @@ class DeltaSim:
         self.cruises.append(max(
             np.ptp([s.get_past_mcu_position(x) for x in window])
             * s.get_step_dist() for s in other))
+        return window
 
     def position(self, kin, heights):
         p = [np.column_stack([np.full(len(heights[r.get_name()]), tw[0]),

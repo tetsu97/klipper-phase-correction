@@ -1108,7 +1108,7 @@ the standard and experimental H1 fades. The full table remains visible
 so you can compare the prediction to higher measured speeds. The preview
 does not send commands. **Export PNG** saves both plots locally.
 
-Check that STATUS reports 0.18.0-beta.3 or newer before running these
+Check that STATUS reports 0.18.0-beta.4 or newer before running these
 commands. Older releases can silently ignore the new parameters.
 The example assumes a single-motor-per-belt CoreXY printer with
 a full profile loaded from the same report. Replace the report filename,
@@ -1150,6 +1150,14 @@ PHASE_CORRECTION_VERIFY ARMS=off,on,file:base150.json,file:h1150.json SPEEDS=150
   too. Watch for increases in individual directions. Use the generated
   files only as VERIFY arms. They carry no calibration source for
   WARM or MERGE. VERIFY restores the original tables after the run.
+
+#### Explicit motor speeds in beta.4
+
+Use `EXTRAPOLATION=high_speed` with `H1_HOLD` and `H1_END`, or
+`H2_HOLD` and `H2_END`, or both pairs. All four values are motor mm/s.
+The [CoreXY trial guide](../HIGH-SPEED.md) covers the stability check,
+speed conversion, optional recording and file comparison. This mode
+requires a separate output profile. The panel previews the presets only.
 
 #### H1 and H2 options in beta.3
 

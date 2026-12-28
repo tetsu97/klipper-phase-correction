@@ -32,6 +32,7 @@ G
     opts="SPEEDS=40,80,100,120 ACCEL=2000"
     error=""
     case "$run" in
+        default) opts="SPEEDS=40,60,80,100,120 ACCEL=2000" ;;
         bed|shared)
             echo "steppers: stepper_x,stepper_z,stepper_y" >> sim.cfg
             echo "PHASE_CORRECTION_REF STEPPER=stepper_y MSCNT=100" >> sim.gcode
@@ -97,7 +98,8 @@ PHASE_CORRECTION_REF STEPPER=stepper_z MSCNT=100
 PHASE_CORRECTION_REFIT REPORT=$cal MODEL=table MAX_MOTOR_SPEED=100 OUT=base.json
 PHASE_CORRECTION_REFIT REPORT=$cal MODEL=table MAX_MOTOR_SPEED=100 EXTRAPOLATION=adaptive OUT=adaptive.json
 PHASE_CORRECTION_REFIT REPORT=$cal MODEL=table MAX_MOTOR_SPEED=100 EXTRAPOLATION=long_h2 OUT=combined.json
-PHASE_CORRECTION_VERIFY $opts REPEATS=3 ARMS=off,on,file:base.json,file:adaptive.json,file:combined.json
+PHASE_CORRECTION_REFIT REPORT=$cal MODEL=table MAX_MOTOR_SPEED=80 EXTRAPOLATION=high_speed H1_HOLD=120 H1_END=160 H2_HOLD=105 H2_END=130 OUT=trial.json
+PHASE_CORRECTION_VERIFY $opts REPEATS=3 ARMS=off,file:base.json,file:adaptive.json,file:combined.json,file:trial.json
 M400
 G
         "$PY" klippy/klippy.py sim.cfg -i sim.gcode -o /dev/null -d "$T/h723.dict" \
@@ -111,7 +113,10 @@ G
         grep -q '"protected_speeds"' "$run/$cal"
         grep -q '"extrapolation": "long_h2"' "$run/combined.json"
         grep -q 'file:combined.json' "$run"/verify-*.json
+        grep -q '"extrapolation": "high_speed"' "$run/trial.json"
+        grep -q '"trial_coefficients"' "$run"/verify-*.json
         echo "REFIT and five-arm comparison passed"
+        echo "User-defined H1/H2 holds and verification diagnostics passed"
     fi
     echo "$run passed"
 done

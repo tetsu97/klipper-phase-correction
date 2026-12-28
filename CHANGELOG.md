@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.0-beta.4 (2026-12-28)
+
+* [High-speed trials](HIGH-SPEED.md) let REFIT export an independent
+  hold and fade for H1 and H2 in motor mm/s. Each direction needs three
+  stable measurements. No changes to normal calibration, the installed
+  profile, default compression, motion limits or link guard.
+* Individual-motor VERIFY comparisons with a high-speed file include
+  nominal coefficients, frequencies and cruise times. Match a separate
+  mono recording using the offline trial_audio.py tool.
+* Exercise both Klipper and Kalico on a simulated CoreXY at 280, 400
+  and 566 motor mm/s. Hardware results at those extended speeds are pending.
+
 ## 0.18.0-beta.3 (2026-12-28)
 
 * Optional REFIT file experiments for long H1, short H2 and both together.

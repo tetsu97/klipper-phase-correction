@@ -131,3 +131,20 @@ PHASE_CORRECTION_VERIFY SPEEDS=5,8,10,16,20,30 ARMS=off,lut:h4=0.008,lut:h4=-0.0
 `diag_eval.py` labels these checks E1 (low speeds), E2 (harmonic
 ablation), E3 (`zero` arm: step compression only), E4 (model comparison),
 E5 (repeat scatter) and LUT (microstep table arms).
+
+## High-speed CoreXY trials
+
+See the [trial guide](../HIGH-SPEED.md) for the offline mono WAV comparison
+in `tools/trial_audio.py`. It reads files only.
+
+For a firmware checkout with a working Klippy Python environment, run
+`A=~/klipper PY=~/klippy-env/bin/python bash tests/run_high_speed.sh`
+in the project root. The fixture copies Klippy into a temporary directory
+and uses MCU file output only. It simulates a 0.8 mm electrical period,
+32 microsteps, a speed-independent error and a 3200 Hz sensor. Set
+`ERROR` in seconds to compare compression tolerances in the simulation.
+The printed workspace contains a summary.csv with mean displacement and
+compressed step moves starting per second of trimmed cruise. A long move
+can span the whole window and yield zero starts. This count cannot predict
+transport bytes or MCU scheduling margins. The synthetic motor deliberately
+favors holding coefficients. Real-printer validation is still required.

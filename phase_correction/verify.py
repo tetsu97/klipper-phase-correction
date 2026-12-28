@@ -22,6 +22,7 @@ import numpy as np
 
 from . import diagnostics
 from . import groups
+from . import models
 from . import profiles
 from . import mslut
 from . import verification_stats
@@ -87,6 +88,7 @@ class Verification(Runner):
         # MOVES=1: verify X and Y moves (all motors that turn with them)
         # instead of each motor alone - for machines where no motor turns
         # alone (four-motor hybrid CoreXY, IDEX with CARRIAGES=COPY)
+        self.trial_arms = set()
         self.by_moves = bool(gcmd.get_int("MOVES", 0, minval=0, maxval=1))
         self.moves = {}
         if self.by_moves:
@@ -291,6 +293,12 @@ class Verification(Runner):
                     data, parsed = backup
             except profiles.ProfileError as e:
                 raise self.gcmd.error("ARMS %s: %s" % (arm, e))
+            if data.get("extrapolation") == "high_speed":
+                if pc.fade_start is not None:
+                    raise self.gcmd.error("ARMS %s: high_speed requires "
+                                          "the default fade" % arm)
+                if not self.by_moves:
+                    self.trial_arms.add((arm, name))
             why = self.joint_alone(data, name)
             if why:
                 raise self.gcmd.error("ARMS %s: %s" % (arm, why))
@@ -603,6 +611,18 @@ class Verification(Runner):
                                 "cs_actual": cap.cs_scale,
                                 # [stealth reads, reads] in the cruise
                                 "stealth": getattr(cap, "stealth", None)}
+                            if getattr(self, "trial_arms", None):
+                                # Same print-time clock for OFF and file
+                                # arms. A mic recording needs its own sync.
+                                row["trial_cruise"] = [float(cap.t[idx[0]]),
+                                                       float(cap.t[idx[-1]])]
+                                row["period_mm"] = float(m.period)
+                            if (arm, name) in getattr(self, "trial_arms", ()):
+                                # Nominal table values, before runtime gain
+                                # and step compression. Keep unmeasured
+                                # orders visible via out_of_band.
+                                row["trial_coefficients"] = trial_coefficients(
+                                    arm_tabs[arm, name], sgn, mine, v, m.period)
                             if len(mine) < len(hs):
                                 # with the harmonics this motor leaves
                                 # uncorrected: the same yardstick as a
@@ -1107,6 +1127,22 @@ def calibrated_range(tables):
     """(lowest, highest) speed with a non-zero correction, or None."""
     k = table_knots(tables)
     return (k[0], k[-1]) if k else None
+
+
+def trial_coefficients(tables, sgn, orders, speed, period):
+    """Nominal coefficients including the upper fade, before compression."""
+    # A file can include a motor with no eligible extensions. In this
+    # case the shared default high-speed envelope is still significant.
+    top = max((pts[-1][0] for group in tables.values()
+               for pts in group.values() if pts), default=0.)
+    u = min(1., max(0., (speed/top-1.05)/.2)) if top else 1.
+    gain = 1.-u*u*(3.-2.*u)
+    out = {}
+    for h in orders:
+        c = gain*models.lookup(tables[int(sgn > 0)][h], speed)
+        out[h] = {"hz": round(h*speed/period, 3),
+                  "c": [round(c.real, 9), round(c.imag, 9)]}
+    return out
 
 
 def outside_range(speeds, rng):

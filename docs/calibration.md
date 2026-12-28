@@ -1153,9 +1153,25 @@ print.
 The status is in Moonraker as the `phase_correction` object; see
 [status.md](status.md).
 
+### Reusing calibration reports
+
+Open a saved `calibration-*.json` in the panel under **Calibration →
+Correction by speed**. For standard individual table calibrations, select
+the motor and harmonic, then choose **Export PNG**. The panel plots
+amplitude in µm and unwrapped phase in degrees for both directions.
+Calibration report schemas 2 and 3 work without RAW data or new motion.
+The saved profile alone does not contain all the measurement rows.
+
+To compare a speed-dependent table with a fixed H1/H2 fit, use
+`PHASE_CORRECTION_REFIT REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=static OUT=static.json`.
+If the original table is active, compare `ARMS=off,on,file:static.json`
+with [VERIFY](#phase_correction_verify). Reuse prior verification results
+if the relevant variants and speeds were already measured. A calibration
+report cannot reconstruct an independent vibration measurement.
+
 ### Experimental H1 smoothing
 
-Use a build with H1 blending support. Older versions can silently ignore
+Use 0.18.0-beta.6 or newer. Older versions can silently ignore
 these parameters. Check that the REFIT output explicitly says
 `H1 blend 25%` or `H1 blend 50%` before comparing files.
 
@@ -1182,7 +1198,9 @@ Use a separate `OUT=` file, the default fade and no speed experiment.
 Shared motors, WARM, MERGE, SPLIT, JOINT and kept results are excluded.
 Check individual speeds as well as the average. Blending can mask a real
 phase change. If only one point looks unusual, remeasure it and check
-the speeds on either side before changing the whole direction.
+the speeds on either side before changing the whole direction. The [offline H1 diagnostic](../tools/phase_bench/README.md#check-an-isolated-h1-phase-turn)
+can suggest one speed to recheck per motor and direction. It makes no
+changes to the printer.
 
 ### Experimental H1 fade
 

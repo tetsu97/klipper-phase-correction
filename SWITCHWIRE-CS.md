@@ -1,4 +1,4 @@
-# Voron Switchwire · 0.18.0-beta.5
+# Voron Switchwire · 0.18.0-beta.6
 
 **Beta.3** přidává [náhledy H1 i H2 a volitelné porovnání profilů](docs/calibration.md#experimental-h1-fade). Pro první test ponechte původní útlum podle návodu níže. Instalace ze ZIPu v tomto návodu vynechává volitelný webový panel.
 
@@ -18,8 +18,8 @@ Zálohuj konfiguraci a případný profil. Tiskárna musí být nečinná, bez r
 
 ```sh
 cd ~
-unzip klipper-phase-correction-0.18.0-beta.5.zip
-cd klipper-phase-correction-0.18.0-beta.5
+unzip klipper-phase-correction-0.18.0-beta.6.zip
+cd klipper-phase-correction-0.18.0-beta.6
 bash install.sh --no-moonraker --no-panel --no-matplotlib
 ```
 

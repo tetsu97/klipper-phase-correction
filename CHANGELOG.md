@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.18.0-beta.6 (2026-12-28)
+
+* Compare [H1 smoothing](docs/calibration.md#experimental-h1-smoothing)
+  in one direction with `REFIT MODEL=table H1_BLEND=25` or `50`.
+  Requires an independent motor, explicit direction and separate output
+  file. The default profile and calibration algorithm stay unchanged.
+* The panel guides verification after calibration and checks for agreement
+  across motors before recommending a profile.
+* Support the lower sweep speed in Shake&Tune v7 and retain compatibility
+  with v6 when comparing recordings.
+* Reduce overhead when processing regular accelerometer samples. Opt in
+  to batched position lookup with `BATCH_HISTORY=1` on CALIBRATE or VERIFY.
+* Add [offline tools](tools/phase_bench/README.md) to check H1 phase
+  turns, compare interpolation models, replay noise and benchmark
+  sample processing. No microphone is required.
+
 ## 0.18.0-beta.5 (2026-12-28)
 
 * [VERIFY](docs/calibration.md#phase_correction_verify) reports improved,

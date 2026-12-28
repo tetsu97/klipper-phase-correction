@@ -5,6 +5,7 @@ within what an MCU link carries (CAN "Timer too close", #26 / #28).
 """
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -111,6 +112,25 @@ class TestParse(unittest.TestCase):
         # settings not readable: not "UART at 250000" (#30)
         self.assertEqual(lg.link_kind({}), ("unknown", None))
         self.assertIsNone(lg.auto_budget("unknown", None))
+
+    def test_ratos_serial_alias(self):
+        # #65: the board name alone does not identify the transport.
+        with tempfile.TemporaryDirectory() as directory:
+            alias = os.path.join(directory, "btt-octopus-pro-h723-11")
+            sec = {"serial": alias, "baud": 500000}
+            for target in ("ttyACM11", "ttyAMA0", "ttyUSB0", "ttyACM-test"):
+                with self.subTest(target=target):
+                    with open(os.path.join(directory, target), "w"):
+                        pass
+                    os.symlink(target, alias)
+                    link = lg.link_kind(sec)
+                    os.unlink(alias)
+                    if target == "ttyACM11":
+                        self.assertEqual(link, ("USB", 500.0))
+                        self.assertIsNone(lg.auto_budget(*link))
+                    else:
+                        self.assertEqual(link, ("UART", 45.0))
+            self.assertEqual(lg.link_kind(sec), ("UART", 45.0))
 
     def test_auto_budget(self):
         self.assertAlmostEqual(lg.auto_budget("CAN", 33.0), 28050.0)

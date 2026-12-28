@@ -5,7 +5,10 @@
 * [High-speed trials](HIGH-SPEED.md) let REFIT export an independent
   hold and fade for H1 and H2 in motor mm/s. Each direction needs three
   stable measurements. No changes to normal calibration, the installed
-  profile, default compression, motion limits or link guard.
+  profile, default compression or motion limits.
+* Recognize board aliases such as /dev/RatOS/... resolving to ttyACM
+  devices as USB in VERIFY and the link guard (#65). This avoids a false
+  UART warning and an unnecessary automatic rate limit.
 * Individual-motor VERIFY comparisons with a high-speed file include
   nominal coefficients, frequencies and cruise times. Match a separate
   mono recording using the offline trial_audio.py tool.

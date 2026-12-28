@@ -172,9 +172,11 @@ steppers: stepper_x, stepper_y
 #   below. auto: 85 % of what the link carries: 33 KB/s per Mbit/s of CAN
 #   bus speed (CANBUS_FREQUENCY of the firmware; the slowest MCU on the
 #   bus), baud / 10 x 90 % for UART. USB and the USB-CAN bridge MCU itself
-#   have no rate budget (backlog only). A number applies to every CAN bus
-#   and UART MCU; 0 = no rate budget (backlog only). In batch mode
-#   (klippy -o) auto means no guard; a number still acts there.
+#   have no rate budget (backlog only). Board aliases such as /dev/RatOS/
+#   paths resolving to ttyACM devices count as USB.
+#   A number applies to every CAN bus and UART MCU. Set 0 for backlog
+#   protection only. In batch mode (klippy -o) auto means no guard.
+#   A numeric budget still acts there.
 
 #debug: False
 #   Enables PHASE_CORRECTION_SET / _TABLE / _REF / _DIRECT_TEST (manual

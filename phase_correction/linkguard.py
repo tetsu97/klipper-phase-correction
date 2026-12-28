@@ -63,6 +63,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import logging
 import math
+import os
 
 from .links import trouble
 
@@ -144,6 +145,16 @@ def link_kind(sec, consts=None):
     serial = str(sec.get("serial", ""))
     if "usb" in serial.lower() or "ttyACM" in serial:
         return "USB", USB_KBS
+    # RatOS and other udev aliases can be named only after the board
+    # (#65). Check the device name, not "usb" anywhere in the resolved
+    # path: a ttyUSB adapter can still be limited by its UART baud rate.
+    if os.path.isabs(serial):
+        try:
+            device = os.path.basename(os.path.realpath(serial))
+        except (OSError, ValueError):
+            device = ""
+        if device.startswith("ttyACM") and device[6:].isdigit():
+            return "USB", USB_KBS
     try:
         baud = float(sec.get("baud", 250000))
     except (TypeError, ValueError):

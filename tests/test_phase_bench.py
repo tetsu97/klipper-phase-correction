@@ -200,3 +200,17 @@ class MotionReplay(unittest.TestCase):
         self.assertEqual(report[0][-4:], [-25., 0, 1, 1])
         with self.assertRaises(ValueError):
             list(motion_scores.summary([row, row]))
+
+    def test_scatter_requires_matched_distinct_repeats(self):
+        from phase_bench.motion_noise import repeat_errors
+        # These complex readings have a sample standard deviation of two.
+        a = (('test',), 3, 0, 3-2j, [2., 4.])
+        b = (('test',), 3, 1, 3+0j, [2., 4.])
+        c = (('test',), 3, 2, 3+2j, [2., 4.])
+        self.assertEqual(list(repeat_errors([a, b])), [])
+        with self.assertRaises(ValueError):
+            list(repeat_errors([a, b, b]))
+        result, = repeat_errors([c, a, b])
+        self.assertEqual(result[:3], ('test', 3, 2.))
+        self.assertAlmostEqual(result[3], 0.)
+        self.assertAlmostEqual(result[4], 20*math.log10(2))

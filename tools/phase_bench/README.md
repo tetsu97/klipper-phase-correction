@@ -163,3 +163,18 @@ OPENBLAS_NUM_THREADS=1 python3 "$tool/history_batch.py" /path/to/klipper
   checks exact agreement at sample clocks and around step edges. Restricted
   to synthetic one-direction last-edge histories at 160 mm/s, 48 MHz, 2 µs.
   Neither real MCU traffic nor the full measurement loop is timed.
+
+To check the noise proxy against actual repeatability, place the matching
+`verify-*.json` next to each `raw-verify-*.npz` and run
+
+```sh
+python3 "$tool/motion_noise.py" "$lab/raw" --repeats > "$lab/scatter.csv"
+```
+
+The target is the sample standard deviation of the repeated **complex**
+acceleration readings for each motor, arm, direction, speed and harmonic.
+Signed dB columns compare RMS predicted floors to that scatter. Negative
+values indicate underestimation. Incomplete groups, flagged strokes, alias
+risks and zero levels are excluded. Check the sample counts and group by
+harmonic. With few repeats, individual scatter estimates are highly variable.
+Keep this output local as it includes motor and arm names.

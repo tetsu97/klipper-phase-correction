@@ -200,3 +200,14 @@ than absolute RSS. This measures conversion, projection, cruise selection,
 lock-in, optional retention and FFT. It excludes MCU history lookup, USB,
 physical motion, compression and report generation. A late heartbeat in
 this accelerated replay is not a measured printer shutdown.
+
+Add `--worker` to test a separate process for the FFT and band calculation
+only. Lock-in and optional RAW retention stay on the host. A private socket
+carries one bounded, contiguous cruise at a time. The reactor checks the
+reply before the next stroke, retrying after 1 ms if needed. Missing results,
+a disconnected child or a two-second timeout fail the replay. In this mode
+`fft_ms` measures submission, and `stroke_ms` measures the host callback
+excluding reply polling. Wall time and the heartbeat include polling.
+`cpu_s` is host CPU time. Add `child_cpu_s` for combined CPU time, excluding
+startup. Child peak RSS can include shared pages. Check `totals`, `retries`
+and `truncated` before comparing timings. No worker runs in the plugin.

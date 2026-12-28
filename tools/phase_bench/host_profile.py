@@ -23,7 +23,7 @@ import raw_lockin
 measure, verify, raw = load('measure', 'verify', 'raw')
 
 
-def analyze(runner, meta, arrays, samples, store):
+def analyze(runner, meta, arrays, samples, store, worker=None):
     start = time.perf_counter()
     v, period = meta['speed'], meta['period_mm']
     m = SimpleNamespace(name=meta['stepper'], period=period, chip_name=meta['chip'])
@@ -39,14 +39,18 @@ def analyze(runner, meta, arrays, samples, store):
         store.add(meta, cap.t, cap.xyz, cap.theta, cap.pos)
     z, noise, idx = runner.lockin(m, cap, v, hs)
     locked = time.perf_counter()
-    f, disp = runner.disp_spectrum(cap, idx)
-    band = runner.band_disp_um(f, disp)
+    if worker:
+        worker.submit(cap, idx)
+        band = None
+    else:
+        f, disp = runner.disp_spectrum(cap, idx)
+        band = runner.band_disp_um(f, disp)
     end = time.perf_counter()
     return [converted-start, locked-converted, end-locked, end-start], (
         sum(abs(a) for a in z.values()), noise, band)
 
 
-def profile(firmware, path, keep, loops):
+def profile(firmware, path, keep, loops, worker=None):
     sys.path.insert(0, str(firmware.resolve()))
     if (firmware/'klippy/__init__.py').exists():
         from klippy import reactor
@@ -65,6 +69,7 @@ def profile(firmware, path, keep, loops):
     runner.info = lambda msg: None
     store = raw.RawStore() if keep else None
     times, values, delays, collections = [], [], [], []
+    retries = 0
     deadline = loop.monotonic() + .005
 
     def heartbeat(eventtime):
@@ -75,11 +80,18 @@ def profile(firmware, path, keep, loops):
         return deadline
 
     def stroke(eventtime):
+        nonlocal retries
+        if worker and worker.pending:
+            band = worker.poll()
+            if band is None:
+                retries += 1
+                return loop.monotonic() + .001
+            values[-1] = (*values[-1][:2], band)
         i = len(times)
         if i >= loops*len(inputs):
             loop.end()
             return loop.NEVER
-        dt, value = analyze(runner, *inputs[i % len(inputs)], store)
+        dt, value = analyze(runner, *inputs[i % len(inputs)], store, worker)
         times.append(dt)
         values.append(value)
         return loop.monotonic() + .012
@@ -111,6 +123,8 @@ def profile(firmware, path, keep, loops):
     def stats(x):
         return [round(float(v)*1e3, 4) for v in np.percentile(x, [50, 95, 99, 100])]
     return dict(strokes=len(times), raw=keep, cpu_s=round(cpu, 4), wall_s=round(wall, 4),
+                child_cpu_s=round(worker.cpu, 4) if worker else None,
+                child_peak_kib=worker.peak if worker else None, retries=retries,
                 rss_base_kib=rss0, rss_peak_kib=rss, gc_count=len(collections),
                 gc_ms=stats([t for _, t in collections] or [0]),
                 heartbeat_late_ms=stats(delays), over_20ms=sum(t > .02 for t in delays),
@@ -126,8 +140,17 @@ if __name__ == '__main__':
     ap.add_argument('firmware', type=Path)
     ap.add_argument('capture')
     ap.add_argument('--raw', action='store_true')
+    ap.add_argument('--worker', action='store_true')
     ap.add_argument('--loops', type=int, default=1)
     args = ap.parse_args()
     if args.loops < 1:
         ap.error('loops must be positive')
-    print(json.dumps(profile(args.firmware, args.capture, args.raw, args.loops)))
+    worker = None
+    if args.worker:
+        from fft_worker import Worker
+        worker = Worker()
+    try:
+        print(json.dumps(profile(args.firmware, args.capture, args.raw, args.loops, worker)))
+    finally:
+        if worker:
+            worker.close()

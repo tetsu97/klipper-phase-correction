@@ -28,7 +28,6 @@ def analyze(runner, meta, arrays, samples, store):
     v, period = meta['speed'], meta['period_mm']
     m = SimpleNamespace(name=meta['stepper'], period=period, chip_name=meta['chip'])
     rows = runner._sensor_rows(m, samples)
-    rows = rows[np.argsort(rows[:, 0], kind='stable')]
     converted = time.perf_counter()
     u = np.asarray(meta['u'])
     acc = measure.signal_analysis.project_xyz(rows[:, 1:], u)/np.linalg.norm(u)

@@ -7,6 +7,7 @@
 # the accelerometer is chosen per axis from [resonance_tester].
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
+import itertools
 import json
 import logging
 import math
@@ -613,9 +614,19 @@ class Runner:
         # Check before looking up MCU positions or fitting a correction.
         # Third-party sensors can supply extra columns after time and XYZ.
         try:
-            rows = np.array([(s[0], s[1], s[2], s[3]) for s in samples],
-                            dtype=float)
+            # Check every width before flattening so a ragged row can
+            # never shift subsequent timestamps into the XYZ columns.
+            if (isinstance(samples, (list, tuple)) and samples
+                    and all(type(s) in (tuple, list) and len(s) == 4
+                            for s in samples)):
+                rows = np.fromiter(itertools.chain.from_iterable(samples),
+                                   float, count=4*len(samples)).reshape(-1, 4)
+            else:
+                rows = np.array([(s[0], s[1], s[2], s[3]) for s in samples],
+                                dtype=float)
             if rows.ndim == 2 and np.isfinite(rows).all():
+                if np.any(rows[1:, 0] < rows[:-1, 0]):
+                    return rows[np.argsort(rows[:, 0], kind="stable")]
                 return rows
         except (IndexError, KeyError, TypeError, ValueError, OverflowError):
             pass
@@ -633,7 +644,7 @@ class Runner:
             client.finish_measurements()
         th.wait_moves()
         samples = client.get_samples()
-        t = (np.sort(self._sensor_rows(m, samples)[:, 0])
+        t = (self._sensor_rows(m, samples)[:, 0]
              if samples is not None and len(samples) else [])
         if len(t) < 50 or t[-1] <= t[0] or np.median(np.diff(t)) <= 0.:
             raise self.gcmd.error(
@@ -1192,7 +1203,6 @@ class Runner:
             raise self.gcmd.error("no accelerometer samples from [%s]"
                                   % m.chip_name)
         arr = self._sensor_rows(m, samples)
-        arr = arr[np.argsort(arr[:, 0], kind="stable")]
         t = arr[:, 0]
         if np.median(np.diff(t)) <= 0.:
             raise self.gcmd.error("invalid accelerometer timestamps from [%s]"

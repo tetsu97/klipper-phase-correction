@@ -132,3 +132,71 @@ class Replay(unittest.TestCase):
                 self.assertIn(mode, new["values"])
                 del new["values"][mode]
             self.assertEqual(ordinary, new)
+
+
+class MotionReplay(unittest.TestCase):
+    def setUp(self):
+        from phase_bench import motion_grid, motion_models
+        self.grid = motion_grid
+        self.models = motion_models
+        self.motor = prepare.extract(calibration(), 1)["records"][0]
+        self.points = motion_models.series(self.motor, 1, 1)
+
+    def test_masking_and_nested_selection(self):
+        def predictions():
+            train, test, values = list(self.models.folds(self.points))[3]
+            self.assertIs(test, self.points[4])
+            return values, self.models.select(train)
+        old = predictions()
+        self.points[4].update(c=[1, 0], G=[100, 100], noise=10)
+        self.assertEqual(predictions(), old)
+        self.assertEqual(old[1], 'polar')
+        self.assertEqual(self.models.select(self.points[:6]), 'polar')
+        for z in old[0].values():
+            self.assertAlmostEqual(abs(z-.01), 0.)
+
+    def test_phase_wrap_and_guard(self):
+        a, b = self.points[:2]
+        a['c'], b['c'] = [-.02, .001], [-.02, -.001]
+        r = self.models.predict([a, b], 12.)
+        self.assertLess(r['polar'].real, -.02)
+        self.assertAlmostEqual(r['cart'], -.02)
+        self.assertAlmostEqual(r['cubic'], -.02)
+        with self.assertRaises(ValueError):
+            self.models.predict([a, b], 20.)
+
+    def test_grid_reads_selected_points_only(self):
+        plan = self.motor['plan']
+        chosen = self.grid.choose(self.motor, plan, 9)
+        self.assertEqual(len(chosen), 9)
+        self.assertEqual(chosen[::8], plan[::len(plan)-1])
+        for r in self.motor['rows']:
+            if r['speed'] not in chosen:
+                r.update(ok=True, c=None, d=None)
+        self.assertEqual(self.grid.choose(self.motor, plan, 9), chosen)
+        for invalid in [plan[::-1], plan+[plan[-1]], plan[:6]]:
+            with self.assertRaises(ValueError):
+                self.grid.choose(self.motor, invalid, 7)
+
+    def test_blind_replay_constant_profile(self):
+        result = self.grid.evaluate((['test'], self.motor))
+        self.assertEqual(result[:3], ['test', 11, 9])
+        for predicted in result[3:]:
+            self.assertAlmostEqual(predicted, 100 / 6.)
+
+    def test_alias_window(self):
+        from phase_bench import motion_noise
+        self.assertEqual(motion_noise.fold(3000, 3200), 200)
+        self.assertTrue(motion_noise.alias_risk(1, 200, 3200, 3))
+        self.assertFalse(motion_noise.alias_risk(1, 100, 3200, 3))
+
+    def test_scoring_matches_point_keys(self):
+        from phase_bench import motion_scores
+        row = dict(source='panel', group='1001', session='test', motor='0',
+                   h='1', dir='1', v='10', model='polar', error_mrad='1',
+                   residual_um='1', fitted_um='1', noise_um='.01')
+        trial = dict(row, model='hybrid', residual_um='.75')
+        report = list(motion_scores.summary([trial, row]))
+        self.assertEqual(report[0][-4:], [-25., 0, 1, 1])
+        with self.assertRaises(ValueError):
+            list(motion_scores.summary([row, row]))

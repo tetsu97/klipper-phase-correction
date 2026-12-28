@@ -116,3 +116,50 @@ to retain the requirements of every motor. The command only reads files.
 Use complete independent reports without gap probes. This retrospective
 audit sees the original measurements. It is separate from the blind grid
 benchmark and cannot predict boundaries on a new printer.
+
+## Experimental comparisons
+
+Use the numeric corpus prepared above. These experiments run offline and do
+not change calibration, accepted points, sensor bandwidth or step timing.
+The optional raw analysis and the history benchmark also require NumPy.
+
+```sh
+python3 "$tool/motion_models.py" "$lab/corpus" > "$lab/models.csv"
+python3 "$tool/motion_scores.py" "$lab/models.csv" > "$lab/scores.csv"
+python3 "$tool/motion_grid.py" "$lab/corpus" > "$lab/grid.csv"
+python3 "$tool/motion_noise.py" "$lab/raw" > "$lab/noise.csv"
+OPENBLAS_NUM_THREADS=1 python3 "$tool/history_batch.py" /path/to/klipper
+```
+
+* Models hold out one accepted interior point per harmonic and direction.
+  Polar interpolation follows the shortest arc. Other options are Cartesian
+  linear, monotone cubic on each component, a geometric median, a capped
+  inverse-error weighted median, and blends. Hybrid averages polar and median.
+  Shrink uses 75% Cartesian and 25% median. Nested selection tests H1 models
+  inside the training fold and needs a 10% margin. Other harmonics use polar
+  for the nested column.
+* Scores compare coefficient error in electrical mrad and predicted residual
+  displacement in µm from the held-out linear fit. These estimates depend on
+  the quality of that fit. Group medians use the percent change of RMS vs
+  polar within each issue (each local session for group zero). Zero reference
+  groups are omitted from ratios. `worse10` counts points above 110% of
+  reference plus 0.01 µm. `recheck` flags a predicted improvement over the
+  fitted correction above both twice the noise and 10% of the fitted residual.
+  A flag is a reason for a repeat measurement.
+* Grid replay withholds each interior speed including rejected points.
+  Seven fixed seed speeds are supplemented using only previously selected
+  endpoints. Compare the remaining uncorrected percentage against full
+  (all other speeds) and fixed (same budget). Inspect worst motors and the
+  number of excluded records as well as median savings. Fewer planned speeds
+  need not save time if more measurements must be repeated.
+* Noise compares a broad floor, a local Rayleigh-scaled median, a trimmed
+  RMS and a blend. Targets are two nearby orders held out of the local
+  estimator. A rotating harmonic can contaminate nearby orders. Use raw
+  repeat measurements to evaluate uncertainty before changing any gates.
+* History compiles a standalone harness with GCC against a trusted firmware
+  checkout. Each row gives tree, microsteps, direction, compressed records,
+  query count, then median milliseconds for individual ctypes calls, NumPy
+  and C (three runs each). Includes extraction in both batch timings. It
+  checks exact agreement at sample clocks and around step edges. Restricted
+  to synthetic one-direction last-edge histories at 160 mm/s, 48 MHz, 2 µs.
+  Neither real MCU traffic nor the full measurement loop is timed.

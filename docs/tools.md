@@ -148,3 +148,7 @@ compressed step moves starting per second of trimmed cruise. A long move
 can span the whole window and yield zero starts. This count cannot predict
 transport bytes or MCU scheduling margins. The synthetic motor deliberately
 favors holding coefficients. Real-printer validation is still required.
+
+Use [trial_compare.py](../HIGH-SPEED.md#compare-two-profiles-from-the-same-run)
+to compare any two VERIFY arms in an existing report. It reads local
+files only and requires Python 3.9+ with NumPy.

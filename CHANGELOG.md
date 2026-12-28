@@ -12,10 +12,13 @@
 * Individual-motor VERIFY comparisons with a high-speed file include
   nominal coefficients, frequencies and cruise times. Match a separate
   mono recording using the offline trial_audio.py tool.
+* Compare any two arms from one VERIFY report offline with
+  tools/trial_compare.py. Export changes by speed, direction and harmonic
+  with paired 95% intervals. See the cold CoreXY results in HIGH-SPEED.md.
 * Exercise both Klipper and Kalico on a simulated CoreXY at 280, 400
   and 566 motor mm/s. Hardware results at those extended speeds are pending.
 
-## 0.18.0-beta.3 (2026-12-28)
+## 0.18.0-beta.3 (internal, included in beta.4)
 
 * Optional REFIT file experiments for long H1, short H2 and both together.
   Check each harmonic and direction independently. The default fade and

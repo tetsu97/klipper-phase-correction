@@ -3909,17 +3909,21 @@ document.getElementById("b-vib").onclick = async () => {
   const text = "Runs the vibrations test with the correction off and on in turn (a warm-up, then OFF ON, ON OFF, …) " +
     "and compares the runs on one scale: the motor harmonics, the whole-step energy and a control band the correction does not touch. " +
     "The result appears in <i>Past tests</i>.";
+  const starts = tools.shaketune?.from_speed_s;
+  const lows = [2,20,40,60].filter(v => Number.isFinite(starts?.[v]));
   const body = text +
     `<div class="sp-row"><span class="muted">Tool</span><select id="vb-tool">${["auto", "shaketune", "wobblescope"].map(toolOpt).join("")}</select></div>` +
     `<div class="sp-row"><span class="muted">OFF/ON pairs</span><select id="vb-pairs">${[1, 2, 3, 4].map(n => `<option ${n === 2 ? "selected" : ""}>${n}</option>`).join("")}</select>` +
     `<label class="toggle" style="margin-left:12px"><input type="checkbox" id="vb-warm" checked> warm-up run first</label></div>` +
     `<div class="sp-row" id="vb-dirrow"><span class="muted">Directions</span><select id="vb-dir">${WS_DIRS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></div>` +
+    `<div class="sp-row" id="vb-lowrow"><span class="muted">Minimum toolhead speed</span><select id="vb-low">${lows.map(v => `<option value="${v}">${v} mm/s</option>`).join("")}</select></div>` +
     `<div id="vb-why"></div><ul id="vb-notes" class="small"></ul><div class="muted small" id="vb-est"></div>`;
   let el = null;
   const read = () => ({ tool: el.querySelector("#vb-tool").value, pairs: +el.querySelector("#vb-pairs").value,
-    warm: el.querySelector("#vb-warm").checked, dir: el.querySelector("#vb-dir").value });
+    warm: el.querySelector("#vb-warm").checked, low: +el.querySelector("#vb-low").value, dir: el.querySelector("#vb-dir").value });
   const update = () => {
     const r = read(), t = use(r.tool), ok = !!t && (tools[t] || {}).ok;
+    el.querySelector("#vb-lowrow").style.display = t === "shaketune" && lows.length ? "" : "none";
     el.querySelector("#vb-dirrow").style.display = t === "wobblescope" ? "" : "none";
     el.querySelector("#vb-why").innerHTML = ok ? "" : `<div class="warnbox">${esc(!t
       ? `No tool available. Shake&Tune: ${(tools.shaketune || {}).why}. Wobblescope: ${(tools.wobblescope || {}).why}.`
@@ -3931,10 +3935,12 @@ document.getElementById("b-vib").onclick = async () => {
       "<b>Experimental</b>: please report how it went");
     else if (t === "shaketune") notes.push("The console is busy while it runs",
       "<b>Stop</b>: <i>Stop after this test</i> in the run card", "Shake&Tune's recordings stay in its results folder (about 60 MB per run)");
+    const custom = t === "shaketune" && r.low > 2;
+    if (custom) notes.push("Lower speeds will be skipped. Derived curves may extrapolate below the measured range.");
     el.querySelector("#vb-notes").innerHTML = notes.map(n => `<li>${n}</li>`).join("");
-    const one = t === "wobblescope" ? (runS.wobblescope || {})[r.dir] : t === "shaketune" ? runS.shaketune : null;
+    const one = t === "wobblescope" ? (runS.wobblescope || {})[r.dir] : t === "shaketune" ? (starts?.[r.low] || runS.shaketune) : null;
     const runs = 2 * r.pairs + (r.warm ? 1 : 0);
-    el.querySelector("#vb-est").textContent = one ? `About ${Math.round(runs * one / 60)} min: ${runs} runs of about ${Math.max(1, Math.round(one / 60))} min, with the tool's default speeds.` : "";
+    el.querySelector("#vb-est").textContent = one ? `About ${Math.round(runs * one / 60)} min: ${runs} runs of about ${Math.max(1, Math.round(one / 60))} min${custom ? " from " + r.low + " mm/s" : " with the default speeds"}.` : "";
     document.getElementById("dlg-yes").disabled = !ok;
   };
   const go = await confirmRun("Start vibration test?", body, b => {
@@ -3943,9 +3949,9 @@ document.getElementById("b-vib").onclick = async () => {
   }, "Start vibration test");
   if (!go || !el || !stillOk()) return;
   const r = read(), t = use(r.tool);
-  if (!t) return;
+  if (!t || !tools[t]?.ok || (t === "shaketune" && lows.length && !lows.includes(r.low))) return;
   S.log = []; S.stopping = false; setTab("overview");
-  gcode(`PHASE_CORRECTION_VIBRATION_TEST TOOL=${t}${r.pairs !== 2 ? ` PAIRS=${r.pairs}` : ""}${r.warm ? "" : " WARMUP=0"}${t === "wobblescope" && r.dir !== "0" ? ` ANGULAR_STEP=${r.dir}` : ""}`);
+  gcode(`PHASE_CORRECTION_VIBRATION_TEST TOOL=${t}${t === "shaketune" && r.low > 2 ? ` MIN_SPEED=${r.low}` : ""}${r.pairs !== 2 ? ` PAIRS=${r.pairs}` : ""}${r.warm ? "" : " WARMUP=0"}${t === "wobblescope" && r.dir !== "0" ? ` ANGULAR_STEP=${r.dir}` : ""}`);
 };
 // ---------------------------------------------------------------- how it works tab
 // (#20) What the correction does to one motor, drawn from the saved profile:

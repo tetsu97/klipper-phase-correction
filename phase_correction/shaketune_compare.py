@@ -70,7 +70,7 @@ import zipfile
 
 import numpy as np
 
-MIN_SPEED = 2.0          # Shake&Tune constant
+MIN_SPEED = 2.0          # Shake&Tune default
 F_LO = 5.0               # Hz, lower edge of the constant-speed analysis
 CRUISE_MARGIN = 0.03     # s cut from both ends of a cruise (shaper smear)
 MIN_CRUISE = 0.10        # s, shorter cruises are not analysed
@@ -580,8 +580,8 @@ def analyse_file(path, args):
 
 
 def estimate(args):
-    speeds = np.arange(MIN_SPEED, args.max_speed + 1e-9, args.increment)
-    speeds = speeds[:int((args.max_speed - MIN_SPEED) / args.increment + 1)]
+    speeds = np.arange(args.min_speed, args.max_speed + 1e-9, args.increment)
+    speeds = speeds[:int((args.max_speed - args.min_speed) / args.increment + 1)]
     motion = 0.0
     short = []
     for s in speeds:
@@ -614,6 +614,7 @@ def main():
     ap.add_argument("--out", default="st-offon")
     ap.add_argument("--size", type=float, default=100.0)
     ap.add_argument("--accel", type=float, default=3000.0)
+    ap.add_argument("--min-speed", type=float, default=MIN_SPEED)
     ap.add_argument("--max-speed", type=float, default=200.0)
     ap.add_argument("--increment", type=float, default=2.0)
     ap.add_argument("--max-freq", type=float, default=1000.0)
@@ -634,6 +635,11 @@ def main():
     ap.add_argument("--estimate", action="store_true")
     args = ap.parse_args()
     if args.estimate:
+        if (not all(math.isfinite(x) for x in (args.min_speed, args.max_speed,
+                                               args.increment))
+                or args.min_speed < 1 or args.increment < 1
+                or not 1 <= (args.max_speed-args.min_speed)/args.increment < 300):
+            ap.error("expected 2..300 speeds, min-speed and increment >= 1")
         return estimate(args)
     runs = []
     for item in args.files:
@@ -679,6 +685,8 @@ def main():
     speeds = sorted(set.intersection(*[
         set(s for (a, s) in rows if a == ang)
         for rows in data for ang in main_angles]))
+    if len(speeds) < 2:
+        ap.error("need at least two common speeds")
     speeds = np.array(speeds)
     keep = np.ones(len(speeds), bool)
     if args.corrected_max:

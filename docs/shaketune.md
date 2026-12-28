@@ -21,7 +21,7 @@ answers on the printer, else Shake&Tune; panel *Settings*, Advanced).
 
 ## What you need
 
-* Shake&Tune v6 (`CREATE_VIBRATIONS_PROFILE`), with the raw recordings kept:
+* Shake&Tune v6 or v7 (`CREATE_VIBRATIONS_PROFILE`), with the raw recordings kept:
 
   ```
   [shaketune]
@@ -51,8 +51,16 @@ PHASE_CORRECTION_SHAKETUNE                 ; warm-up + OFF ON ON OFF, ~70 min
 | `PAIRS` | 2 | OFF/ON pairs in mirrored order (OFF ON, ON OFF, OFF ON …), 1–4. Three pairs give a usable confidence interval. |
 | `WARMUP` | 1 | one run with the correction on first, not compared (motors and belts warm up most in the first minutes) |
 | `ESTIMATE` | 0 | 1: print the plan and the run time only |
+| `MIN_SPEED` | 2 | First toolhead speed in mm/s. Changing it requires the v7 worker API. Use at least two speeds and an increment of 1 mm/s or more. |
 | `MAX_SPEED`, `SIZE`, `ACCEL`, `SPEED_INCREMENT`, `Z_HEIGHT`, `TRAVEL_SPEED` | 200, 100, 3000, 2, 20, 120 | passed to `CREATE_VIBRATIONS_PROFILE`, the same in every run |
 | `CHIP` | the accelerometer phase correction uses | passed as `ACCEL_CHIP`, Klipper section name, e.g. `CHIP="adxl345 toolhead"`. If the motors use different chips, Shake&Tune picks one per angle from `[resonance_tester]` unless `CHIP=` is given |
+
+The panel offers 2, 20, 40 and 60 mm/s on v7. For example, try
+`PHASE_CORRECTION_SHAKETUNE MIN_SPEED=40 ESTIMATE=1` to preview a shorter
+run. Skipped speeds have no measurements. The derived directional graph
+can extrapolate below the measured range. These are toolhead speeds,
+which differ from the motor speeds in VERIFY. Keep at least two recordings
+per pair. The warm-up is excluded from the comparison.
 
 One run with the defaults takes 14 min (black2). The command switches the
 correction itself, restores the state you had, and can be stopped between

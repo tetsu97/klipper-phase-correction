@@ -30,7 +30,7 @@ CMD = "CREATE_VIBRATIONS_PROFILE"
 COMPARE = os.path.join(os.path.dirname(os.path.realpath(__file__)),
                        "shaketune_compare.py")
 DEFAULT_RESULTS = "~/printer_data/config/ShakeTune_results"
-MIN_SPEED = 2.0               # Shake&Tune's lowest speed
+MIN_SPEED = 2.0               # fixed in v6, default in v7
 SPEED_OVERHEAD_S = 2.86       # per speed, both directions (black2, 5. 12.)
 FIND_TIMEOUT_S = 60.0         # the recording appears after the command
 # free disk space needed: Shake&Tune writes its measurement chunks and a
@@ -64,14 +64,14 @@ def stroke_s(speed, size, accel):
     return 2 * t_r + (length - 2 * d_r) / speed
 
 
-MAX_STEPS = 300      # speeds of one profile (the defaults: 91)
+MAX_STEPS = 300      # speeds of one profile (the defaults: 100)
 
 
 def check_steps(p, lo=None, gcmd=None):
     """Number of speeds of MAX_SPEED / SPEED_INCREMENT (from MIN_SPEED or
     lo); a G-code error (gcmd) or ValueError above MAX_STEPS - also keeps
     the time estimate's loop short."""
-    lo = MIN_SPEED if lo is None else lo
+    lo = p.get("MIN_SPEED", MIN_SPEED) if lo is None else lo
     n = int((p["MAX_SPEED"] - lo) / p["SPEED_INCREMENT"] + 1e-9) + 1
     if n > MAX_STEPS:
         msg = ("MAX_SPEED / SPEED_INCREMENT give %d speeds, at most %d"
@@ -87,7 +87,7 @@ def run_seconds(p, lo=None):
     both motor directions plus the per-speed overhead measured on black2
     (843 s for the defaults).  lo: the lowest speed (Wobblescope's
     MIN_SPEED), default Shake&Tune's."""
-    lo = MIN_SPEED if lo is None else lo
+    lo = p.get("MIN_SPEED", MIN_SPEED) if lo is None else lo
     n = check_steps(p, lo=lo)
     motion = 0.0
     for i in range(n):
@@ -134,6 +134,13 @@ def sha256(path):
     return h.hexdigest()
 
 
+def supports_min_speed(printer):
+    # v6 silently ignores MIN_SPEED. Recognise the v7 worker API without
+    # importing the optional module. Unknown versions keep the v6 default.
+    plugin = printer.lookup_object("shaketune", None)
+    return callable(getattr(plugin, "_start_worker", None))
+
+
 def unavailable(printer):
     """Why Shake&Tune's vibrations profile cannot be used here (None: it
     can).  No numpy, no motion (the panel asks before its dialog)."""
@@ -169,7 +176,17 @@ class ShakeTuneComparison:
         self.warmup = gcmd.get_int("WARMUP", 1, minval=0, maxval=1)
         self.params = {k: finite_param(gcmd, k, v, above=0.0)
                        for k, v in PARAMS}
-        check_steps(self.params, gcmd=gcmd)
+        lo = finite_param(gcmd, "MIN_SPEED", MIN_SPEED)
+        if lo != MIN_SPEED:
+            if not supports_min_speed(self.printer):
+                raise gcmd.error("MIN_SPEED requires Shake&Tune v7")
+            self.params["MIN_SPEED"] = lo
+        if lo < 1 or lo >= self.params["MAX_SPEED"]:
+            raise gcmd.error("MIN_SPEED must be >= 1 and below MAX_SPEED")
+        if self.params["SPEED_INCREMENT"] < 1:
+            raise gcmd.error("Shake&Tune requires SPEED_INCREMENT >= 1")
+        if check_steps(self.params, gcmd=gcmd) < 2:
+            raise gcmd.error("need at least two speeds for comparison")
         # the accelerometer (issue #25): CHIP= as for Wobblescope, else
         # the one phase correction measures with
         self.chip = gcmd.get("CHIP", None) or None
@@ -191,6 +208,11 @@ class ShakeTuneComparison:
         if why:
             raise g.error(why)
         sts = self.shaketune_settings()
+        keep = int(sts.get("number_of_results_to_keep", 10))
+        if keep < 2 * self.pairs:
+            raise g.error("set number_of_results_to_keep in [shaketune] to "
+                          "at least %d to keep all OFF/ON recordings"
+                          % (2 * self.pairs))
         pc.check_profile()
         if pc.forced:
             raise g.error("correction is forced (ENABLE FORCE=1): compare "
@@ -254,7 +276,7 @@ class ShakeTuneComparison:
     def recordings(self):
         try:
             return set(f for f in os.listdir(self.folder)
-                       if f.endswith(".stdata"))
+                       if f.endswith(".stdata") and not f.startswith("snt_tmp-"))
         except OSError:
             return set()
 
@@ -318,7 +340,10 @@ class ShakeTuneComparison:
                         "no new raw recording in %s after %s - is "
                         "keep_raw_data: True in [shaketune]?"
                         % (self.folder, CMD))
-                path = os.path.join(self.folder, sorted(new)[-1])
+                if len(new) != 1:
+                    raise self.gcmd.error("multiple new Shake&Tune recordings, "
+                                          "cannot identify the current run")
+                path = os.path.join(self.folder, next(iter(new)))
                 rec["stdata"] = path
                 rec["sha256"] = sha256(path)
                 runs.append(rec)

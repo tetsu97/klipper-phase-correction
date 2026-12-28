@@ -245,13 +245,44 @@ class Sequence(unittest.TestCase):
         shaketune.subprocess.Popen = self._popen
         shutil.rmtree(self.tmp)
 
-    def make(self, params=None, keep=True):
+    def make(self, params=None, keep=True, worker=False):
         pc = Pc(self.res)
         gc = Gcode(os.path.join(self.st, "vibrations"), pc)
         pc.printer = Printer({"gcode": gc,
                               "configfile": ConfigFile(self.st, keep)})
+        if worker:
+            pc.printer.objs["shaketune"] = type("V7", (), {"_start_worker": print})
         g = GCmd(params or {})
         return shaketune.ShakeTuneComparison(pc, g), pc, gc, g
+
+    def test_minimum_speed(self):
+        default, _, _, _ = self.make()
+        self.assertNotIn("MIN_SPEED", default.command())
+        with self.assertRaisesRegex(Err, "v7"):
+            self.make({"MIN_SPEED": 40})
+        run, _, gc, _ = self.make({"MIN_SPEED": 40}, worker=True)
+        self.assertEqual(shaketune.check_steps(run.params), 81)
+        self.assertAlmostEqual(shaketune.run_seconds(run.params), 585.45, places=1)
+        run.run()
+        self.assertTrue(all("MIN_SPEED=40" in s for s, _ in gc.scripts))
+
+    def test_invalid_speed_ranges(self):
+        for p in ({"MIN_SPEED": 0.9}, {"MIN_SPEED": 200}, {"MIN_SPEED": 199},
+                  {"MIN_SPEED": float("nan")}, {"SPEED_INCREMENT": .2}):
+            with self.assertRaises(Err):
+                self.make(p, worker=True)
+
+    def test_retention_and_staging(self):
+        run, pc, gc, _ = self.make()
+        pc.printer.objs["configfile"].s["number_of_results_to_keep"] = 3
+        with self.assertRaisesRegex(Err, "at least 4"):
+            run.run()
+        self.assertFalse(gc.scripts)
+        run.folder = gc.folder
+        for f in ("snt_tmp-123.stdata", "vibrationsprofile_123.stdata"):
+            with open(os.path.join(gc.folder, f), "w"):
+                pass
+        self.assertEqual(run.recordings(), {"vibrationsprofile_123.stdata"})
 
     def test_sequence(self):
         run, pc, gc, g = self.make()

@@ -2379,6 +2379,11 @@ class PhaseCorrection:
         from . import shaketune, wobblescope
         tools = self.vibration_tools()
         ws = {k: d for k, _, d in wobblescope.PARAMS}
+        if (tools["shaketune"]["ok"] and
+                shaketune.supports_min_speed(self.printer)):
+            tools["shaketune"]["from_speed_s"] = {
+                str(lo): round(shaketune.run_seconds(dict(shaketune.PARAMS), lo))
+                for lo in (2, 20, 40, 60)}
         web_request.send(plain({
             "setting": self.vibration_test,
             "tools": tools,

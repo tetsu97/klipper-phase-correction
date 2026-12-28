@@ -13,6 +13,9 @@ calibration: probe corrections; live: state).  Needs numpy.
 """
 import argparse
 import csv
+import functools
+import importlib.util
+from pathlib import Path
 import json
 import math
 import sys
@@ -68,7 +71,19 @@ def label(tag):
     return " ".join("%s=%s" % kv for kv in sorted(tag.items())) or "-"
 
 
-def analyse(c, d, harmonics):
+@functools.lru_cache(maxsize=1)
+def _analysis():
+    # Keep the original standalone mode usable outside a checkout.
+    src = Path(__file__).resolve().parents[1] / "phase_correction" / "signal_analysis.py"
+    if not src.is_file():
+        raise SystemExit("--plugin-lockin requires a full project checkout")
+    spec = importlib.util.spec_from_file_location("signal_analysis", src)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def analyse(c, d, harmonics, *, plugin_lockin=False):
     v, period = c["speed"], c["period_mm"]
     t = d["t"]
     idx, fs = cruise_part(t, d["pos"].astype(float), v, period)
@@ -88,15 +103,19 @@ def analyse(c, d, harmonics):
     hs = [h for h in harmonics if h * v / period <= fmax]
     out = {"fs": fs, "samples": len(idx)}
     for name, a in dirs.items():
-        a = a - a.mean()
-        lock = {h: disp_um(2.0 * np.mean(a * np.exp(-1j * h * th)), h, v,
-                           period) for h in hs}
+        centered = a - a.mean()
+        if plugin_lockin:
+            values = _analysis().harmonic_lockin(a, th, hs, v / period)
+        else:
+            values = {h: 2.0 * np.mean(centered * np.exp(-1j * h * th))
+                      for h in hs}
+        lock = {h: disp_um(z, h, v, period) for h, z in values.items()}
         out[name] = math.sqrt(sum(x * x for x in lock.values()))
         if name == "along":
             out["h"] = lock
             qs = [q for q in NOISE_ORDERS if q * v / period <= fmax]
             out["noise"] = math.sqrt(np.mean([disp_um(2.0 * np.mean(
-                a * np.exp(-1j * q * th)), q, v, period) ** 2
+                centered * np.exp(-1j * q * th)), q, v, period) ** 2
                 for q in qs])) if qs else 0.0
     return out
 
@@ -107,6 +126,9 @@ def main():
     ap.add_argument("raw")
     ap.add_argument("--harmonics", default=None,
                     help="comma separated (default: the report's)")
+    ap.add_argument("--plugin-lockin", action="store_true",
+                    help="use this checkout's detrending and low-frequency "
+                         "window for harmonic amplitudes only")
     ap.add_argument("--csv", help="write one row per stroke")
     args = ap.parse_args()
     index, data = load(args.raw)
@@ -118,7 +140,7 @@ def main():
         hs))
     rows, groups = [], {}
     for i, (c, d) in enumerate(zip(index["cruises"], data)):
-        r = analyse(c, d, hs)
+        r = analyse(c, d, hs, plugin_lockin=args.plugin_lockin)
         if r is None:
             print("stroke %d: cruise too short" % i)
             continue

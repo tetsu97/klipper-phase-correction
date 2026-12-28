@@ -1,5 +1,6 @@
 """Small synthetic fixtures for the offline replay harness."""
 import copy
+import importlib.util
 import math
 from pathlib import Path
 import sys
@@ -184,6 +185,7 @@ class MotionReplay(unittest.TestCase):
         for predicted in result[3:]:
             self.assertAlmostEqual(predicted, 100 / 6.)
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs numpy")
     def test_alias_window(self):
         from phase_bench import motion_noise
         self.assertEqual(motion_noise.fold(3000, 3200), 200)
@@ -201,6 +203,7 @@ class MotionReplay(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(motion_scores.summary([row, row]))
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs numpy")
     def test_scatter_requires_matched_distinct_repeats(self):
         from phase_bench.motion_noise import repeat_errors
         # These complex readings have a sample standard deviation of two.

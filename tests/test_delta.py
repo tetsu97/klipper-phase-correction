@@ -290,6 +290,31 @@ class Run(unittest.TestCase):
             self.assertAlmostEqual(replay["along"], 1.)
             self.assertAlmostEqual(replay["z"], 0.)
             self.assertAlmostEqual(replay["across"], 0.)
+            # A large linear trend leaks into a rectangular lock-in.
+            tilted = dict(t=t, theta=th, pos=t*81., acc=a+np.outer(t, n)*1e5)
+            cap = dict(speed=81., period_mm=.81, u=u)
+            legacy = raw_lockin.analyse(cap, tilted, [1])
+            filtered = raw_lockin.analyse(cap, tilted, [1], plugin_lockin=True)
+            self.assertEqual(filtered["noise"], legacy["noise"])
+            self.assertGreater(legacy["along"], 1.1)
+            self.assertAlmostEqual(filtered["along"], 1., places=4)
+
+    def test_low_frequency_raw_replay(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../tools"))
+        try:
+            import raw_lockin
+        finally:
+            sys.path.pop(0)
+        t = np.arange(3200)/3200.
+        th = 2*np.pi*25*t
+        # The nearby 29 Hz tone leaks into a rectangular 0.8 s window.
+        sig = (np.cos(th) + 2*np.cos(2*np.pi*29*t)) * (2*np.pi*25)**2/1000.
+        r = dict(t=t, theta=th, pos=t*20., acc=np.outer(sig, [1., 0., 0.]))
+        cap = dict(speed=20., period_mm=.8, u=[1., 0.])
+        legacy = raw_lockin.analyse(cap, r, [1])
+        filtered = raw_lockin.analyse(cap, r, [1], plugin_lockin=True)
+        self.assertGreater(abs(legacy["along"]-1.), .03)
+        self.assertLess(abs(filtered["along"]-1.), .02)
 
     def test_height(self):
         self.assertAlmostEqual(runner([0.0, 0.0, 50.0])._center_z()[1], 50.0)

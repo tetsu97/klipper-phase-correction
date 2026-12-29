@@ -9,6 +9,12 @@
   `ROBUST_H2=1` to include H2 in the selection or `ROBUST_ADAPTIVE=1`
   to allow four additional pairs per speed on promising results.
   Reports and console messages explain why a candidate was skipped or rejected.
+* Match fractional motor speeds to rounded table knots in ROBUST and
+  H1_OMIT. Keep the requested speed for travel and measurement.
+* Show ROBUST decisions and paired results in the panel. Keep the initial
+  fit if the motor's link guard failed or raised timing tolerance.
+* Separate sensor limits, manual review and signal-based recheck
+  recommendations in calibration coverage.
 * Flag early cutoffs from inconsistent probes in the panel and CHECK.
   Experimental `ROBUST_END=1` with `ROBUST=1 ROBUST_H2=1` gives a fresh
   H2 endpoint check priority within the same one-point budget.

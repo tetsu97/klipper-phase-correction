@@ -27,6 +27,8 @@ def trial(cal, m, plans, rows, tables, hs, old, updated):
 
 
 def limits(tabs, hs):
+    for pts in tabs.values():
+        profiles.validate_points(pts, "ROBUST")
     profiles.check_limits({d: {h: tabs.get((h, d), []) for h in hs}
                            for d in (0, 1)}, hs, "ROBUST")
 

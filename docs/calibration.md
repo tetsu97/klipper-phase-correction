@@ -1310,6 +1310,22 @@ fit error divided by noise, residual fraction and, where available, signed
 phase and amplitude differences from the neighbour estimate. Missing ratios
 are null. These flags alone never alter the calibration.
 
+The coverage summary separates **Good**, **Sensor limit**, **Review**
+and **Recheck recommended**. A recommendation needs inconsistent probes
+at the first speed after the last accepted knot, a signal at least eight
+times the noise and at least 0.15 µm, and an estimated response of at
+least 0.35 µm. The estimate uses the last accepted correction and the
+measured gain at the failed speed. It measures the scale of the response
+and cannot predict the actual reduction. Older reports without these
+flags can be checked again with CHECK. In the panel they stay available
+for manual review. These thresholds do not enable ROBUST or add moves.
+
+The panel shows the local paired test for ROBUST, including the candidate
+and the reason for keeping the original when available. Bars are relative
+to the original table at each speed. Run VERIFY for an independent test.
+If the link guard fails or raises the compression tolerance during the
+measurement on this motor's link, ROBUST keeps the initial fit.
+
 To compare one interior H1 point with interpolation, use its exact **motor
 speed** and direction. Replace the example speeds with ones on your table.
 

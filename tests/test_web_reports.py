@@ -11,6 +11,27 @@ HTML = Path(__file__).resolve().parents[1] / "web/index.html"
 
 @unittest.skipUnless(NODE, "requires Node")
 class Reports(unittest.TestCase):
+    def test_stop_request(self):
+        html = HTML.read_text(encoding="utf-8")
+        code = html[html.index("const canStop ="):html.index("function runOutcome(")]
+        subprocess.run([NODE, "-"], input=code + r"""
+const assert = require("assert").strict, S = {}, pc = () => ({last_run:null});
+const renderLive = () => {}, render = () => {};
+let calls = [];
+async function rpc(method) {
+  calls.push(method);
+  if (calls.length > 1) throw Error("offline");
+}
+(async () => {
+  await requestStop();
+  assert.deepEqual(calls, ["printer.phase_correction.stop"]);
+  assert.equal(S.stopping, true);
+  await requestStop();
+  assert.equal(S.stopping, false);
+  assert.equal(S.cmdError.msg, "offline");
+})().catch(err=>{console.error(err); process.exitCode = 1;});
+""", text=True, check=True)
+
     def test_quality_cards(self):
         html = HTML.read_text(encoding="utf-8")
         code = html[html.index("const esc = s =>"):html.index("const fmtTime =")]

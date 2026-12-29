@@ -130,6 +130,18 @@ class CoreXZStrokes(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "outside travel"):
                 self.r.motor_point(m, 50. if z == 11. else -50.)
 
+    def test_robust_midpoints_respect_z_travel(self):
+        candidates = load("robust_candidates")
+        q = dict(h=2, dir=1, speed=120., neighbours=[100., 138.], trigger="endpoint")
+        for name in ("stepper_x", "stepper_z"):
+            m = self.motor(name)
+            for z in (11., 239.):
+                self.r.center[2] = z
+                plan, why = candidates.plan(
+                    self.r, m, {(2, 1): [(100., .01, 0)]}, q, [1, 2, 4])
+                self.assertIsNone(plan)
+                self.assertIn("cannot plan", why)
+
     def test_limit_in_both_directions(self):
         m = self.motor("stepper_x")
         self.r._move_limits = Mock(side_effect=[(80., 500.), (70., 700.)])

@@ -505,6 +505,13 @@ class LinkGuard:
         except Exception:
             return {}
 
+    def measurement_degraded(self, st):
+        """Only this motor's current measurement, even if the link recovered."""
+        if not self.held:
+            return False
+        g = self.of_mcu.get(st.stepper.get_mcu().get_name())
+        return bool(g and (g.failed is not None or g.hold_peak > g.base))
+
     def error_for(self, st):
         """Tolerance of a corrected stepper: its link's, and for a motor
         group across links the coarsest of them (a group is corrected as a

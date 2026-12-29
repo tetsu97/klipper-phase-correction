@@ -77,7 +77,8 @@ def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
         if trial is None or tuple(trial[order, d]) in seen:
             continue
         seen.add(tuple(trial[order, d]))
-        cell, _ = validation.sample(cal, m, v, sign, lengths[v], trial, hs, arm, -1, order)
+        cell, _ = validation.sample(
+            cal, m, v, sign, lengths[v], trial, hs, arm, -1, order)
         screened[arm] = cell["disp_harm"]
         trials[arm] = trial, c
     log["screen_um"] = screened
@@ -87,7 +88,8 @@ def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
     winner = min(screened, key=screened.get)
     log["candidate"] = winner
     trial, c = trials[winner]
-    residual = validation.verify(cal, m, speeds, sign, lengths, hs, tables, trial, rng, log)
+    residual = validation.verify(
+        cal, m, speeds, sign, lengths, hs, tables, trial, rng, log)
     if residual is None:
         return tables
     if abs(residual) >= min(abs(complex(*old["d"])), abs(complex(*old["resid"]))):
@@ -131,8 +133,8 @@ def _end_run(cal, m, plans, rows, tables, q, hs, log, lengths):
     active = [h for h in hs if all(m.measurable(h, s) for s in speeds)]
     log["verified_orders"] = active
     rng = random.Random("%s/%s" % (cal.session, m.name))
-    residual = validation.verify(cal, m, speeds, sign, lengths, active, tables, trial,
-                       rng, log)
+    residual = validation.verify(
+        cal, m, speeds, sign, lengths, active, tables, trial, rng, log)
     if residual is None:
         return tables
     if abs(residual) >= min(abs(fit["d"]), abs(complex(*old["resid"]))):
@@ -160,9 +162,9 @@ def recheck(cal, m, plans, rows, tables):
         log["endpoints"] = len(ends)
     if not targets and not ends:
         return tables
-    if (m.name in getattr(cal, "_gap_warned", ())
-            or getattr(cal, "stealth_seen", {}).get(m.name)):
-        log["reason"] = "disturbed"
+    reason = validation.interruption(cal, m)
+    if reason:
+        log["reason"] = reason
         return tables
     try:
         candidates.limits(tables, hs)

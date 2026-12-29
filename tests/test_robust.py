@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from types import SimpleNamespace as Stub
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _pc import load
@@ -29,8 +30,8 @@ class Robust(run.Base):
         cal = run.construct(self.pc(), ROBUST=1, ROBUST_H2=1, ROBUST_END=1)
         self.assertTrue(cal.robust_end)
 
-    def end_plant(self, enabled=True, worse=False):
-        cal = self.plant()
+    def end_plant(self, enabled=True, worse=False, pc=None):
+        cal = self.plant(pc=pc)
         cal.robust_end, cal.robust_h2 = enabled, True
         cal.motors[X].measurable = lambda h, v: h * v <= 920
         def stroke(m, v, sgn, length, cs, active, kind=None):
@@ -80,6 +81,78 @@ class Robust(run.Base):
             refit = tables.refit(cal.pc.store, data, "table", [X])[0][X][0]
             self.assertEqual(refit, cal.pc.store.tables[X])
             self.assertEqual(refit[0][2][-1][0], 138. if accepted else 115.)
+
+    def test_endpoint_web_stop_lost_sample_and_guard(self):
+        from test_homing_mute import plugin_module
+        handle_stop = plugin_module().PhaseCorrection._handle_stop
+        for case in ("stop", "gap", "link", "failed", "error"):
+            self.fresh()
+            pc = self.first(names=(X,))
+            before = run.state(pc)
+            cal = self.end_plant(pc=pc)
+            guard = load("linkguard").LinkGuard(pc, None)
+            guard.held = True
+            link = Stub(failed=None, hold_peak=2., base=2.)
+            guard.of_mcu["mcu"] = link
+            pc.guard = guard
+            pc.steppers[X].stepper = Stub(get_mcu=lambda: Stub(get_name=lambda: "mcu"))
+            normal = cal.run_at
+            seen = []
+
+            def stroke(*args, **kwargs):
+                values = normal(*args, **kwargs)
+                if cal.extra and cal.extra[-1][-1] == "robust_verify":
+                    if case == "stop":
+                        pc.progress = {"mode": "calibration"}
+                        handle_stop(pc, Stub(send=seen.append))
+                    if case == "gap":
+                        cal._gap_warned = {X}
+                    if case == "link":
+                        link.hold_peak = 5.
+                    if case == "failed":
+                        link.failed = "error"
+                    if case == "error":
+                        raise run.Err("missing sample")
+                return values
+            cal.run_at = stroke
+            plan = {X: [80., 100., 120., 150.]}
+            if case in ("stop", "error"):
+                with self.assertRaisesRegex(run.Err, "stopped|missing sample"):
+                    run.run(cal, plan)
+                self.assertEqual(before, run.state(pc))
+                if case == "stop":
+                    self.assertEqual(seen, [dict(mode="calibration", stopping=True)])
+            else:
+                run.run(cal, plan)
+                result = cal.robust_results[X]
+                self.assertEqual(result["decision"], "unchanged")
+                self.assertEqual(result["reason"], "disturbed" if case == "gap"
+                                 else "link guard")
+                self.assertEqual(pc.store.tables[X][0][2][-1][0], 115.)
+
+    def test_structural_limits_before_trial(self):
+        valid = [(i, .01, 0) for i in range(32)]
+        candidates.limits({(2, 0): valid}, [1, 2, 8])
+        for bad in (valid + [(32, .01, 0)], valid[:2] * 2,
+                    [(10, .25, 0)], [(10, float("nan"), 0)],
+                    [(10, .01, 0), (10.01, .02, 0)]):
+            with self.assertRaises(robust.profiles.ProfileError):
+                candidates.limits({(2, 0): bad}, [1, 2, 8])
+
+    def test_endpoint_restart_warm_merge_refit(self):
+        cal = self.end_plant()
+        plan = {X: [80., 100., 120., 150.]}
+        run.run(cal, plan)
+        pc = run.Reload.reloaded(self, cal.pc)
+        self.assertEqual(pc.store.tables, cal.pc.store.tables)
+        next_run = run.make(self.d, "s2", pc, (X,))
+        self.assertIn((120., -1), next_run.load_prior()[X])
+        next_run.gaps = False
+        run.run(next_run, {X: [90.]}, merge_into=True)
+        data = run.read(pc, "s2")
+        self.assertEqual(tables.refit(pc.store, data, "table", [X])[0][X][0],
+                         pc.store.tables[X])
+        self.assertNotIn("robust", data["steppers"][X])
 
     def test_endpoint_gates(self):
         plan = [80., 100., 120., 150.]

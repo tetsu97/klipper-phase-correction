@@ -8,6 +8,16 @@ from .signal_analysis import displacement_um
 REPEATS = 4
 
 
+def interruption(cal, m):
+    if (m.name in getattr(cal, "_gap_warned", ())
+            or getattr(cal, "stealth_seen", {}).get(m.name)):
+        return "disturbed"
+    guard = getattr(cal.pc, "guard", None)
+    if guard and guard.measurement_degraded(cal.pc.steppers[m.name]):
+        return "link guard"
+    return None
+
+
 def sample(cal, m, speed, sign, length, tabs, hs, arm, rep, order):
     cal.check_abort()
     d = int(sign > 0)
@@ -107,10 +117,9 @@ def verify(cal, m, speeds, sign, lengths, hs, original, trial, rng, log):
         cal.check_abort()
         log["rule"] = "paired_mean" if start else "verify"
         log["repeats"] = start + REPEATS
-        if (disturbed(samples, m.name, hs)
-                or m.name in getattr(cal, "_gap_warned", ())
-                or getattr(cal, "stealth_seen", {}).get(m.name)):
-            log["reason"] = "disturbed"
+        reason = interruption(cal, m)
+        if reason or disturbed(samples, m.name, hs):
+            log["reason"] = reason or "disturbed"
             return None
         ev = evidence(samples, m.name, speeds, sign, hs, target, log["repeats"])
         detail = judge(ev, target, pooled=bool(start))

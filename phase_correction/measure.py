@@ -18,7 +18,7 @@ import time
 import numpy as np
 
 from .settings import finite_param
-from . import accel, corexz, delta, groups, idex, signal_analysis
+from . import accel, corexz, delta, groups, idex, models, signal_analysis
 from .actuators import has_field
 from .plots import plot
 from .raw import RawStore
@@ -123,7 +123,7 @@ def parse_speeds(gcmd, key, cfg_value, table=False):
     if any(not math.isfinite(v) or v <= 0.0 for v in vals):
         raise gcmd.error("%s: speeds must be positive numbers" % key)
     vals = sorted(set(vals))
-    if table and len(set(round(v, 2) for v in vals)) < len(vals):
+    if table and len(set(models.knot_speed(v) for v in vals)) < len(vals):
         # tables store speeds to 0.01 mm/s: both would be measured and the
         # table then refused ("speeds must ascend")
         raise gcmd.error("%s: speeds closer than 0.01 mm/s are the same "

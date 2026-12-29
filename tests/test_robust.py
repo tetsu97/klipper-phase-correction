@@ -114,7 +114,7 @@ class Robust(run.Base):
         with self.assertRaisesRegex(run.Err, "default fade"):
             run.construct(pc, ROBUST=1)
 
-    def plant(self, case="good", enabled=True, pc=None, order=1):
+    def plant(self, case="good", enabled=True, pc=None, order=1, centre_speed=52.):
         cal = run.make(self.d, "sim", pc or self.pc(), names=(X,))
         cal.gaps = False
         cal.robust = enabled
@@ -144,7 +144,7 @@ class Robust(run.Base):
                 noise = 200.
             # The selected order needs 10 mrad. During the first pass only,
             # the middle point looks like 15 mrad with a 1 mrad floor.
-            centre = sgn == -1 and v == 52.
+            centre = sgn == -1 and v == centre_speed
             bad = centre and (not second or case == "real")
             if case == "smooth":
                 bad = False
@@ -161,6 +161,30 @@ class Robust(run.Base):
             return out, noise
         cal.run_at = stroke
         return cal
+
+    def test_fractional_knots_keep_raw_probe_speeds(self):
+        for v in (52.125, 52.127):
+            self.fresh()
+            cal = self.plant(centre_speed=v)
+            run.run(cal, {X: [40.004, v, 64.006]})
+            log = cal.robust_results[X]
+            self.assertEqual(log["decision"], "accepted", log)
+            self.assertEqual(log["speed"], v)
+            self.assertIn(v, [x for x, _, k in cal.extra if k == "robust_verify"])
+            st = run.read(cal.pc, "sim")
+            refit = tables.refit(cal.pc.store, st, "table", [X])[0][X][0]
+            self.assertEqual(refit, cal.pc.store.tables[X])
+            self.assertEqual(refit[0][1][1][0], round(v, 2))
+            trial = robust.extrapolate.omit_h1(
+                cal.pc.store, st, X, v, "negative")[0][X][0]
+            self.assertNotIn(round(v, 2), [p[0] for p in trial[0][1]])
+
+    def test_fractional_endpoint(self):
+        cal = self.end_plant()
+        run.run(cal, {X: [80., 100.003, 120.127, 150.]})
+        log = cal.robust_results[X]
+        self.assertEqual(log["decision"], "accepted", log)
+        self.assertIn(120.13, [p[0] for p in cal.pc.store.tables[X][0][2]])
 
     def test_passes_then_refits(self):
         cal = self.plant()

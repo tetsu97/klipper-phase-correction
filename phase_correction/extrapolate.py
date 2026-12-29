@@ -289,16 +289,16 @@ def omit_h1(store, report, name, speed, direction):
         plan = sorted(st["speeds"])
         i = plan.index(speed)
         triple = plan[i-1:i+2]
-        if (len(triple) != 3 or len(set(plan)) != len(plan)
-                or speed <= 0 or speed != round(speed, 2)):
+        keys = [models.knot_speed(v) for v in plan]
+        if (len(triple) != 3 or len(set(keys)) != len(plan) or speed <= 0):
             raise ProfileError("need a unique interior measured speed")
         for v in triple:
             matches = [r for r in st["report"] if r["speed"] == v
                        and r["dir"] == (1 if d else -1) and r["h"] == 1]
             if len(matches) != 1 or not matches[0].get("ok"):
                 raise ProfileError("need three consecutive accepted H1 points")
-        j = next((k for k, (v, m, _) in enumerate(pts) if v == speed), 0)
-        if [v for v, m, _ in pts[j-1:j+2] if m > 0] != triple:
+        j = next((k for k, (v, m, _) in enumerate(pts) if v == keys[i]), 0)
+        if [v for v, m, _ in pts[j-1:j+2] if m > 0] != keys[i-1:i+2]:
             raise ProfileError("H1 table does not match the measured speeds")
         tabs[d][1] = profiles.validate_points(pts[:j] + pts[j+1:], name)
         profiles.check_limits(tabs, store.own(name), name)

@@ -169,6 +169,11 @@ def _phase_unwrapped(points):
     return out
 
 
+def knot_speed(v):
+    """Table key only. Keep the requested speed for travel and lock-in."""
+    return round(v, 2)
+
+
 def table_model(points, plan_speeds, vtop, h=None, hold=LOW_HOLD_HARMONICS,
                 failed=(), vhold=None):
     """points: [(speed, complex c)] accepted; plan_speeds: all measured;
@@ -180,7 +185,7 @@ def table_model(points, plan_speeds, vtop, h=None, hold=LOW_HOLD_HARMONICS,
     pts = sorted(points, key=lambda x: x[0])
     if not pts:
         return []
-    out = [(round(v, 2), round(m, 5), round(ph, 4))
+    out = [(knot_speed(v), round(m, 5), round(ph, 4))
            for v, m, ph in _phase_unwrapped(pts)]
     # compare unrounded speeds: a rounded point must not count as "below"
     below = [v for v in plan_speeds if v < pts[0][0] - 1e-6]

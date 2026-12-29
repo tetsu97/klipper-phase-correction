@@ -42,7 +42,7 @@ def _trial(tables, hs, order, d, v, value, rebuild):
         return None
     trial = tables.copy()
     trial[order, d] = rebuild(value)
-    if not any(x == v and mag > 0 for x, mag, _ in trial[order, d]):
+    if not any(x == models.knot_speed(v) and mag > 0 for x, mag, _ in trial[order, d]):
         return None
     try:
         _limits(trial, hs)
@@ -66,9 +66,9 @@ def _choices(triple, fresh, pts):
                for r in (left, right)]
     weights.append(models.point_weight(fresh["G"], fresh["noise"]))
     weighted = sum(x*w for x, w in zip(ends + [z], weights)) / sum(weights)
-    bridge = profiles.continuous([p for p in pts if p[0] != v])
+    bridge = profiles.continuous([p for p in pts if p[0] != models.knot_speed(v)])
     return {"repeat": z, "median": mid, "weighted": weighted,
-            "interpolation": models.lookup(bridge, v),
+            "interpolation": models.lookup(bridge, models.knot_speed(v)),
             "blend": (mid + complex(*old["c"])) / 2}
 
 
@@ -195,8 +195,9 @@ def _plan(cal, m, tables, q, hs):
     v = q["speed"]
     pts = tables.get((q["h"], int(q["dir"] > 0))) or []
     end = q.get("trigger") == "endpoint"
-    if [x for x, mag, _ in pts if mag and l <= x <= r] != (
-            [l] if end else [l, v, r]):
+    lo, mid, hi = map(models.knot_speed, (l, v, r))
+    if [x for x, mag, _ in pts if mag and lo <= x <= hi] != (
+            [lo] if end else [lo, mid, hi]):
         return None, "missing knot"
     speeds = [round((l+v)/2, 2), v, round((v+r)/2, 2)]
     if not l < speeds[0] < v < speeds[2] < r:
@@ -353,7 +354,7 @@ def _end_run(cal, m, plans, rows, tables, q, hs, log, lengths):
                             models.hold_max(m.period))
     if (any(trial.get(k) != tables.get(k)
             for k in set(tables) | set(trial) if k != (2, d))
-            or not any(x == v and mag for x, mag, _ in trial.get((2, d), []))):
+            or not any(x == models.knot_speed(v) and mag for x, mag, _ in trial.get((2, d), []))):
         log["reason"] = "unexpected table change"
         return tables
     try:

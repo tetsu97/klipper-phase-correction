@@ -255,3 +255,36 @@ measure the extra work a policy could request. They have no error labels.
 * The stored value serves as synthetic ground truth. These trials measure
   localization and model sensitivity. They cannot establish actual
   vibration reduction or identify which original measurements were wrong.
+
+## Local ROBUST decision replay
+
+This optional benchmark needs NumPy and a POSIX host. Use clean VERIFY
+reports with eight paired repeats at three selected motor speeds. Select
+one motor per report and keep the same measured orders at all three speeds.
+The first arm is the reference. Each additional arm is a separate comparison.
+Use `aa` only for physically identical profiles and `ab` for different ones.
+The tool cannot verify that label from file names.
+
+```sh
+tool=tools/phase_bench/robust_replay.py
+python3 "$tool" cases.json --case aa 1 46,52,58 control.json --case ab 2 90,100,110 comparison.json
+python3 "$tool" cases.json --output baseline.json
+# After changing the implementation, reuse the exact same corpus and seed.
+python3 "$tool" cases.json --output result.json --baseline baseline.json
+```
+
+All filenames above are local. Use new output paths for each run. The
+benchmark checks all 70 choices of four initial blocks, then conditionally
+uses all eight. It also permutes A/A blocks and swaps arms within whole
+blocks with a fixed seed (`--trials 1000 --seed 16833`). These are dependent
+resamples. A zero count of false accepts cannot establish a zero population
+risk. The replay covers the paired decision rule only. Screening, the
+residual veto, motor travel, disturbances and link checks require separate
+tests. Stroke counts cover the simulated paired checks only.
+
+Results include within-arm vibration amplitude and phase scatter, median
+noise, paired stroke counts, CPU time, elapsed time and peak process RSS.
+Phase is relative to the circular mean of the recorded target vibration.
+Timings exclude imports and file I/O. They are descriptive and excluded
+from the baseline comparison. A decision or measurement change exits 1.
+An incompatible corpus, seed or trial count exits 2.

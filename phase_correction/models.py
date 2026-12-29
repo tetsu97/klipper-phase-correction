@@ -158,6 +158,9 @@ def point_weight(G, noise):
 def _phase_unwrapped(points):
     out, prev = [], None
     for v, c in points:
+        # Match REFIT's native complex after a JSON round trip. A numpy
+        # magnitude can round differently when halving the H4 ramp.
+        c = complex(c)
         ph = cmath.phase(c)
         if prev is not None:
             ph += 2 * math.pi * round((prev - ph) / (2 * math.pi))

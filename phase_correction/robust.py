@@ -1,19 +1,18 @@
 # Opt-in local harmonic remeasurement and independent paired validation.
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import math
 import random
 
-from . import extrapolate, groups, models, profiles, quality, verification_stats
+from . import groups, models, profiles, quality
+from . import robust_candidates as candidates, robust_validation as validation
 from .signal_analysis import displacement_um
 
-REPEATS = 4
 # One point per independent motor. At most 4 probes + 1 check + 3
 # refinements, 5 candidates and two arms at 3 speeds in four blocks.
 MAX_STROKES = 37
 
 
 def max_strokes(cal):
-    return MAX_STROKES + (6 * REPEATS if cal.robust_adaptive else 0)
+    return MAX_STROKES + (6 * validation.REPEATS if cal.robust_adaptive else 0)
 
 
 def check(cal):
@@ -34,184 +33,6 @@ def check(cal):
             raise cal.gcmd.error("ROBUST_H2=1 needs H2 on each selected motor")
         if 1 not in hs or set(hs) != set(cal.own_hs(name)):
             raise cal.gcmd.error("ROBUST=1 needs H1 and all motor harmonics")
-
-
-def _trial(tables, hs, order, d, v, value, rebuild):
-    """Use exactly the rounded tables that CALIBRATE and REFIT will build."""
-    if not 0 < abs(value) <= models.cap(order):
-        return None
-    trial = tables.copy()
-    trial[order, d] = rebuild(value)
-    if not any(x == models.knot_speed(v) and mag > 0 for x, mag, _ in trial[order, d]):
-        return None
-    try:
-        _limits(trial, hs)
-    except profiles.ProfileError:
-        return None
-    return trial
-
-
-def _limits(tabs, hs):
-    profiles.check_limits({d: {h: tabs.get((h, d), []) for h in hs}
-                           for d in (0, 1)}, hs, "ROBUST")
-
-
-def _choices(triple, fresh, pts):
-    left, old, right = triple
-    v = old["speed"]
-    z = fresh["c"]
-    ends = [complex(*r["c"]) for r in (left, right)]
-    mid = extrapolate._centre(ends + [z])
-    weights = [models.point_weight(complex(*r["G"]), r["noise"])
-               for r in (left, right)]
-    weights.append(models.point_weight(fresh["G"], fresh["noise"]))
-    weighted = sum(x*w for x, w in zip(ends + [z], weights)) / sum(weights)
-    bridge = profiles.continuous([p for p in pts if p[0] != models.knot_speed(v)])
-    return {"repeat": z, "median": mid, "weighted": weighted,
-            "interpolation": models.lookup(bridge, models.knot_speed(v)),
-            "blend": (mid + complex(*old["c"])) / 2}
-
-
-def _sample(cal, m, speed, sign, length, tabs, hs, arm, rep, order):
-    cal.check_abort()
-    d = int(sign > 0)
-    # Apply the whole table even if the common sensor band is narrower.
-    cs = {h: models.lookup(tabs.get((h, d)), speed) for h in cal.hs_of(m)}
-    z, noise = cal.run_at(m, speed, sign, length, cs, hs,
-                          "robust_screen" if rep < 0 else "robust_verify")
-    disp = {h: displacement_um(z[h], h, speed, m.period) for h in hs}
-    return (dict(stepper=m.name, speed=speed, dir=sign, arm=arm, rep=rep,
-                 disp_h=disp, disp_harm=math.sqrt(sum(x*x for x in disp.values())),
-                 noise_h={h: displacement_um(noise, h, speed, m.period)
-                          for h in hs}), z[order])
-
-
-def _evidence(samples, name, speeds, sign, hs, target, repeats):
-    """Keep VERIFY's single-pair floor. Also record the uncertainty of the
-    mean difference for the optional second pass, using independent pairs."""
-    from .verify import NOISE_SNR
-    result = {}
-    for key, orders in (("total", hs), ("h%d" % target, [target])):
-        rows = samples if key == "total" else [
-            dict(r, disp_harm=r["disp_h"][target]) for r in samples]
-        evidence = verification_stats.evidence(
-            rows, name, speeds, orders, "base", "candidate", repeats, NOISE_SNR)
-        cells = [r for r in evidence if r["direction"] == sign]
-        result[key] = cells
-        for cell in cells:
-            if "change" not in cell:
-                continue
-            group = [r for r in rows if r["speed"] == cell["speed"]]
-            pairs = {(r["rep"], r["arm"]): r["disp_harm"] for r in group}
-            base = [pairs[i, "base"] for i in range(repeats)]
-            trial = [pairs[i, "candidate"] for i in range(repeats)]
-            noise = math.sqrt(sum((r["noise_h"][h] + .00005)**2
-                                  for r in group for h in orders))
-            threshold = max(.1 * sum(base), NOISE_SNR * noise)
-            cell.update(lower_raw=sum(int(y < x) for x, y in zip(base, trial)),
-                        delta_um=float(sum(base) - sum(trial)) / repeats,
-                        threshold_um=float(threshold) / repeats)
-    return result
-
-
-def _judge(evidence, target, pooled=False):
-    """Return a short explanation for the first failed condition."""
-    order = "h%d" % target
-    for key, cells in evidence.items():
-        for i, cell in enumerate(cells):
-            where = "%s at %g mm/s" % (key.upper(), cell["speed"])
-            if "change" not in cell:
-                return "%s: %s" % (where, cell.get("reason", "incomplete"))
-            if key == order and i != 1:
-                if cell["change"] > 0:
-                    return "%s: increased" % where
-                continue
-            if pooled:
-                if cell["ci"][1] >= 0:
-                    return "%s: inconclusive interval" % where
-                if cell["lower_raw"] * 4 < 3 * cell["pairs"]:
-                    return "%s: only %d/%d lower" % (
-                        where, cell["lower_raw"], cell["pairs"])
-                if cell["delta_um"] <= cell["threshold_um"]:
-                    return "%s: mean drop %.4g um, need >%.4g um" % (
-                        where, cell["delta_um"], cell["threshold_um"])
-            elif cell["status"] != "improved":
-                return "%s: %s, %d/%d pairs clear the threshold" % (
-                    where, cell.get("reason", cell["status"]),
-                    cell["lower"], cell["pairs"])
-    return None
-
-
-def _promising(evidence, target):
-    """Spend more time only on consistent drops, never chase a regression."""
-    specific = evidence["h%d" % target]
-    required = evidence["total"] + [specific[1]]
-    return (all(c.get("change", 1.) <= 0 for c in specific)
-            and all(c.get("change", 1.) < -.10
-                    and c["lower_raw"] >= 3 for c in required))
-
-
-def _verify(cal, m, speeds, sign, lengths, hs, original, trial, rng, log):
-    from .verify import disturbed
-    target = log["harmonic"]
-    samples, centre = [], []
-    for start in (0, REPEATS):
-        for rep in range(start, start + REPEATS):
-            order = list(speeds)
-            rng.shuffle(order)
-            for v in order:
-                arms = [("base", original), ("candidate", trial)]
-                rng.shuffle(arms)
-                for arm, tabs in arms:
-                    r, z = _sample(cal, m, v, sign, lengths[v], tabs, hs,
-                                   arm, rep, target)
-                    samples.append(r)
-                    if v == speeds[1] and arm == "candidate":
-                        centre.append(z)
-        cal.check_abort()
-        log["rule"] = "paired_mean" if start else "verify"
-        log["repeats"] = start + REPEATS
-        if (disturbed(samples, m.name, hs)
-                or m.name in getattr(cal, "_gap_warned", ())
-                or getattr(cal, "stealth_seen", {}).get(m.name)):
-            log["reason"] = "disturbed"
-            return None
-        ev = _evidence(samples, m.name, speeds, sign, hs, target, log["repeats"])
-        detail = _judge(ev, target, pooled=bool(start))
-        if not detail:
-            log.update(ev)
-            # Use an actual held-out reading, not complex cancellation.
-            return sorted(centre, key=abs)[len(centre)//2]
-        if start or not cal.robust_adaptive or not _promising(ev, target):
-            log.update(ev, reason="unconfirmed", detail=detail)
-            return None
-        log["initial"] = dict(ev, detail=detail)
-        cal.info("%s: ROBUST %s. Adding four more pairs at each speed."
-                 % (m.name, detail))
-
-
-def _plan(cal, m, tables, q, hs):
-    l, r = q["neighbours"]
-    v = q["speed"]
-    pts = tables.get((q["h"], int(q["dir"] > 0))) or []
-    end = q.get("trigger") == "endpoint"
-    lo, mid, hi = map(models.knot_speed, (l, v, r))
-    if [x for x, mag, _ in pts if mag and lo <= x <= hi] != (
-            [lo] if end else [lo, mid, hi]):
-        return None, "missing knot"
-    speeds = [round((l+v)/2, 2), v, round((v+r)/2, 2)]
-    if not l < speeds[0] < v < speeds[2] < r:
-        return None, "no midpoint"
-    lengths = {}
-    for speed in speeds:
-        length, why = cal.plan(m, speed)
-        if not length or why:
-            return None, "cannot plan %g mm/s" % speed
-        for h in hs:
-            if (not end or h in (1, 2)) and not m.measurable(h, speed):
-                return None, "H%d outside sensor band at %g mm/s" % (h, speed)
-        lengths[speed] = length
-    return lengths, None
 
 
 def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
@@ -246,28 +67,17 @@ def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
     log.update(repeat=[fresh["c"].real, fresh["c"].imag],
                repeat_delta_mrad=1000 * abs(fresh["c"] - complex(*old["c"])))
     rng = random.Random("%s/%s" % (cal.session, m.name))
-    choices = list(_choices(triple, fresh, pts).items())
+    choices = list(candidates.choices(triple, fresh, pts).items())
     rng.shuffle(choices)
-
-    def rebuild(value):
-        # Rebuild from unrounded measurements, just like a later REFIT.
-        plan = [speed for speed, _ in plans]
-        points = [(row["speed"], value if row is old else complex(*row["c"]))
-                  for row in rows if row["h"] == order and row["dir"] == sign
-                  and row["ok"]]
-        fp = cal.pc.steppers[m.name].fingerprint()
-        failed = models.failed_from_report(rows, hs).get((order, d), [])
-        return models.table_model(points, plan, max(plan), order,
-                                  models.low_hold(fp), failed,
-                                  models.hold_max(m.period))
 
     screened, trials, seen = {}, {}, {tuple(pts)}
     for arm, c in choices:
-        trial = _trial(tables, hs, order, d, v, c, rebuild)
+        updated = dict(old, c=[c.real, c.imag])
+        trial, _ = candidates.trial(cal, m, plans, rows, tables, hs, old, updated)
         if trial is None or tuple(trial[order, d]) in seen:
             continue
         seen.add(tuple(trial[order, d]))
-        cell, _ = _sample(cal, m, v, sign, lengths[v], trial, hs, arm, -1, order)
+        cell, _ = validation.sample(cal, m, v, sign, lengths[v], trial, hs, arm, -1, order)
         screened[arm] = cell["disp_harm"]
         trials[arm] = trial, c
     log["screen_um"] = screened
@@ -277,7 +87,7 @@ def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
     winner = min(screened, key=screened.get)
     log["candidate"] = winner
     trial, c = trials[winner]
-    residual = _verify(cal, m, speeds, sign, lengths, hs, tables, trial, rng, log)
+    residual = validation.verify(cal, m, speeds, sign, lengths, hs, tables, trial, rng, log)
     if residual is None:
         return tables
     if abs(residual) >= min(abs(complex(*old["d"])), abs(complex(*old["resid"]))):
@@ -289,39 +99,6 @@ def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
                robust=winner)
     log["decision"] = "accepted"
     return trial
-
-
-def _ends(rows, speeds, period):
-    """First failed H2 after two agreeing points. Never infer a missing row."""
-    from .calibrate import RETRY_MIN_UM
-    out = []
-    plan = sorted(set(speeds))
-    for sign in (-1, 1):
-        track = [x for x in rows if x["dir"] == sign and x["h"] == 2]
-        by_v = {x["speed"]: x for x in track}
-        good = [i for i, v in enumerate(plan) if by_v.get(v, {}).get("ok")]
-        if not good or len(track) != len(by_v):
-            continue
-        i = good[-1]
-        if i < 1 or i + 2 >= len(plan):
-            continue
-        prev, left, v, right = plan[i-1:i+3]
-        a, b = by_v.get(prev), by_v[left]
-        row = by_v.get(v)
-        if (not a or not a["ok"] or not row or row.get("retried")
-                or row.get("weak_retry") or row.get("why") != "inconsistent probes"):
-            continue
-        c, last = complex(*a["c"]), complex(*b["c"])
-        if not c or not last or abs(c - last) > .35 * max(abs(c), abs(last)):
-            continue
-        noise = displacement_um(row["noise"], 2, v, period)
-        before = displacement_um(complex(*row["d"]), 2, v, period)
-        expected = displacement_um(complex(*row["G"]) * last, 2, v, period)
-        if max(.15, 8 * noise) <= before < RETRY_MIN_UM and expected >= .35:
-            out.append(dict(h=2, dir=sign, speed=v, trigger="endpoint",
-                            neighbours=[left, min(right, v * models.TAPER)],
-                            expected_um=expected))
-    return sorted(out, key=lambda x: -x["expected_um"])
 
 
 def _end_run(cal, m, plans, rows, tables, q, hs, log, lengths):
@@ -345,29 +122,16 @@ def _end_run(cal, m, plans, rows, tables, q, hs, log, lengths):
     for key in ("c", "d", "G", "base"):
         z = fit[key]
         row[key] = [z.real, z.imag]
-    candidate = [row if x is old else x for x in rows]
-    plan = [s for s, _ in plans]
-    fp = cal.pc.steppers[m.name].fingerprint()
-    trial, _ = models.build("table", models.points_from_report(candidate, hs),
-                            plan, max(plan), models.low_hold(fp),
-                            models.failed_from_report(candidate, hs),
-                            models.hold_max(m.period))
-    if (any(trial.get(k) != tables.get(k)
-            for k in set(tables) | set(trial) if k != (2, d))
-            or not any(x == models.knot_speed(v) and mag for x, mag, _ in trial.get((2, d), []))):
-        log["reason"] = "unexpected table change"
-        return tables
-    try:
-        _limits(trial, hs)
-    except profiles.ProfileError:
-        log["reason"] = "table limits"
+    trial, reason = candidates.trial(cal, m, plans, rows, tables, hs, old, row)
+    if reason:
+        log["reason"] = reason
         return tables
     log["candidate"] = "endpoint"
     speeds = sorted(lengths)
     active = [h for h in hs if all(m.measurable(h, s) for s in speeds)]
     log["verified_orders"] = active
     rng = random.Random("%s/%s" % (cal.session, m.name))
-    residual = _verify(cal, m, speeds, sign, lengths, active, tables, trial,
+    residual = validation.verify(cal, m, speeds, sign, lengths, active, tables, trial,
                        rng, log)
     if residual is None:
         return tables
@@ -392,7 +156,7 @@ def recheck(cal, m, plans, rows, tables):
     cal.robust_results[m.name] = log
     ends = []
     if cal.robust_end:
-        ends = _ends(rows, [v for v, _ in plans], m.period)
+        ends = candidates.ends(rows, [v for v, _ in plans], m.period)
         log["endpoints"] = len(ends)
     if not targets and not ends:
         return tables
@@ -401,7 +165,7 @@ def recheck(cal, m, plans, rows, tables):
         log["reason"] = "disturbed"
         return tables
     try:
-        _limits(tables, hs)
+        candidates.limits(tables, hs)
     except profiles.ProfileError:
         log["reason"] = "table limits"
         return tables
@@ -416,7 +180,7 @@ def recheck(cal, m, plans, rows, tables):
                    trigger=q.get("trigger", "neighbours"))
         label = "%s: ROBUST H%d%s at %g mm/s" % (
             m.name, order, "+" if sign > 0 else "-", v)
-        lengths, reason = _plan(cal, m, tables, q, hs)
+        lengths, reason = candidates.plan(cal, m, tables, q, hs)
         if not reason:
             break
         log.setdefault("skipped", []).append(dict(

@@ -8,7 +8,8 @@ from _pc import load
 import test_merge_run as run
 
 if run.np is not None:
-    robust, tables = load("robust", "tables")
+    robust, tables, candidates, validation, extrapolate = load(
+        "robust", "tables", "robust_candidates", "robust_validation", "extrapolate")
 X = run.X
 PLAN = {X: [40., 52., 64.]}
 
@@ -86,11 +87,11 @@ class Robust(run.Base):
                       d=[1600, 0], G=[80000, 0], noise=1.,
                       why="inconsistent probes") for v in plan]
         def ends(rows):
-            return robust._ends(rows, plan, run.PERIOD)
+            return candidates.ends(rows, plan, run.PERIOD)
         self.assertEqual(ends(track)[0]["speed"], 120.)
         self.assertFalse(ends(track + track[:1]))
         self.assertFalse(ends(track[1:]))
-        self.assertFalse(robust._ends(track[:3], plan[:3], run.PERIOD))
+        self.assertFalse(candidates.ends(track[:3], plan[:3], run.PERIOD))
         for i, patch in [(0, dict(c=[-.02, 0])), (2, dict(noise=400.)),
                          (2, dict(why="weak probe response")),
                          (2, dict(d=[2000, 0])), (2, dict(G=[1, 0])),
@@ -175,7 +176,7 @@ class Robust(run.Base):
             refit = tables.refit(cal.pc.store, st, "table", [X])[0][X][0]
             self.assertEqual(refit, cal.pc.store.tables[X])
             self.assertEqual(refit[0][1][1][0], round(v, 2))
-            trial = robust.extrapolate.omit_h1(
+            trial = extrapolate.omit_h1(
                 cal.pc.store, st, X, v, "negative")[0][X][0]
             self.assertNotIn(round(v, 2), [p[0] for p in trial[0][1]])
 
@@ -367,9 +368,9 @@ class Robust(run.Base):
                 samples[-1]["noise_h"] = {}
             else:
                 samples[-1]["disp_harm"] = 0.
-            ev = robust._evidence(samples, X, [46, 52, 58], -1, [1], 1, 4)
-            self.assertTrue(robust._judge(ev, 1))
-            self.assertFalse(robust._promising(ev, 1))
+            ev = validation.evidence(samples, X, [46, 52, 58], -1, [1], 1, 4)
+            self.assertTrue(validation.judge(ev, 1))
+            self.assertFalse(validation.promising(ev, 1))
 
     def test_h2_search_skips_ineligible_larger_deviation(self):
         cal = self.plant()

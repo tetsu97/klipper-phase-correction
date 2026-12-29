@@ -256,15 +256,12 @@ def _refit(store, report, model, names):
                                "motor) cannot be refitted yet - calibrate "
                                "again" % groups.label(members))
         speeds_n = st.get("speeds") or []
-        measured = models.points_from_report(st.get("report", []), hs)
-        if not measured or not speeds_n:
+        tabs, nt = models.build_from_report(
+            model, st.get("report", []), hs, speeds_n,
+            st.get("fingerprint"), st.get("period_mm"))
+        if not tabs:
             raise ProfileError("%s: no accepted point in the report"
                                % groups.label(members))
-        tabs, nt = models.build(model, measured, speeds_n, max(speeds_n),
-                                models.low_hold(st.get("fingerprint")),
-                                models.failed_from_report(
-                                    st.get("report", []), hs),
-                                models.hold_max(st.get("period_mm")))
         lead = {d: {h: [] for h in hs} for d in DIRS}
         for (h, d), pts in tabs.items():
             lead[d][h] = pts

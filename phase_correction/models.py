@@ -351,6 +351,15 @@ def points_from_report(report, harmonics):
     return measured
 
 
+def build_from_report(model, rows, hs, speeds, fingerprint, period):
+    """Build the same rounded tables for a trial and a later REFIT."""
+    measured = points_from_report(rows, hs)
+    if not measured or not speeds:
+        return {}, {}
+    return build(model, measured, speeds, max(speeds), low_hold(fingerprint),
+                 failed_from_report(rows, hs), hold_max(period))
+
+
 # interval checks -----------------------------------------------------------
 # Between two calibration speeds the step generation interpolates the
 # correction (magnitude and phase).  Where the measured correction turns or

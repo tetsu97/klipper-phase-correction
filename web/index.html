@@ -316,6 +316,9 @@ details.card > summary { cursor: pointer; }
 .pc-quality td:last-child { white-space:normal; overflow-wrap:anywhere; }
 .pc-quality details { margin-top:10px; }
 .pc-quality p { margin:8px 0; }
+.pc-robust { overflow-wrap:anywhere; }
+.pc-pair { font-variant-numeric:tabular-nums; margin:12px 0; }
+.pc-pair i { display:block; height:6px; border-radius:3px; margin-top:4px; background:var(--ink-2); }
 @media (max-width:620px) {
   .pc-quality .paired thead { display:none; }
   .pc-quality .paired tbody { display:block; }
@@ -1961,6 +1964,47 @@ function calibrationQuality(data, n, st, hs) {
     <div class="sub">Range includes accepted gap points. Counts use the regular grid. For higher orders, scatter describes the last three in-band speeds. No extension is proposed for them. Speeds beyond the sensor band are excluded from missing points.</div></details></section>`;
 }
 
+function robustQuality(st) {
+  const q = st.robust;
+  if (!q || !["accepted", "unchanged"].includes(q.decision)) return "";
+  const accepted = q.decision === "accepted";
+  const point = [1,2].includes(q.harmonic) && [1,-1].includes(q.direction) && Number.isFinite(q.speed);
+  const title = point ? `H${q.harmonic}${q.direction > 0 ? "+" : "−"} at ${q.speed} mm/s` : "Local check";
+  const reason = q.detail || q.reason || (!accepted && !point ? "No eligible point" : "");
+  const rows = Array.isArray(st.report) ? st.report.filter(r => r?.dir === q.direction && r.h === q.harmonic) : [];
+  function coefficient(r) {
+    if (!r?.ok || !Array.isArray(r.c) || r.c.length !== 2 || !r.c.every(Number.isFinite)) return "–";
+    return `${fmt(1000*Math.hypot(...r.c))} mrad · ${fmt(180*Math.atan2(r.c[1], r.c[0])/Math.PI,1)}°`;
+  }
+  let comparison = "";
+  if (accepted && point && q.original) {
+    const current = rows.find(r => r.speed === q.speed);
+    const previous = rows.filter(r => r.ok && Number.isFinite(r.speed) && r.speed < q.speed);
+    const before = q.original.ok ? coefficient(q.original) : "No accepted knot" +
+      (previous.length ? ` · last at ${Math.max(...previous.map(r => r.speed))} mm/s` : "");
+    comparison = `<div class="pc-top"><div>Original<br>${before}</div><div>Updated<br>${coefficient(current)}</div></div>`;
+  }
+  const cells = Array.isArray(q.total) ? q.total.filter(r => Number.isFinite(r?.speed) &&
+    Number.isFinite(r.change) && r.change >= -1 && r.change < 1e6) : [];
+  const scale = Math.max(1, ...cells.map(r => 1 + r.change));
+  const graph = cells.map(r => {
+    const ci = Array.isArray(r.ci) && r.ci.length === 2 && r.ci.every(Number.isFinite)
+      ? ` · CI ${fmt(100*r.ci[0],1)} to ${fmt(100*r.ci[1],1)}%` : "";
+    return `<div class="pc-pair"><div>${r.speed} mm/s · <b>${r.change > 0 ? "+" : ""}${fmt(100*r.change,1)}%</b>${ci}</div>
+      <div aria-hidden="true"><i style="width:${100/scale}%"></i><i style="width:${100*(1+r.change)/scale}%;background:var(--${r.change > 0 ? "crit" : "good"})"></i></div></div>`;
+  }).join("");
+  const orders = Array.isArray(q.verified_orders) ? q.verified_orders.filter(Number.isInteger).map(h=>"H"+h) : [];
+  const skipped = Array.isArray(q.skipped) ? q.skipped.filter(r=>Number.isFinite(r?.speed) &&
+    Number.isInteger(r.harmonic)).map(r=>`H${r.harmonic} · ${r.speed} mm/s · ${esc(r.reason || "Skipped")}`) : [];
+  return `<section class="card pc-quality pc-robust"><h3>ROBUST · ${accepted ? "Accepted" : "Unchanged"}</h3>
+    <p><b>${title}</b>${q.candidate ? " · " + esc(q.candidate) : ""}</p>
+    ${reason ? `<p>${esc(reason)}</p>` : ""}${comparison}
+    ${graph ? `<div class="sub">Local paired check · total displacement${orders.length ? " · "+orders.join(", ") : ""}
+    ${Number.isInteger(q.repeats) ? " · "+q.repeats+" pairs per speed" : ""}</div>
+    <p>Original (top, 100%) and candidate (bottom) at each speed. Lower is better.</p>${graph}` : ""}
+    ${skipped.length ? `<details><summary>Skipped points</summary>${skipped.join("<br>")}</details>` : ""}</section>`;
+}
+
 function viewCalibration(data, n) {
   // a run that kept the previous calibration: what it measured is under
   // rejected_* (report / tables stay empty for readers that would refit it)
@@ -1988,6 +2032,7 @@ function viewCalibration(data, n) {
   const ml = metaLine(data);
   if (ml) h += `<div class="muted small" style="margin:-4px 0 10px">${esc(ml)}</div>`;
   h += calibrationQuality(data, n, st, hs);
+  h += robustQuality(st);
   // first the one curve everybody reads (same look as the verification)
   h += `<div class="card"><h3>All motor harmonics, before vs after</h3><div class="sub">in-run estimate, skipped points counted as unchanged${esc(ownHs)}${st.merged ? ` · only the ${nFresh} speed${nFresh === 1 ? "" : "s"} measured in this run (the carried-over ones are in the detail below)` : ""} · shaded = vibration removed · <b>Verify</b> measures it</div>${onOffChart({ c: { cells: calCurve(fresh) } }, "c", 220, ["before", "after"])}</div>`;
   if (!st0.kept && !st.split && st.period_mm > 0)

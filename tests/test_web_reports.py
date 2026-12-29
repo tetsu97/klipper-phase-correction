@@ -32,6 +32,20 @@ assert.match(card, /152.5 .*midpoint/);
 assert.match(card, /Disturbed strokes/);
 assert.match(card, /Sensor coverage varied/);
 assert.doesNotMatch(card, /<unknown>/);
+assert.equal(robustQuality({}), "");
+const q = {decision:"accepted", candidate:"endpoint", harmonic:2, speed:150, direction:1,
+  original:{ok:false,c:[.5,0]}, repeats:4, verified_orders:[1,2,4],
+  total:[{speed:135,change:-.75,ci:[-.8,-.7]}, {speed:150,change:Infinity}]};
+const result = robustQuality({robust:q, report:[{h:2,dir:1,speed:120,ok:true},
+  {h:2,dir:1,speed:150,ok:true,c:[0,.01]}]});
+assert.match(result,/last at 120 mm.s/);
+assert.match(result,/10.00 mrad · 90.0°/);
+assert.match(result,/width:25%/);
+assert.doesNotMatch(result,/500.00 mrad|Infinity/);
+assert.match(robustQuality({robust:{decision:"unchanged"}}), /No eligible point/);
+const reject = robustQuality({robust:{...q,decision:"unchanged",reason:"<x>",candidate:"<i>"}});
+assert.match(reject,/&lt;x&gt;/);
+assert.doesNotMatch(reject,/<x>|<i>|Updated/);
 const speeds = [80,100,120,280];
 const st = {speeds, accel_chip:"chip", period_mm:.8, members:["x"], fingerprint:"ok",
   tables:{"1-pos":[[280,.01,0]]}, report:speeds.map(speed => ({speed, dir:1, ok:true, h:1, c:[.01,0]}))};

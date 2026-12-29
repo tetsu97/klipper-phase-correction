@@ -1528,7 +1528,9 @@ class Calibration(Runner):
             if (not self.axes3d and not st["merged"]
                     and not getattr(self, "warm", False)):
                 st["quality"] = quality.assess(st["report"], st["speeds"])
-                st["coverage"] = quality.coverage(st["report"])
+                st["coverage"] = quality.coverage(
+                    st["report"], st["speeds"], m.period,
+                    getattr(self, "accel_rates", {}).get(m.chip_name))
                 for msg in quality.ranges(n, st["coverage"], brief=True):
                     self.info(msg)
                 for msg in quality.notices(n, st["quality"]):

@@ -22,7 +22,7 @@ from . import accel, corexz, delta, groups, idex, models, signal_analysis
 from .actuators import has_field
 from .plots import plot
 from .raw import RawStore
-from .speeds import MAX_SPEEDS, default_speeds
+from .speeds import FMAX_FRACTION, MAX_SPEEDS, default_speeds
 
 # Keep existing imports from measure working for plugins and replay tools.
 NOISE_ORDERS = signal_analysis.NOISE_ORDERS
@@ -42,7 +42,6 @@ displacement_um = signal_analysis.displacement_um
 axes_lockin = signal_analysis.axes_lockin
 axes_verdict = signal_analysis.axes_verdict
 
-FMAX_FRACTION = 0.375  # usable accelerometer band (1200 Hz @ 3200 Hz ODR)
 FMAX_DEFAULT = 1200.0
 CRUISE_S = 1.0         # s of cruise wanted
 MIN_PERIODS = 30       # electrical periods of cruise wanted

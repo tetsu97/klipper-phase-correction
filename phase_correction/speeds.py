@@ -20,6 +20,7 @@ CAL_FE = (12.5, 18.125, 25, 37.5, 50, 65, 80, 100, 125, 150, 187.5, 225,
 # (12.5 Hz); H1 there is often below the accelerometer's noise and then
 # held from the next measured speed (the verification says so).
 VER_FE = tuple(round(12.5 * 28 ** (i / 9.0), 2) for i in range(10))
+FMAX_FRACTION = 0.375  # usable accelerometer band (1200 Hz @ 3200 Hz ODR)
 MAX_SPEEDS = 31        # profiles.NSPD - 1: a slot is kept for the taper point
 
 

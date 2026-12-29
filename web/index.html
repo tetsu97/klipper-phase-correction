@@ -1900,22 +1900,31 @@ function calibrationQuality(data, n, st, hs) {
         if (points.length === 1 && points[0].ok) continue;
         const reason = points.length > 1 ? "duplicate" : points.length ? points[0].why || "skipped" : "missing";
         failed.push(`${v} · ${esc(reason)}`);
-        if (!/^(weak probe response|below noise|no improvement|little improvement)/i.test(reason) &&
-            (!max || v <= max) && !st.kept && !st.split && !st.joint && !data.joint) retry.add(v);
       }
       // Include gap measurements in the actual range, independent of
       // the regular grid used to evaluate high-speed extrapolation.
       const track = st.report.filter(r => r.h === h && r.dir === dir &&
         Number.isFinite(r.speed) && r.speed > 0);
       const accepted = track.filter(r => r.ok).map(r => r.speed);
-      let range = "–";
+      const saved = Array.isArray(st.coverage) && st.coverage.find(t => t?.h === h && t.dir === dir);
+      let range = "–", state = "Review";
       if (accepted.length && new Set(track.map(r => r.speed)).size === track.length) {
         const last = Math.max(...accepted), first = Math.min(...accepted);
         range = first === last ? String(last) : first + "–" + last;
         const lost = track.filter(r => !r.ok && r.speed > last &&
           /^inconsistent probes/.test(r.why || "")).map(r => r.speed).sort((a,b) => a-b);
-        if (lost.length && !st.kept && !st.split && !st.merged && !data.warm && !data.joint)
-          cutoffs.push(`${label} · last accepted ${last} mm/s · recheck ${lost.join(", ")} mm/s`);
+        const missing = plan.some(v => (!max || v <= max) && !rows.some(r => r.speed === v));
+        const outside = max && plan.at(-1) > max && !rows.some(r => r.speed === plan.at(-1));
+        if (fresh && saved?.last === last && saved.status === "recheck_recommended" &&
+            lost.length && saved.recommended === lost[0]) {
+          state = "Recheck recommended";
+          retry.add(lost[0]);
+          const evidence = [saved.signal_snr, saved.before_um, saved.expected_um].every(Number.isFinite)
+            ? ` · SNR ${fmt(saved.signal_snr,1)} · signal ${fmt(saved.before_um,3)} µm · estimated response ${fmt(saved.expected_um,3)} µm` : "";
+          cutoffs.push(`${label} · last accepted ${last} mm/s · recheck ${lost[0]} mm/s${evidence}`);
+        } else if (!lost.length && !missing && !track.some(r => !r.ok && /^inconsistent probes/.test(r.why || ""))) {
+          state = outside ? "Sensor limit" : "Good";
+        }
       }
       const eligible = h === 1 || h === 2;
       const limit = h === 1 ? .35 : .25;
@@ -1935,18 +1944,18 @@ function calibrationQuality(data, n, st, hs) {
         else if (!edge.stable || !tail || Math.abs(tail[0]-top) > .00501 || !(tail[1] > 0)) note = "No active endpoint";
         else note = "Stable endpoint";
       } else if (eligible) note = "Needs fresh individual table";
-      if (eligible) summary.push(`<div><b>${label}</b> · ${score}<br><span class="small muted">${note}</span></div>`);
-      details.push(`<tr><td>${label}</td><td>${measured.length-failed.length}/${measured.length}</td><td>${range}</td><td>${score}</td><td>${failed.join("<br>") || "–"}</td></tr>`);
+      if (eligible) summary.push(`<div><b>${label}</b> · ${state}<br>${score} · <span class="small muted">${note}</span></div>`);
+      details.push(`<tr><td>${label}<br>${state}</td><td>${measured.length-failed.length}/${measured.length}</td><td>${range}</td><td>${score}</td><td>${failed.join("<br>") || "–"}</td></tr>`);
     }
   }
   if (!details.length) return "";
   return `<section class="card pc-quality"><h3>Calibration quality</h3>
-    ${cutoffs.length ? `<p><b>Early cutoff · inconsistent probes</b><br>${cutoffs.join("<br>")}</p>` : ""}
+    ${cutoffs.length ? `<p><b>Recheck recommended · inconsistent probes</b><br>${cutoffs.join("<br>")}</p>` : ""}
     <div class="pc-top">${summary.join("")}</div>
     <div class="sub">H1 and H2 scatter over the last three planned speeds · ${plan.slice(-3).join(", ")} mm/s. High-speed REFIT checks each direction separately with limits of 35% for H1 and 25% for H2.</div>
     ${!fresh ? '<p>Extension checks need a fresh, individual ALONG calibration with the table model.</p>' : ""}
     ${limits.length ? `<p><b>Sensor band</b> · ${fmt(band,0)} Hz · ${limits.join(" · ")}</p>` : ""}
-    ${retry.size ? `<p><b>Check these speeds again</b> · ${[...retry].sort((a,b) => a-b).join(", ")} mm/s</p>` : ""}
+    ${retry.size ? `<p><b>Suggested speeds (mm/s)</b> · ${[...retry].sort((a,b) => a-b).join(", ")}</p>` : ""}
     <details><summary>Measurements and skipped points by direction</summary>
     <div style="overflow-x:auto"><table class="data"><thead><tr><th>Order</th><th>Accepted</th><th>Range (mm/s)</th><th>Scatter</th><th>Speed (mm/s) and reason</th></tr></thead><tbody>${details.join("")}</tbody></table></div>
     <div class="sub">Range includes accepted gap points. Counts use the regular grid. For higher orders, scatter describes the last three in-band speeds. No extension is proposed for them. Speeds beyond the sensor band are excluded from missing points.</div></details></section>`;

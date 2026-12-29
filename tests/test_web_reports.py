@@ -40,10 +40,18 @@ const summary = calibrationQuality(data, "x", st, [1,4]);
 assert.match(summary,/Stable endpoint/);
 const tail = { ...st, report:[...st.report, {h:2,dir:1,speed:80,ok:true},
   {h:2,dir:1,speed:100,ok:true}, {h:2,dir:1,speed:120,ok:false,why:"inconsistent probes"}] };
+assert.match(calibrationQuality(data,"x",tail,[2]), /Review/);
+assert.doesNotMatch(calibrationQuality(data,"x",tail,[2]), /Recheck recommended/);
+tail.coverage = [{h:2,dir:1,last:100,status:"recheck_recommended",recommended:120,
+                 signal_snr:9,before_um:.32,expected_um:.41}];
+assert.match(calibrationQuality(data,"x",tail,[2]), /SNR 9.0/);
 assert.match(calibrationQuality(data,"x",tail,[2]), /last accepted 100 mm.s · recheck 120/);
 tail.report.at(-1).why = "weak probe response";
-assert.doesNotMatch(calibrationQuality(data,"x",tail,[2]), /Early cutoff/);
+assert.doesNotMatch(calibrationQuality(data,"x",tail,[2]), /Recheck recommended/);
 assert.match(summary,/80–280/);
+assert.match(summary,/Good/);
+const limited = {...st, report:[80,100,120].map(speed=>({speed,dir:1,h:4,ok:true}))};
+assert.match(calibrationQuality(data,"x",limited,[4]), /Sensor limit/);
 assert.match(summary,/H4 ≈ 240.0/);
 assert.match(summary,/120 · &lt;skipped&gt;/);
 assert.doesNotMatch(summary,/<skipped>/);

@@ -45,11 +45,36 @@ class Quality(unittest.TestCase):
                                (100, None)]]
         t, = quality.coverage(rows)
         self.assertEqual((t["first"], t["last"], t["recheck"]), (80, 100, [150]))
-        self.assertIn("recheck 150", quality.ranges(X, [t], True)[0])
+        self.assertFalse(quality.ranges(X, [t], True))
+        self.assertEqual(t["status"], "review")
         self.assertFalse(quality.coverage(rows + rows[:1]))
         self.assertFalse(quality.ranges(X, quality.coverage(rows[1:]), True))
         self.st["report"] = rows
         self.assertIn("early cutoff", quality.review(self.data, [X]))
+
+    def test_cutoff_signal_and_sensor_limit(self):
+        rows = [dict(speed=100, h=2, dir=1, ok=True, c=[.02, 0]),
+                dict(speed=120, h=2, dir=1, ok=False, why="inconsistent probes",
+                     noise=100., d=[2000, 0], G=[100000, 0])]
+
+        def track(plan=(100, 120), rate=3200):
+            return quality.coverage(rows, plan, .8, rate)[0]
+        t = track()
+        self.assertEqual(t["recommended"], 120)
+        self.assertIn("SNR 20.0", quality.ranges(X, [t], True)[0])
+        self.assertEqual(track([100, 110, 120])["status"], "review")
+        for change in (dict(noise=None), dict(noise=400.), dict(d=[.1, 0]),
+                       dict(G=[1, 0]), dict(G=None)):
+            old = rows[1]
+            rows[1] = dict(old, **change)
+            self.assertEqual(track()["status"], "review")
+            rows[1] = old
+        rows.pop()
+        self.assertEqual(track([100])["status"], "good")
+        self.assertEqual(track([100, 500])["status"], "sensor_limit")
+        self.assertEqual(track([100, 500], None)["status"], "review")
+        rows[0].pop("c")
+        self.assertEqual(quality.assess(rows, [100])[0]["status"], "accepted")
 
     def test_short_arc_and_noise(self):
         q, = self.flags()

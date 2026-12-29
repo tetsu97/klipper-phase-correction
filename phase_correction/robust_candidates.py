@@ -14,6 +14,10 @@ def trial(cal, m, plans, rows, tables, hs, old, updated):
     rebuilt, _ = models.build_from_report(
         "table", candidate, hs, [speed for speed, _ in plans],
         cal.pc.steppers[m.name].fingerprint(), m.period)
+    # Live calibration preallocates all tracks. REFIT omits tracks with
+    # zero accepted points. Keep the explicit empty slots for installation.
+    for k in tables:
+        rebuilt.setdefault(k, [])
     if (any(rebuilt.get(k) != tables.get(k)
             for k in set(tables) | set(rebuilt) if k != key)
             or not any(x == models.knot_speed(v) and mag

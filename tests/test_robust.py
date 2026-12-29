@@ -154,6 +154,26 @@ class Robust(run.Base):
                          pc.store.tables[X])
         self.assertNotIn("robust", data["steppers"][X])
 
+    def test_unrelated_empty_track_does_not_veto_candidate(self):
+        for endpoint in (False, True):
+            self.fresh()
+            cal = self.end_plant() if endpoint else self.plant()
+            normal = cal.point_retry
+
+            def point(m, v, sgn, length):
+                res = yield from normal(m, v, sgn, length)
+                if sgn == 1 and 8 in res:
+                    res[8].update(ok=False, why="weak probe response")
+                return res
+            cal.point_retry = point
+            run.run(cal, {X: [80., 100., 120., 150.]} if endpoint else PLAN)
+            result = cal.robust_results[X]
+            self.assertEqual(result["decision"], "accepted", result)
+            self.assertEqual(cal.pc.store.tables[X][1][8], [])
+            data = run.read(cal.pc, "sim")
+            refit = tables.refit(cal.pc.store, data, "table", [X])[0][X][0]
+            self.assertEqual(refit, cal.pc.store.tables[X])
+
     def test_endpoint_gates(self):
         plan = [80., 100., 120., 150.]
         track = [dict(h=2, dir=1, speed=v, ok=v < 120, c=[.02, 0],

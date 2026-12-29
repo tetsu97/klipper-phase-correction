@@ -38,6 +38,12 @@ const st = {speeds, accel_chip:"chip", period_mm:.8, members:["x"], fingerprint:
 st.report.push({speed:120, dir:-1, ok:false, h:4, why:"<skipped>"});
 const summary = calibrationQuality(data, "x", st, [1,4]);
 assert.match(summary,/Stable endpoint/);
+const tail = { ...st, report:[...st.report, {h:2,dir:1,speed:80,ok:true},
+  {h:2,dir:1,speed:100,ok:true}, {h:2,dir:1,speed:120,ok:false,why:"inconsistent probes"}] };
+assert.match(calibrationQuality(data,"x",tail,[2]), /last accepted 100 mm.s · recheck 120/);
+tail.report.at(-1).why = "weak probe response";
+assert.doesNotMatch(calibrationQuality(data,"x",tail,[2]), /Early cutoff/);
+assert.match(summary,/80–280/);
 assert.match(summary,/H4 ≈ 240.0/);
 assert.match(summary,/120 · &lt;skipped&gt;/);
 assert.doesNotMatch(summary,/<skipped>/);

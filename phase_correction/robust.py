@@ -75,7 +75,8 @@ def _choices(triple, fresh, pts):
 def _sample(cal, m, speed, sign, length, tabs, hs, arm, rep, order):
     cal.check_abort()
     d = int(sign > 0)
-    cs = {h: models.lookup(tabs.get((h, d)), speed) for h in hs}
+    # Apply the whole table even if the common sensor band is narrower.
+    cs = {h: models.lookup(tabs.get((h, d)), speed) for h in cal.hs_of(m)}
     z, noise = cal.run_at(m, speed, sign, length, cs, hs,
                           "robust_screen" if rep < 0 else "robust_verify")
     disp = {h: displacement_um(z[h], h, speed, m.period) for h in hs}
@@ -193,7 +194,9 @@ def _plan(cal, m, tables, q, hs):
     l, r = q["neighbours"]
     v = q["speed"]
     pts = tables.get((q["h"], int(q["dir"] > 0))) or []
-    if [x for x, mag, _ in pts if mag and l <= x <= r] != [l, v, r]:
+    end = q.get("trigger") == "endpoint"
+    if [x for x, mag, _ in pts if mag and l <= x <= r] != (
+            [l] if end else [l, v, r]):
         return None, "missing knot"
     speeds = [round((l+v)/2, 2), v, round((v+r)/2, 2)]
     if not l < speeds[0] < v < speeds[2] < r:
@@ -204,7 +207,7 @@ def _plan(cal, m, tables, q, hs):
         if not length or why:
             return None, "cannot plan %g mm/s" % speed
         for h in hs:
-            if not m.measurable(h, speed):
+            if (not end or h in (1, 2)) and not m.measurable(h, speed):
                 return None, "H%d outside sensor band at %g mm/s" % (h, speed)
         lengths[speed] = length
     return lengths, None
@@ -281,9 +284,99 @@ def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
         return tables
     log["original"] = dict(old)
     old.update(c=[c.real, c.imag], resid=[residual.real, residual.imag],
-               resid_um=displacement_um(residual, 1, v, m.period),
+               resid_um=displacement_um(residual, order, v, m.period),
                robust=winner)
     log["decision"] = "accepted"
+    return trial
+
+
+def _ends(rows, speeds, period):
+    """First failed H2 after two agreeing points. Never infer a missing row."""
+    from .calibrate import RETRY_MIN_UM
+    out = []
+    plan = sorted(set(speeds))
+    for sign in (-1, 1):
+        track = [x for x in rows if x["dir"] == sign and x["h"] == 2]
+        by_v = {x["speed"]: x for x in track}
+        good = [i for i, v in enumerate(plan) if by_v.get(v, {}).get("ok")]
+        if not good or len(track) != len(by_v):
+            continue
+        i = good[-1]
+        if i < 1 or i + 2 >= len(plan):
+            continue
+        prev, left, v, right = plan[i-1:i+3]
+        a, b = by_v.get(prev), by_v[left]
+        row = by_v.get(v)
+        if (not a or not a["ok"] or not row or row.get("retried")
+                or row.get("weak_retry") or row.get("why") != "inconsistent probes"):
+            continue
+        c, last = complex(*a["c"]), complex(*b["c"])
+        if not c or not last or abs(c - last) > .35 * max(abs(c), abs(last)):
+            continue
+        noise = displacement_um(row["noise"], 2, v, period)
+        before = displacement_um(complex(*row["d"]), 2, v, period)
+        expected = displacement_um(complex(*row["G"]) * last, 2, v, period)
+        if max(.15, 8 * noise) <= before < RETRY_MIN_UM and expected >= .35:
+            out.append(dict(h=2, dir=sign, speed=v, trigger="endpoint",
+                            neighbours=[left, min(right, v * models.TAPER)],
+                            expected_um=expected))
+    return sorted(out, key=lambda x: -x["expected_um"])
+
+
+def _end_run(cal, m, plans, rows, tables, q, hs, log, lengths):
+    """Only a fresh fit may add a knot. Validate the rebuilt taper too."""
+    v, sign = q["speed"], q["dir"]
+    d = int(sign > 0)
+    old = next(x for x in rows if x["h"] == 2 and x["dir"] == sign
+               and x["speed"] == v)
+    held = {h: models.lookup(tables.get((h, d)), v) for h in hs if h != 2}
+    log.update(expected_um=q["expected_um"], probe_mrad=10.)
+    probe = cal.point_steps(m, v, sign, lengths[v], base=held, targets=[2],
+                            probe=.010)
+    fit = cal.drive(m, v, lengths[v], {sign: probe})[sign][2]
+    cal.check_abort()
+    if not fit["ok"]:
+        log["reason"] = fit["why"]
+        return tables
+    row = dict(old, ok=True, why=None, retried=True, refined=fit["refined"],
+               noise=fit["noise"], fit_rms=fit["fit_rms"], robust="endpoint",
+               disp_um=displacement_um(fit["d"], 2, v, m.period))
+    for key in ("c", "d", "G", "base"):
+        z = fit[key]
+        row[key] = [z.real, z.imag]
+    candidate = [row if x is old else x for x in rows]
+    plan = [s for s, _ in plans]
+    fp = cal.pc.steppers[m.name].fingerprint()
+    trial, _ = models.build("table", models.points_from_report(candidate, hs),
+                            plan, max(plan), models.low_hold(fp),
+                            models.failed_from_report(candidate, hs),
+                            models.hold_max(m.period))
+    if (any(trial.get(k) != tables.get(k)
+            for k in set(tables) | set(trial) if k != (2, d))
+            or not any(x == v and mag for x, mag, _ in trial.get((2, d), []))):
+        log["reason"] = "unexpected table change"
+        return tables
+    try:
+        _limits(trial, hs)
+    except profiles.ProfileError:
+        log["reason"] = "table limits"
+        return tables
+    log["candidate"] = "endpoint"
+    speeds = sorted(lengths)
+    active = [h for h in hs if all(m.measurable(h, s) for s in speeds)]
+    log["verified_orders"] = active
+    rng = random.Random("%s/%s" % (cal.session, m.name))
+    residual = _verify(cal, m, speeds, sign, lengths, active, tables, trial,
+                       rng, log)
+    if residual is None:
+        return tables
+    if abs(residual) >= min(abs(fit["d"]), abs(complex(*old["resid"]))):
+        log["reason"] = "original calibration residual was smaller"
+        return tables
+    log.update(original=dict(old), decision="accepted")
+    row.update(resid=[residual.real, residual.imag],
+               resid_um=displacement_um(residual, 2, v, m.period))
+    old.update(row)
     return trial
 
 
@@ -296,7 +389,11 @@ def recheck(cal, m, plans, rows, tables):
     log = dict(decision="unchanged", flagged=len(targets),
                adaptive=cal.robust_adaptive, h2_enabled=cal.robust_h2)
     cal.robust_results[m.name] = log
-    if not targets:
+    ends = []
+    if cal.robust_end:
+        ends = _ends(rows, [v for v, _ in plans], m.period)
+        log["endpoints"] = len(ends)
+    if not targets and not ends:
         return tables
     if (m.name in getattr(cal, "_gap_warned", ())
             or getattr(cal, "stealth_seen", {}).get(m.name)):
@@ -312,7 +409,7 @@ def recheck(cal, m, plans, rows, tables):
     # scanning both orders, skip ineligible targets before any movement.
     if not cal.robust_h2:
         ranked = ranked[:1]
-    for q in ranked:
+    for q in ends + ranked:
         v, sign, order = q["speed"], q["dir"], q["h"]
         log.update(speed=v, direction=sign, harmonic=order,
                    trigger=q.get("trigger", "neighbours"))
@@ -330,7 +427,8 @@ def recheck(cal, m, plans, rows, tables):
     cal.info("%s checking" % label)
     cal.p_total += 1
     cal.progress(m.name, v, sign)
-    new = _run(cal, m, plans, rows, tables, q, hs, log, lengths)
+    run = _end_run if log["trigger"] == "endpoint" else _run
+    new = run(cal, m, plans, rows, tables, q, hs, log, lengths)
     cal.pc.idle()
     cal.set_group(m, {})
     cal.p_done += 1

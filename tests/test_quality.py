@@ -38,6 +38,19 @@ class Quality(unittest.TestCase):
         return [r for r in quality.assess(self.st["report"], self.st["speeds"])
                 if r["status"] == "recheck"]
 
+    def test_coverage_from_old_rows(self):
+        rows = [dict(speed=v, dir=1, h=2, ok=v <= 100, why=why, c=[.02, 0])
+                for v, why in [(150, "inconsistent probes twice"),
+                               (80, None), (120, "weak probe response"),
+                               (100, None)]]
+        t, = quality.coverage(rows)
+        self.assertEqual((t["first"], t["last"], t["recheck"]), (80, 100, [150]))
+        self.assertIn("recheck 150", quality.ranges(X, [t], True)[0])
+        self.assertFalse(quality.coverage(rows + rows[:1]))
+        self.assertFalse(quality.ranges(X, quality.coverage(rows[1:]), True))
+        self.st["report"] = rows
+        self.assertIn("early cutoff", quality.review(self.data, [X]))
+
     def test_short_arc_and_noise(self):
         q, = self.flags()
         self.assertEqual((q["dir"], q["speed"], q["h"]), (-1, 52., 1))

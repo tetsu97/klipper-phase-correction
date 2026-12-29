@@ -123,7 +123,7 @@ def high_plan_note(m, speeds, current=None):
 
 
 class Calibration(Runner):
-    robust = robust_h2 = robust_adaptive = False
+    robust = robust_h2 = robust_adaptive = robust_end = False
     joint_run = False   # JointCalibration: a JOINT=1 run
     merges = {}     # MERGE=1 (load_merge); empty: a normal calibration
     gaps = False    # GAPS=1: measure the flagged gaps in the same run
@@ -213,6 +213,9 @@ class Calibration(Runner):
             "ROBUST_ADAPTIVE", 0, minval=0, maxval=1))
         if (self.robust_h2 or self.robust_adaptive) and not self.robust:
             raise gcmd.error("ROBUST_H2 and ROBUST_ADAPTIVE require ROBUST=1")
+        self.robust_end = bool(gcmd.get_int("ROBUST_END", 0, minval=0, maxval=1))
+        if self.robust_end and not self.robust_h2:
+            raise gcmd.error("ROBUST_END requires ROBUST=1 ROBUST_H2=1")
         self.robust_results = {}
         if self.robust:
             from . import robust
@@ -1172,6 +1175,12 @@ class Calibration(Runner):
         if self.robust:
             from . import robust
             tables = robust.recheck(self, m, plan, report, tables)
+            result = self.robust_results[m.name]
+            if result.get("candidate") == "endpoint" and result["decision"] == "accepted":
+                key = (2, int(result["direction"] > 0))
+                notes[key] = "table, %d speeds" % sum(
+                    x["h"] == 2 and x["dir"] == result["direction"] and x["ok"]
+                    for x in report)
         return tables, report, notes
 
     def run(self):
@@ -1519,6 +1528,9 @@ class Calibration(Runner):
             if (not self.axes3d and not st["merged"]
                     and not getattr(self, "warm", False)):
                 st["quality"] = quality.assess(st["report"], st["speeds"])
+                st["coverage"] = quality.coverage(st["report"])
+                for msg in quality.ranges(n, st["coverage"], brief=True):
+                    self.info(msg)
                 for msg in quality.notices(n, st["quality"]):
                     self.info(msg)
             st["protected_speeds"] = extrapolate.protected_speeds(

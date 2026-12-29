@@ -1886,7 +1886,7 @@ function calibrationQuality(data, n, st, hs) {
     !st.split && !st.kept && !st.merged && !st.joint && !data.warm && !data.joint &&
     data.axes === "along" && data.model === "table" &&
     !st.report.some(r => r.carried || r.warm || r.split);
-  const retry = new Set(), details = [], limits = [], summary = [];
+  const retry = new Set(), details = [], limits = [], summary = [], cutoffs = [];
   for (const h of hs.filter(h => Number.isInteger(h) && h > 0)) {
     const max = band && band * st.period_mm / h;
     if (max && max < plan[plan.length-1]) limits.push(`H${h} ≈ ${fmt(max,1)} mm/s`);
@@ -1902,6 +1902,20 @@ function calibrationQuality(data, n, st, hs) {
         failed.push(`${v} · ${esc(reason)}`);
         if (!/^(weak probe response|below noise|no improvement|little improvement)/i.test(reason) &&
             (!max || v <= max) && !st.kept && !st.split && !st.joint && !data.joint) retry.add(v);
+      }
+      // Include gap measurements in the actual range, independent of
+      // the regular grid used to evaluate high-speed extrapolation.
+      const track = st.report.filter(r => r.h === h && r.dir === dir &&
+        Number.isFinite(r.speed) && r.speed > 0);
+      const accepted = track.filter(r => r.ok).map(r => r.speed);
+      let range = "–";
+      if (accepted.length && new Set(track.map(r => r.speed)).size === track.length) {
+        const last = Math.max(...accepted), first = Math.min(...accepted);
+        range = first === last ? String(last) : first + "–" + last;
+        const lost = track.filter(r => !r.ok && r.speed > last &&
+          /^inconsistent probes/.test(r.why || "")).map(r => r.speed).sort((a,b) => a-b);
+        if (lost.length && !st.kept && !st.split && !st.merged && !data.warm && !data.joint)
+          cutoffs.push(`${label} · last accepted ${last} mm/s · recheck ${lost.join(", ")} mm/s`);
       }
       const eligible = h === 1 || h === 2;
       const limit = h === 1 ? .35 : .25;
@@ -1922,19 +1936,20 @@ function calibrationQuality(data, n, st, hs) {
         else note = "Stable endpoint";
       } else if (eligible) note = "Needs fresh individual table";
       if (eligible) summary.push(`<div><b>${label}</b> · ${score}<br><span class="small muted">${note}</span></div>`);
-      details.push(`<tr><td>${label}</td><td>${measured.length-failed.length}/${measured.length}</td><td>${score}</td><td>${failed.join("<br>") || "–"}</td></tr>`);
+      details.push(`<tr><td>${label}</td><td>${measured.length-failed.length}/${measured.length}</td><td>${range}</td><td>${score}</td><td>${failed.join("<br>") || "–"}</td></tr>`);
     }
   }
   if (!details.length) return "";
   return `<section class="card pc-quality"><h3>Calibration quality</h3>
+    ${cutoffs.length ? `<p><b>Early cutoff · inconsistent probes</b><br>${cutoffs.join("<br>")}</p>` : ""}
     <div class="pc-top">${summary.join("")}</div>
     <div class="sub">H1 and H2 scatter over the last three planned speeds · ${plan.slice(-3).join(", ")} mm/s. High-speed REFIT checks each direction separately with limits of 35% for H1 and 25% for H2.</div>
     ${!fresh ? '<p>Extension checks need a fresh, individual ALONG calibration with the table model.</p>' : ""}
     ${limits.length ? `<p><b>Sensor band</b> · ${fmt(band,0)} Hz · ${limits.join(" · ")}</p>` : ""}
     ${retry.size ? `<p><b>Check these speeds again</b> · ${[...retry].sort((a,b) => a-b).join(", ")} mm/s</p>` : ""}
     <details><summary>Measurements and skipped points by direction</summary>
-    <div style="overflow-x:auto"><table class="data"><thead><tr><th>Order</th><th>Accepted</th><th>Scatter</th><th>Speed (mm/s) and reason</th></tr></thead><tbody>${details.join("")}</tbody></table></div>
-    <div class="sub">For higher orders, scatter describes the last three in-band speeds. No extension is proposed for them. Speeds beyond the sensor band are excluded from missing points.</div></details></section>`;
+    <div style="overflow-x:auto"><table class="data"><thead><tr><th>Order</th><th>Accepted</th><th>Range (mm/s)</th><th>Scatter</th><th>Speed (mm/s) and reason</th></tr></thead><tbody>${details.join("")}</tbody></table></div>
+    <div class="sub">Range includes accepted gap points. Counts use the regular grid. For higher orders, scatter describes the last three in-band speeds. No extension is proposed for them. Speeds beyond the sensor band are excluded from missing points.</div></details></section>`;
 }
 
 function viewCalibration(data, n) {

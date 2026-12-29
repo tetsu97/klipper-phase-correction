@@ -131,7 +131,7 @@ echo "Dropped samples warned. Sensor loss rejected and profile unchanged."
 mkdir robust
 sed "s!^results_dir: .*!results_dir: $W/robust!" base.cfg > sim.cfg
 cp init.gcode sim.gcode
-echo "PHASE_CORRECTION_CALIBRATE STEPPER=stepper_x SPEEDS=40,52,64 ROBUST=1 GAPS=0 ACCEL=3000" >> sim.gcode
+echo "PHASE_CORRECTION_CALIBRATE STEPPER=stepper_x SPEEDS=40,52,64 ROBUST=1 ROBUST_H2=1 ROBUST_ADAPTIVE=1 ROBUST_END=1 GAPS=0 ACCEL=3000" >> sim.gcode
 batch robust
 "$PY" - robust/calibration-*.json <<'PYTHON'
 import json
@@ -139,6 +139,7 @@ import sys
 with open(sys.argv[1]) as f:
     motor = json.load(f)["steppers"]["stepper_x"]
 assert motor["quality"] and motor["robust"]["decision"] == "unchanged"
+assert motor["coverage"] and motor["robust"]["endpoints"] == 0
 assert not motor["kept"]
 PYTHON
 mkdir transient

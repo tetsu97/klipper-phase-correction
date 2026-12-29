@@ -81,6 +81,43 @@ def notices(name, checks):
             for q in checks if q["status"] == "recheck"]
 
 
+def coverage(rows):
+    """Accepted range and measured failures beyond it, by order and direction."""
+    tracks = {}
+    for row in rows:
+        key = row["h"], row["dir"]
+        tracks.setdefault(key, []).append(row)
+    result = []
+    for (h, sign), track in sorted(tracks.items()):
+        accepted = [x["speed"] for x in track if x.get("ok")]
+        if not accepted or len({x["speed"] for x in track}) != len(track):
+            continue
+        last = max(accepted)
+        # Missing measurements (including the sensor limit) and weak
+        # signals alone are not evidence of inconsistent probes.
+        retry = sorted(x["speed"] for x in track if x["speed"] > last
+                       and str(x.get("why")).startswith("inconsistent probes"))
+        result.append(dict(h=h, dir=sign, first=min(accepted), last=last,
+                           accepted=len(accepted), measured=len(track),
+                           recheck=retry))
+    return result
+
+
+def ranges(name, tracks, brief=False):
+    lines = []
+    for t in tracks:
+        if brief and not t["recheck"]:
+            continue
+        msg = "%s H%d%s: accepted %g to %g mm/s (%d/%d)" % (
+            name, t["h"], "+" if t["dir"] > 0 else "-", t["first"],
+            t["last"], t["accepted"], t["measured"])
+        if t["recheck"]:
+            msg += ", early cutoff, inconsistent probes: recheck %s mm/s" % (
+                ", ".join("%g" % v for v in t["recheck"]))
+        lines.append(msg)
+    return lines
+
+
 def review(report, names):
     """Read historical reports without trusting previously saved flags."""
     if (not isinstance(report, dict) or report.get("type") != "calibration"
@@ -104,6 +141,7 @@ def review(report, names):
             name, len(checks), sum(q["status"] == "rejected" for q in checks),
             len(flags)))
         lines.extend(flags)
+        lines.extend(ranges(name, coverage(st["report"])))
     if not lines:
         raise ValueError("no selected motor in the report")
     return "\n".join(lines)

@@ -53,7 +53,7 @@ PHASE_CORRECTION_CALIBRATE [STEPPER=<name>] [SPEEDS=<mm/s,...>]
     [MAX_SPEED=<toolhead mm/s>] [ACCEL=<motor mm/s^2>] [ACCEL_CHIP=<name>]
     [TRAVEL_SPEED=<mm/s>] [MODEL=table|static] [RAW=0|1] [GAPS=0|1]
     [MERGE=1 [SOURCE=<session>]]
-    [ROBUST=1 [ROBUST_H2=1] [ROBUST_ADAPTIVE=1]]
+    [ROBUST=1 [ROBUST_H2=1 [ROBUST_END=1]] [ROBUST_ADAPTIVE=1]]
 ```
 
 All parameters are optional:
@@ -74,6 +74,7 @@ All parameters are optional:
 | `MERGE` | 0 | `1` measures only `SPEEDS=` and merges them into the current calibration, see [MERGE=1](#merge1-re-measure-or-add-some-speeds); `SPEEDS=suggested` takes the speeds the previous calibration suggested |
 | `ROBUST` | 0 | [Recheck one suspect point per independent motor](#experimental-robust-recheck) |
 | `ROBUST_H2` | 0 | With ROBUST, consider H2 as well as H1 |
+| `ROBUST_END` | 0 | With ROBUST and ROBUST_H2, check one early H2 cutoff first |
 | `ROBUST_ADAPTIVE` | 0 | With ROBUST, allow a second set of four pairs per speed for a promising result |
 | `SOURCE` | none | with `MERGE=1`: the calibration session the speeds were chosen for (e.g. `20261209-101500`); refused before anything moves when the tables of any selected motor (every motor of a group) come from another one. The panel's button sends it |
 | `RAW` | `keep_raw` (0) | `1` also writes every stroke's accelerometer data as `raw-calibration-<session>.npz` (see [raw data](#raw-data)) |
@@ -1175,7 +1176,7 @@ report cannot reconstruct an independent vibration measurement.
 
 ### Experimental ROBUST recheck
 
-All three options default to off. `PHASE_CORRECTION_CALIBRATE ROBUST=1`
+All ROBUST options default to off. `PHASE_CORRECTION_CALIBRATE ROBUST=1`
 can remeasure **one suspect H1 point per independent motor**. This moves
 the printer and saves the calibration as usual. Home first, clear the bed,
 supervise the run and keep your usual speed range. The additional work can
@@ -1221,6 +1222,36 @@ vibration. The usual deviation requirements still apply (over 20% of
 the predicted amplitude and at least 1 mrad). This experimental trigger
 only requests a measurement. It leaves CHECK and acceptance criteria
 unchanged.
+
+#### Experimental H2 endpoint
+
+`PHASE_CORRECTION_CALIBRATE ROBUST=1 ROBUST_H2=1 ROBUST_END=1`
+gives the first rejected point after the last accepted H2 point priority
+over interior checks. The budget remains one recheck per motor. This is
+a targeted experiment for early cutoffs due to inconsistent probes. It
+does not extend the sensor band or copy values from an older profile.
+
+Two consecutive accepted coefficients must agree within 35% of the
+larger magnitude. The next measurement must have failed for inconsistent
+probes, below the normal 0.5 µm retry threshold but at least 0.15 µm
+and eight times the estimated noise. The measured gain times the last
+accepted correction must predict at least 0.35 µm of response. This
+estimate ranks candidates only. A later planned speed is required.
+
+A fresh H2-only probe must pass the regular fit and residual checks.
+Paired verification compares the original table with the rebuilt table
+at the new point, halfway from the previous point, and halfway towards
+the next speed or the end of the taper, whichever is closer. H1 and H2
+must be measurable at all three speeds. The full correction is applied,
+but only orders in the common sensor band enter the comparison. The
+report records these orders in `robust.verified_orders`. The usual
+paired criteria and optional adaptive follow-up apply.
+
+The panel and `PHASE_CORRECTION_CHECK REPORT=calibration-YYYYMMDD-HHMMSS.json` show accepted
+ranges and flag inconsistent probes above the last accepted speed. They
+can also read older reports with measured rows. A range describes the
+first and last accepted points and can contain gaps. The alert is a
+reason to investigate, not proof that a correction should be added.
 
 #### Adaptive follow-up
 

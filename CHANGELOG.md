@@ -9,6 +9,10 @@
   `ROBUST_H2=1` to include H2 in the selection or `ROBUST_ADAPTIVE=1`
   to allow four additional pairs per speed on promising results.
   Reports and console messages explain why a candidate was skipped or rejected.
+* Flag early cutoffs from inconsistent probes in the panel and CHECK.
+  Experimental `ROBUST_END=1` with `ROBUST=1 ROBUST_H2=1` gives a fresh
+  H2 endpoint check priority within the same one-point budget.
+* Report accepted ROBUST H2 residuals at the correct harmonic frequency.
 * Match H4 ramp rounding between live calibration and a later REFIT.
 * Compare [H1 smoothing](docs/calibration.md#experimental-h1-smoothing)
   in one direction with `REFIT MODEL=table H1_BLEND=25` or `50`.

@@ -21,6 +21,84 @@ class Robust(run.Base):
         pc.kin_rows = {X: (1., 1., 0.)}
         return pc
 
+    def test_end_requires_explicit_h2(self):
+        for opts in ({}, {"ROBUST": 1}, {"ROBUST_H2": 1}):
+            with self.assertRaisesRegex(run.Err, "ROBUST"):
+                run.construct(self.pc(), ROBUST_END=1, **opts)
+        cal = run.construct(self.pc(), ROBUST=1, ROBUST_H2=1, ROBUST_END=1)
+        self.assertTrue(cal.robust_end)
+
+    def end_plant(self, enabled=True, worse=False):
+        cal = self.plant()
+        cal.robust_end, cal.robust_h2 = enabled, True
+        cal.motors[X].measurable = lambda h, v: h * v <= 920
+        def stroke(m, v, sgn, length, cs, active, kind=None):
+            if cal.p_total > 8:
+                cal.extra.append((v, sgn, kind))
+            out = {}
+            for h in active:
+                ideal = .02 if h == 2 else .002
+                if worse and v == 110 and h == 2:
+                    ideal = .0066667
+                out[h] = 80000 * (cs.get(h, 0j) - ideal) + .001j
+            return out, .001
+        cal.run_at = stroke
+        normal = cal.point_retry
+        def point(m, v, sgn, length):
+            res = yield from normal(m, v, sgn, length)
+            if sgn == -1 and v >= 120:
+                r = res[2]
+                r.update(ok=False, why="inconsistent probes", resid=r["d"])
+            return res
+        cal.point_retry = point
+        return cal
+
+    def test_endpoint_rebuild_and_rejection(self):
+        for enabled, worse in ((False, False), (True, False), (True, True)):
+            self.fresh()
+            cal = self.end_plant(enabled, worse)
+            run.run(cal, {X: [80., 100., 120., 150.]})
+            data = run.read(cal.pc, "sim")
+            st = data["steppers"][X]
+            result = st["robust"]
+            self.assertEqual(bool(cal.extra), enabled, result)
+            if enabled:
+                self.assertEqual(result["trigger"], "endpoint")
+                self.assertEqual(result["verified_orders"], [1, 2, 4])
+                self.assertEqual(result["speed"], 120.)
+                self.assertLessEqual(len(cal.extra), robust.max_strokes(cal))
+            accepted = enabled and not worse
+            self.assertEqual(result["decision"] == "accepted", accepted, result)
+            row = next(r for r in st["report"] if r["dir"] < 0 and
+                       r["speed"] == 120 and r["h"] == 2)
+            self.assertEqual(row["ok"], accepted)
+            if accepted:
+                self.assertFalse(result["original"]["ok"])
+                self.assertAlmostEqual(row["resid_um"], robust.displacement_um(
+                    complex(*row["resid"]), 2, 120, run.PERIOD))
+            refit = tables.refit(cal.pc.store, data, "table", [X])[0][X][0]
+            self.assertEqual(refit, cal.pc.store.tables[X])
+            self.assertEqual(refit[0][2][-1][0], 138. if accepted else 115.)
+
+    def test_endpoint_gates(self):
+        plan = [80., 100., 120., 150.]
+        track = [dict(h=2, dir=1, speed=v, ok=v < 120, c=[.02, 0],
+                      d=[1600, 0], G=[80000, 0], noise=1.,
+                      why="inconsistent probes") for v in plan]
+        def ends(rows):
+            return robust._ends(rows, plan, run.PERIOD)
+        self.assertEqual(ends(track)[0]["speed"], 120.)
+        self.assertFalse(ends(track + track[:1]))
+        self.assertFalse(ends(track[1:]))
+        self.assertFalse(robust._ends(track[:3], plan[:3], run.PERIOD))
+        for i, patch in [(0, dict(c=[-.02, 0])), (2, dict(noise=400.)),
+                         (2, dict(why="weak probe response")),
+                         (2, dict(d=[2000, 0])), (2, dict(G=[1, 0])),
+                         (2, dict(retried=True)), (3, dict(ok=True))]:
+            rows = list(track)
+            rows[i] = dict(rows[i], **patch)
+            self.assertFalse(ends(rows), patch)
+
     def test_preflight(self):
         pc = self.pc()
         self.assertFalse(run.construct(pc).robust)
@@ -157,6 +235,10 @@ class Robust(run.Base):
                 self.assertEqual(log["decision"], "accepted", log)
                 self.assertEqual(log["harmonic"], 2)
                 self.assertEqual(log["original"]["h"], 2)
+                row = next(r for r in data["steppers"][X]["report"]
+                           if r.get("robust"))
+                self.assertAlmostEqual(row["resid_um"], robust.displacement_um(
+                    complex(*row["resid"]), 2, row["speed"], run.PERIOD))
                 self.assertIn("h2", log)
                 self.assertNotIn("h1", log)
             self.assertAlmostEqual(cal.pc.store.tables[X][0][2][1][1],

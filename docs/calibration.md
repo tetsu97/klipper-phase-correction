@@ -52,7 +52,8 @@ PHASE_CORRECTION_CALIBRATE [STEPPER=<name>] [SPEEDS=<mm/s,...>]
     [HARMONICS=1,2,...] [CENTER_X= CENTER_Y=] [Z_HEIGHT=]
     [MAX_SPEED=<toolhead mm/s>] [ACCEL=<motor mm/s^2>] [ACCEL_CHIP=<name>]
     [TRAVEL_SPEED=<mm/s>] [MODEL=table|static] [RAW=0|1] [GAPS=0|1]
-    [MERGE=1 [SOURCE=<session>]] [ROBUST=0|1]
+    [MERGE=1 [SOURCE=<session>]]
+    [ROBUST=1 [ROBUST_H2=1] [ROBUST_ADAPTIVE=1]]
 ```
 
 All parameters are optional:
@@ -71,6 +72,9 @@ All parameters are optional:
 | `MODEL` | `calibration_model` (`table`) | see step 4 below |
 | `GAPS` | 1 | after the planned speeds, up to 3 more per motor are measured where the correction changes fast between two of them (see ["the correction changes fast"](#console-output)); `0` switches that off |
 | `MERGE` | 0 | `1` measures only `SPEEDS=` and merges them into the current calibration, see [MERGE=1](#merge1-re-measure-or-add-some-speeds); `SPEEDS=suggested` takes the speeds the previous calibration suggested |
+| `ROBUST` | 0 | [Recheck one suspect point per independent motor](#experimental-robust-recheck) |
+| `ROBUST_H2` | 0 | With ROBUST, consider H2 as well as H1 |
+| `ROBUST_ADAPTIVE` | 0 | With ROBUST, allow a second set of four pairs per speed for a promising result |
 | `SOURCE` | none | with `MERGE=1`: the calibration session the speeds were chosen for (e.g. `20261209-101500`); refused before anything moves when the tables of any selected motor (every motor of a group) come from another one. The panel's button sends it |
 | `RAW` | `keep_raw` (0) | `1` also writes every stroke's accelerometer data as `raw-calibration-<session>.npz` (see [raw data](#raw-data)) |
 
@@ -1171,12 +1175,12 @@ report cannot reconstruct an independent vibration measurement.
 
 ### Experimental ROBUST recheck
 
-`PHASE_CORRECTION_CALIBRATE ROBUST=1` runs the full calibration and can
-remeasure **one suspect H1 point per independent motor**. Off by default.
-This moves the printer and saves the calibration as usual. Home first,
-clear the bed, supervise the run and keep your usual speed range. The
-additional work can cost up to 37 strokes per motor beyond the estimate.
-It can be a large fraction of a short calibration.
+All three options default to off. `PHASE_CORRECTION_CALIBRATE ROBUST=1`
+can remeasure **one suspect H1 point per independent motor**. This moves
+the printer and saves the calibration as usual. Home first, clear the bed,
+supervise the run and keep your usual speed range. The additional work can
+cost up to **37 strokes per motor** beyond the estimate, or **61** with
+`ROBUST_ADAPTIVE=1`. This can be a large fraction of a short calibration.
 
 Use a fresh `MODEL=table` run with all configured motor harmonics including
 H1, default fade and `AXES=along`. Incompatible with WARM, MERGE, SPLIT,
@@ -1184,7 +1188,7 @@ JOINT or shared motors. GAPS may run first. With no suitable point ROBUST
 adds no motion. It uses only the configured accelerometer.
 
 1. Pick the largest H1 deviation flagged by the [neighbour check](#checking-a-calibration-point).
-   Repeat H1 with the other orders held at their new table values.
+   Repeat that order with the others held at their new table values.
    The probe is 10 mrad, reduced to 5 mrad for a strong but inconsistent
    response. The planner requests 1.5 or 2 seconds of cruise, travel permitting.
 2. Screen distinct safe corrections at that speed. Compare the repeat,
@@ -1194,15 +1198,63 @@ adds no motion. It uses only the configured accelerometer.
 3. Independently compare the best candidate against the ordinary calibration
    **from this run**. Use four new randomized pairs at the point and at each
    adjacent midpoint in the affected direction. The VERIFY evidence rule
-   must show improvement in the harmonic total at all three speeds and H1
-   at the centre, with no increase in the H1 estimate on the flanks. A
-   detected disturbance, missing bandwidth, unsuccessful repeat or
-   inconclusive result leaves the ordinary point intact.
+   must show improvement in the harmonic total at all three speeds and in
+   the selected order at the centre, with no increase in that order's
+   estimated vibration on either flank.
+4. Keep the original value on missing bandwidth, detected disturbance,
+   unsuccessful repeat or insufficient evidence. The upper median of
+   the candidate's measured centre residuals must also beat both the
+   original residual and the uncorrected amplitude for that order.
 
-The saved report records the decision under the motor's `robust` entry,
-including the original measurement if replaced. A later warm start probes
-the replaced point again. The decision concerns a local change. Run VERIFY
-over your normal speed range to check the whole profile.
+#### Including H2
+
+`PHASE_CORRECTION_CALIBRATE ROBUST=1 ROBUST_H2=1` requires H1 and H2
+on every selected motor. Rank suspect H1 and H2 points together by
+absolute complex deviation in mrad. Skip points with missing knots,
+unplannable verification speeds or any configured harmonic outside the
+sensor band. Remeasure **at most one point per motor**, even if both
+orders are flagged. The other orders stay fixed.
+
+H2 also qualifies for a probe when the neighbour gap exceeds 15% but
+is at most 20% and the measured residual is at least 20% of the original
+vibration. The usual deviation requirements still apply (over 20% of
+the predicted amplitude and at least 1 mrad). This experimental trigger
+only requests a measurement. It leaves CHECK and acceptance criteria
+unchanged.
+
+#### Adaptive follow-up
+
+`PHASE_CORRECTION_CALIBRATE ROBUST=1 ROBUST_ADAPTIVE=1` works with or
+without `ROBUST_H2=1`. The usual four-pair test runs first. If that
+test passes, no further measurements are needed. For an inconclusive
+result the plugin may collect four more randomized pairs at each of
+the same three speeds, keeping the same candidate.
+
+To continue, the estimated drop must exceed 10% and at least three
+of four readings must be lower for the total at all three speeds and
+for the selected order at the centre. The selected order must show
+no estimated increase on either flank. Missing data or a disturbance
+blocks the extension.
+
+With eight pairs, each required comparison must have at least six
+lower readings and a 95% paired log-ratio interval entirely below zero.
+The mean drop must exceed both 10% of the baseline mean and twice the
+estimated noise of the mean difference (root sum of squared noise
+floors across both arms and orders, divided by eight). The flank
+and residual checks still apply. The noise calculation assumes
+independent errors. Intervals describe these measurements and do
+not account for repeated testing.
+
+The motor's `robust` report entry includes the selected harmonic,
+speed, direction, trigger and decision when a point is selected.
+For paired tests it records the number of pairs per speed and the
+decision rule (`verify` or `paired_mean`). The per-speed `status`
+always describes the ordinary VERIFY criterion. The extra fields
+`lower_raw`, `delta_um` and `threshold_um` describe the mean-difference
+test. An extended test preserves its first pass in `initial`. A
+replacement preserves the original measurement and is probed again
+on a later warm start. Run VERIFY over your normal speed range to
+check the whole profile.
 
 ### Checking a calibration point
 

@@ -5,8 +5,11 @@
 * [Review saved calibration points](docs/calibration.md#checking-a-calibration-point)
   with CHECK REPORT=. REFIT H1_OMIT= writes a separate comparison table.
 * [ROBUST=1](docs/calibration.md#experimental-robust-recheck) optionally
-  remeasures one suspect H1 point per independent motor and checks the
-  change with new paired measurements before keeping it.
+  remeasures one suspect H1 point per independent motor. Add
+  `ROBUST_H2=1` to include H2 in the selection or `ROBUST_ADAPTIVE=1`
+  to allow four additional pairs per speed on promising results.
+  Reports and console messages explain why a candidate was skipped or rejected.
+* Match H4 ramp rounding between live calibration and a later REFIT.
 * Compare [H1 smoothing](docs/calibration.md#experimental-h1-smoothing)
   in one direction with `REFIT MODEL=table H1_BLEND=25` or `50`.
   Requires an independent motor, explicit direction and separate output

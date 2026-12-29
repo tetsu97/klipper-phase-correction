@@ -1,4 +1,4 @@
-# Opt-in local H1 remeasurement and independent paired validation.
+# Opt-in local harmonic remeasurement and independent paired validation.
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import math
 import random
@@ -7,9 +7,13 @@ from . import extrapolate, groups, models, profiles, quality, verification_stats
 from .signal_analysis import displacement_um
 
 REPEATS = 4
-# One H1 point per independent motor. At most 4 probes + 1 check + 3
+# One point per independent motor. At most 4 probes + 1 check + 3
 # refinements, 5 candidates and two arms at 3 speeds in four blocks.
 MAX_STROKES = 37
+
+
+def max_strokes(cal):
+    return MAX_STROKES + (6 * REPEATS if cal.robust_adaptive else 0)
 
 
 def check(cal):
@@ -26,17 +30,19 @@ def check(cal):
                        for n, row in kin.items() if n != name)):
             raise cal.gcmd.error("ROBUST=1 needs an independent motor")
         hs = cal.hs_of(name)
+        if cal.robust_h2 and 2 not in hs:
+            raise cal.gcmd.error("ROBUST_H2=1 needs H2 on each selected motor")
         if 1 not in hs or set(hs) != set(cal.own_hs(name)):
             raise cal.gcmd.error("ROBUST=1 needs H1 and all motor harmonics")
 
 
-def _trial(tables, hs, d, v, value, rebuild):
+def _trial(tables, hs, order, d, v, value, rebuild):
     """Use exactly the rounded tables that CALIBRATE and REFIT will build."""
-    if not 0 < abs(value) <= models.cap(1):
+    if not 0 < abs(value) <= models.cap(order):
         return None
     trial = tables.copy()
-    trial[1, d] = rebuild(value)
-    if not any(x == v and mag > 0 for x, mag, _ in trial[1, d]):
+    trial[order, d] = rebuild(value)
+    if not any(x == v and mag > 0 for x, mag, _ in trial[order, d]):
         return None
     try:
         _limits(trial, hs)
@@ -66,7 +72,7 @@ def _choices(triple, fresh, pts):
             "blend": (mid + complex(*old["c"])) / 2}
 
 
-def _sample(cal, m, speed, sign, length, tabs, hs, arm, rep):
+def _sample(cal, m, speed, sign, length, tabs, hs, arm, rep, order):
     cal.check_abort()
     d = int(sign > 0)
     cs = {h: models.lookup(tabs.get((h, d)), speed) for h in hs}
@@ -76,66 +82,144 @@ def _sample(cal, m, speed, sign, length, tabs, hs, arm, rep):
     return (dict(stepper=m.name, speed=speed, dir=sign, arm=arm, rep=rep,
                  disp_h=disp, disp_harm=math.sqrt(sum(x*x for x in disp.values())),
                  noise_h={h: displacement_um(noise, h, speed, m.period)
-                          for h in hs}), z[1])
+                          for h in hs}), z[order])
+
+
+def _evidence(samples, name, speeds, sign, hs, target, repeats):
+    """Keep VERIFY's single-pair floor. Also record the uncertainty of the
+    mean difference for the optional second pass, using independent pairs."""
+    from .verify import NOISE_SNR
+    result = {}
+    for key, orders in (("total", hs), ("h%d" % target, [target])):
+        rows = samples if key == "total" else [
+            dict(r, disp_harm=r["disp_h"][target]) for r in samples]
+        evidence = verification_stats.evidence(
+            rows, name, speeds, orders, "base", "candidate", repeats, NOISE_SNR)
+        cells = [r for r in evidence if r["direction"] == sign]
+        result[key] = cells
+        for cell in cells:
+            if "change" not in cell:
+                continue
+            group = [r for r in rows if r["speed"] == cell["speed"]]
+            pairs = {(r["rep"], r["arm"]): r["disp_harm"] for r in group}
+            base = [pairs[i, "base"] for i in range(repeats)]
+            trial = [pairs[i, "candidate"] for i in range(repeats)]
+            noise = math.sqrt(sum((r["noise_h"][h] + .00005)**2
+                                  for r in group for h in orders))
+            threshold = max(.1 * sum(base), NOISE_SNR * noise)
+            cell.update(lower_raw=sum(int(y < x) for x, y in zip(base, trial)),
+                        delta_um=float(sum(base) - sum(trial)) / repeats,
+                        threshold_um=float(threshold) / repeats)
+    return result
+
+
+def _judge(evidence, target, pooled=False):
+    """Return a short explanation for the first failed condition."""
+    order = "h%d" % target
+    for key, cells in evidence.items():
+        for i, cell in enumerate(cells):
+            where = "%s at %g mm/s" % (key.upper(), cell["speed"])
+            if "change" not in cell:
+                return "%s: %s" % (where, cell.get("reason", "incomplete"))
+            if key == order and i != 1:
+                if cell["change"] > 0:
+                    return "%s: increased" % where
+                continue
+            if pooled:
+                if cell["ci"][1] >= 0:
+                    return "%s: inconclusive interval" % where
+                if cell["lower_raw"] * 4 < 3 * cell["pairs"]:
+                    return "%s: only %d/%d lower" % (
+                        where, cell["lower_raw"], cell["pairs"])
+                if cell["delta_um"] <= cell["threshold_um"]:
+                    return "%s: mean drop %.4g um, need >%.4g um" % (
+                        where, cell["delta_um"], cell["threshold_um"])
+            elif cell["status"] != "improved":
+                return "%s: %s, %d/%d pairs clear the threshold" % (
+                    where, cell.get("reason", cell["status"]),
+                    cell["lower"], cell["pairs"])
+    return None
+
+
+def _promising(evidence, target):
+    """Spend more time only on consistent drops, never chase a regression."""
+    specific = evidence["h%d" % target]
+    required = evidence["total"] + [specific[1]]
+    return (all(c.get("change", 1.) <= 0 for c in specific)
+            and all(c.get("change", 1.) < -.10
+                    and c["lower_raw"] >= 3 for c in required))
 
 
 def _verify(cal, m, speeds, sign, lengths, hs, original, trial, rng, log):
-    from .verify import disturbed, NOISE_SNR
+    from .verify import disturbed
+    target = log["harmonic"]
     samples, centre = [], []
-    for rep in range(REPEATS):
-        order = list(speeds)
-        rng.shuffle(order)
-        for v in order:
-            arms = [("base", original), ("candidate", trial)]
-            rng.shuffle(arms)
-            for arm, tabs in arms:
-                r, z = _sample(cal, m, v, sign, lengths[v], tabs, hs, arm, rep)
-                samples.append(r)
-                if v == speeds[1] and arm == "candidate":
-                    centre.append(z)
-    cal.check_abort()
-    if (disturbed(samples, m.name, hs)
-            or m.name in getattr(cal, "_gap_warned", ())
-            or getattr(cal, "stealth_seen", {}).get(m.name)):
-        log["reason"] = "disturbed"
-        return None
-    for metric, orders in (("total", hs), ("h1", [1])):
-        rows = samples if metric == "total" else [
-            dict(r, disp_harm=r["disp_h"][1]) for r in samples]
-        result = verification_stats.evidence(
-            rows, m.name, speeds, orders, "base", "candidate", REPEATS, NOISE_SNR)
-        log[metric] = [r for r in result if r["direction"] == sign]
-    # The centre must improve on both metrics. For the flanks, refuse
-    # even a small increase in the paired point estimate. Require positive
-    # evidence for total vibration on both sides as well.
-    if (any(r["status"] != "improved" for r in log["total"])
-            or log["h1"][1]["status"] != "improved"
-            or any(r.get("change", 1.) > 0 for r in log["h1"])):
-        log["reason"] = "unconfirmed"
-        return None
-    # Use an actual held-out reading, not cancellation of complex residuals.
-    return sorted(centre, key=abs)[len(centre)//2]
+    for start in (0, REPEATS):
+        for rep in range(start, start + REPEATS):
+            order = list(speeds)
+            rng.shuffle(order)
+            for v in order:
+                arms = [("base", original), ("candidate", trial)]
+                rng.shuffle(arms)
+                for arm, tabs in arms:
+                    r, z = _sample(cal, m, v, sign, lengths[v], tabs, hs,
+                                   arm, rep, target)
+                    samples.append(r)
+                    if v == speeds[1] and arm == "candidate":
+                        centre.append(z)
+        cal.check_abort()
+        log["rule"] = "paired_mean" if start else "verify"
+        log["repeats"] = start + REPEATS
+        if (disturbed(samples, m.name, hs)
+                or m.name in getattr(cal, "_gap_warned", ())
+                or getattr(cal, "stealth_seen", {}).get(m.name)):
+            log["reason"] = "disturbed"
+            return None
+        ev = _evidence(samples, m.name, speeds, sign, hs, target, log["repeats"])
+        detail = _judge(ev, target, pooled=bool(start))
+        if not detail:
+            log.update(ev)
+            # Use an actual held-out reading, not complex cancellation.
+            return sorted(centre, key=abs)[len(centre)//2]
+        if start or not cal.robust_adaptive or not _promising(ev, target):
+            log.update(ev, reason="unconfirmed", detail=detail)
+            return None
+        log["initial"] = dict(ev, detail=detail)
+        cal.info("%s: ROBUST %s. Adding four more pairs at each speed."
+                 % (m.name, detail))
 
 
-def _run(cal, m, plans, rows, tables, q, hs, log):
-    v, sign = q["speed"], q["dir"]
-    d = int(sign > 0)
+def _plan(cal, m, tables, q, hs):
     l, r = q["neighbours"]
-    pts = tables[1, d]
-    triple = [next(x for x in rows if x["h"] == 1 and x["dir"] == sign
-                   and x["speed"] == s) for s in (l, v, r)]
-    old = triple[1]
+    v = q["speed"]
+    pts = tables.get((q["h"], int(q["dir"] > 0))) or []
+    if [x for x, mag, _ in pts if mag and l <= x <= r] != [l, v, r]:
+        return None, "missing knot"
     speeds = [round((l+v)/2, 2), v, round((v+r)/2, 2)]
     if not l < speeds[0] < v < speeds[2] < r:
-        log["reason"] = "no midpoint"
-        return tables
+        return None, "no midpoint"
     lengths = {}
     for speed in speeds:
         length, why = cal.plan(m, speed)
-        if not length or why or not all(m.measurable(h, speed) for h in hs):
-            log["reason"] = "outside plan or band"
-            return tables
+        if not length or why:
+            return None, "cannot plan %g mm/s" % speed
+        for h in hs:
+            if not m.measurable(h, speed):
+                return None, "H%d outside sensor band at %g mm/s" % (h, speed)
         lengths[speed] = length
+    return lengths, None
+
+
+def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
+    order = q["h"]
+    v, sign = q["speed"], q["dir"]
+    d = int(sign > 0)
+    l, r = q["neighbours"]
+    pts = tables[order, d]
+    speeds = sorted(lengths)
+    triple = [next(x for x in rows if x["h"] == order and x["dir"] == sign
+                   and x["speed"] == s) for s in (l, v, r)]
+    old = triple[1]
     # Limit the recheck to a small single-order probe. Reduce it only
     # when the response comfortably clears the SNR gate at half amplitude.
     gain = abs(complex(*old["G"]))
@@ -147,10 +231,10 @@ def _run(cal, m, plans, rows, tables, q, hs, log):
         log["reason"] = "no recheck stroke"
         return tables
     log.update(probe_mrad=probe * 1000, requested_cruise=seconds)
-    held = {h: models.lookup(tables.get((h, d)), v) for h in hs if h != 1}
-    again = cal.point_steps(m, v, sign, length, base=held, targets=[1],
+    held = {h: models.lookup(tables.get((h, d)), v) for h in hs if h != order}
+    again = cal.point_steps(m, v, sign, length, base=held, targets=[order],
                             probe=probe)
-    fresh = cal.drive(m, v, length, {sign: again})[sign][1]
+    fresh = cal.drive(m, v, length, {sign: again})[sign][order]
     cal.check_abort()
     if not fresh["ok"]:
         log["reason"] = fresh["why"]
@@ -165,21 +249,21 @@ def _run(cal, m, plans, rows, tables, q, hs, log):
         # Rebuild from unrounded measurements, just like a later REFIT.
         plan = [speed for speed, _ in plans]
         points = [(row["speed"], value if row is old else complex(*row["c"]))
-                  for row in rows if row["h"] == 1 and row["dir"] == sign
+                  for row in rows if row["h"] == order and row["dir"] == sign
                   and row["ok"]]
         fp = cal.pc.steppers[m.name].fingerprint()
-        failed = models.failed_from_report(rows, hs).get((1, d), [])
-        return models.table_model(points, plan, max(plan), 1,
+        failed = models.failed_from_report(rows, hs).get((order, d), [])
+        return models.table_model(points, plan, max(plan), order,
                                   models.low_hold(fp), failed,
                                   models.hold_max(m.period))
 
     screened, trials, seen = {}, {}, {tuple(pts)}
     for arm, c in choices:
-        trial = _trial(tables, hs, d, v, c, rebuild)
-        if trial is None or tuple(trial[1, d]) in seen:
+        trial = _trial(tables, hs, order, d, v, c, rebuild)
+        if trial is None or tuple(trial[order, d]) in seen:
             continue
-        seen.add(tuple(trial[1, d]))
-        cell, _ = _sample(cal, m, v, sign, lengths[v], trial, hs, arm, -1)
+        seen.add(tuple(trial[order, d]))
+        cell, _ = _sample(cal, m, v, sign, lengths[v], trial, hs, arm, -1, order)
         screened[arm] = cell["disp_harm"]
         trials[arm] = trial, c
     log["screen_um"] = screened
@@ -206,9 +290,11 @@ def _run(cal, m, plans, rows, tables, q, hs, log):
 def recheck(cal, m, plans, rows, tables):
     """One bounded recheck within Calibration's existing rollback scope."""
     hs = cal.hs_of(m)
-    checks = quality.assess(rows, [v for v, _ in plans])
-    targets = [q for q in checks if q["h"] == 1 and q["status"] == "recheck"]
-    log = dict(decision="unchanged", flagged=len(targets))
+    checks = quality.assess(rows, [v for v, _ in plans], probe_h2=cal.robust_h2)
+    orders = (1, 2) if cal.robust_h2 else (1,)
+    targets = [q for q in checks if q["h"] in orders and q["status"] == "recheck"]
+    log = dict(decision="unchanged", flagged=len(targets),
+               adaptive=cal.robust_adaptive, h2_enabled=cal.robust_h2)
     cal.robust_results[m.name] = log
     if not targets:
         return tables
@@ -221,22 +307,33 @@ def recheck(cal, m, plans, rows, tables):
     except profiles.ProfileError:
         log["reason"] = "table limits"
         return tables
-    q = max(targets, key=lambda x: x["error_mrad"])
-    v, sign = q["speed"], q["dir"]
-    pts = tables.get((1, int(sign > 0))) or []
-    lo, hi = q["neighbours"]
-    if [x for x, mag, _ in pts if mag and lo <= x <= hi] != [lo, v, hi]:
-        log["reason"] = "missing knot"
+    ranked = sorted(targets, key=lambda x: -x["error_mrad"])
+    # Preserve the single largest H1 check in the original mode. When
+    # scanning both orders, skip ineligible targets before any movement.
+    if not cal.robust_h2:
+        ranked = ranked[:1]
+    for q in ranked:
+        v, sign, order = q["speed"], q["dir"], q["h"]
+        log.update(speed=v, direction=sign, harmonic=order,
+                   trigger=q.get("trigger", "neighbours"))
+        label = "%s: ROBUST H%d%s at %g mm/s" % (
+            m.name, order, "+" if sign > 0 else "-", v)
+        lengths, reason = _plan(cal, m, tables, q, hs)
+        if not reason:
+            break
+        log.setdefault("skipped", []).append(dict(
+            harmonic=order, speed=v, direction=sign, reason=reason))
+        cal.info("%s skipped (%s)" % (label, reason))
+    else:
+        log["reason"] = reason
         return tables
-    log.update(speed=v, direction=sign)
-    cal.info("%s: ROBUST checking H1%s at %g mm/s" % (
-        m.name, "+" if sign > 0 else "-", v))
+    cal.info("%s checking" % label)
     cal.p_total += 1
     cal.progress(m.name, v, sign)
-    new = _run(cal, m, plans, rows, tables, q, hs, log)
+    new = _run(cal, m, plans, rows, tables, q, hs, log, lengths)
     cal.pc.idle()
     cal.set_group(m, {})
     cal.p_done += 1
-    cal.info("%s: ROBUST %s (%s)" % (m.name, log["decision"],
-                                      log.get("reason", log.get("candidate"))))
+    cal.info("%s %s (%s)" % (label, log["decision"], log.get("detail")
+                              or log.get("reason") or log["candidate"]))
     return new

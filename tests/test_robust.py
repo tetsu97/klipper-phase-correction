@@ -1,4 +1,4 @@
-"""Opt-in bounded H1 remeasurement on a simulated linear plant."""
+"""Opt-in bounded H1 and H2 remeasurement on a simulated linear plant."""
 import os
 import sys
 import unittest
@@ -36,7 +36,7 @@ class Robust(run.Base):
         with self.assertRaisesRegex(run.Err, "default fade"):
             run.construct(pc, ROBUST=1)
 
-    def plant(self, case="good", enabled=True, pc=None):
+    def plant(self, case="good", enabled=True, pc=None, order=1):
         cal = run.make(self.d, "sim", pc or self.pc(), names=(X,))
         cal.gaps = False
         cal.robust = enabled
@@ -55,9 +55,16 @@ class Robust(run.Base):
             noise = .001
             if second and case == "weak":
                 noise = 1000.
+            if verify and case in ("extend", "late_stop", "late_drop"):
+                noise = 25.
+                if sum(k == "robust_verify" for _, _, k in cal.extra) > 24:
+                    if case == "late_stop":
+                        cal.pc.stop_request = True
+                    elif case == "late_drop":
+                        cal._gap_warned = {X}
             if verify and case == "noise":
                 noise = 200.
-            # Normal H1 needs 10 mrad. During the first pass only,
+            # The selected order needs 10 mrad. During the first pass only,
             # the middle point looks like 15 mrad with a 1 mrad floor.
             centre = sgn == -1 and v == 52.
             bad = centre and (not second or case == "real")
@@ -68,8 +75,8 @@ class Robust(run.Base):
                 target = .0125
             out = {}
             for h in run.HS:
-                z = cs.get(h, 0j) - (target if h == 1 else .002)
-                floor = .001 if bad and h == 1 else .00001
+                z = cs.get(h, 0j) - (target if h == order else .002)
+                floor = .001 if bad and h == order else .00001
                 if abs(z) < floor * 1.1:
                     z = floor
                 out[h] = 20000 * z
@@ -122,3 +129,170 @@ class Robust(run.Base):
             self.assertFalse(cal.extra)
             st = run.read(cal.pc, "sim")["steppers"][X]
             self.assertEqual("robust" in st, enabled)
+
+    def test_extensions_require_opt_in_and_matching_harmonics(self):
+        pc = self.pc()
+        for opts in (dict(ROBUST_H2=1), dict(ROBUST_ADAPTIVE=1)):
+            with self.assertRaisesRegex(run.Err, "require ROBUST"):
+                run.construct(pc, **opts)
+        cal = run.construct(pc, ROBUST=1, ROBUST_H2=1, ROBUST_ADAPTIVE=1)
+        self.assertTrue(cal.robust_h2 and cal.robust_adaptive)
+        self.assertEqual(robust.max_strokes(cal), 61)
+        pc.harmonics = [1, 4]
+        with self.assertRaisesRegex(run.Err, "needs H2"):
+            run.construct(pc, ROBUST=1, ROBUST_H2=1)
+
+    def test_h2_only_changes_target_and_refits(self):
+        before = None
+        for enabled in (False, True):
+            self.fresh()
+            cal = self.plant(order=2)
+            cal.robust_h2 = enabled
+            run.run(cal, PLAN)
+            data = run.read(cal.pc, "sim")
+            log = data["steppers"][X]["robust"]
+            self.assertEqual(bool(cal.extra), enabled)
+            self.assertLessEqual(len(cal.extra), 37)
+            if enabled:
+                self.assertEqual(log["decision"], "accepted", log)
+                self.assertEqual(log["harmonic"], 2)
+                self.assertEqual(log["original"]["h"], 2)
+                self.assertIn("h2", log)
+                self.assertNotIn("h1", log)
+            self.assertAlmostEqual(cal.pc.store.tables[X][0][2][1][1],
+                                   .01 if enabled else .015, delta=.000011)
+            refit = tables.refit(cal.pc.store, data, "table", [X])[0][X][0]
+            self.assertEqual(refit, cal.pc.store.tables[X])
+            if enabled:
+                for d in (0, 1):
+                    for h in run.HS:
+                        if (d, h) != (0, 2):
+                            self.assertEqual(before[d][h], refit[d][h])
+            else:
+                before = refit
+
+    def test_adaptive_moderate_noise(self):
+        for adaptive in (False, True):
+            self.fresh()
+            cal = self.plant("extend")
+            cal.robust_adaptive = adaptive
+            run.run(cal, PLAN)
+            log = run.read(cal.pc, "sim")["steppers"][X]["robust"]
+            self.assertEqual(log["repeats"], 8 if adaptive else 4)
+            self.assertEqual(sum(k == "robust_verify" for _, _, k in cal.extra),
+                             48 if adaptive else 24)
+            self.assertLessEqual(len(cal.extra), robust.max_strokes(cal))
+            self.assertEqual(log["decision"],
+                             "accepted" if adaptive else "unchanged", log)
+            if adaptive:
+                self.assertIn("initial", log)
+                self.assertTrue(all(c["lower_raw"] == 8 for c in log["total"]))
+                self.assertTrue(any("Adding four" in msg for msg in cal.lines))
+            else:
+                self.assertIn("pairs", log["detail"])
+
+    def test_no_extension_for_clear_results(self):
+        for case in ("good", "real", "flank", "drop"):
+            self.fresh()
+            cal = self.plant(case)
+            cal.robust_adaptive = True
+            run.run(cal, PLAN)
+            log = cal.robust_results[X]
+            self.assertEqual(log["repeats"], 4, case)
+            self.assertEqual(log["decision"] == "accepted", case == "good")
+
+    def test_very_noisy_or_late_disturbance_cannot_pass(self):
+        for case in ("noise", "late_drop"):
+            self.fresh()
+            cal = self.plant(case)
+            cal.robust_adaptive = True
+            run.run(cal, PLAN)
+            log = cal.robust_results[X]
+            self.assertEqual(log["repeats"], 8)
+            self.assertEqual(log["decision"], "unchanged")
+            self.assertEqual(log["reason"],
+                             "disturbed" if case == "late_drop" else "unconfirmed")
+            if case == "late_drop":
+                self.assertIn("total", log["initial"])
+                self.assertNotIn("total", log)
+            self.assertAlmostEqual(cal.pc.store.tables[X][0][1][1][1], .015)
+
+    def test_stop_during_extension_rolls_back(self):
+        pc = self.first(names=(X,))
+        old = run.state(pc)
+        cal = self.plant("late_stop", pc=pc)
+        cal.robust_adaptive = True
+        with self.assertRaisesRegex(run.Err, "stopped"):
+            run.run(cal, PLAN)
+        self.assertEqual(old, run.state(pc))
+
+    def test_h2_extension_is_for_probe_selection_only(self):
+        def rows(resid):
+            return [dict(h=2, speed=v, dir=1, c=[z, 0.], d=[1., 0.],
+                         resid=[resid, 0.], ok=True)
+                    for v, z in ((80, .025), (100, .029), (120, .021))]
+        speeds = [80, 100, 120]
+        assess = robust.quality.assess
+        self.assertEqual(assess(rows(.25), speeds)[1]["status"], "accepted")
+        low = assess(rows(.05), speeds, probe_h2=True)
+        self.assertEqual(low[1]["status"], "accepted")
+        high = assess(rows(.25), speeds, probe_h2=True)
+        self.assertEqual(high[1]["trigger"], "h2_residual")
+        self.assertEqual(high[1]["status"], "recheck")
+
+    def test_skip_before_motion_when_band_is_missing(self):
+        cal = self.plant()
+        cal.motors[X].measurable = lambda h, v: h != 8 or v != 58
+        run.run(cal, PLAN)
+        log = cal.robust_results[X]
+        self.assertIn("H8 outside sensor band", log["reason"])
+        self.assertFalse(cal.extra)
+
+    def test_incomplete_pairs_do_not_trigger_more_motion(self):
+        rows = [dict(stepper=X, speed=v, rep=rep, dir=-1, arm=a, noise_h={1: .01},
+                     disp_h={1: value}, disp_harm=value)
+                for v in (46, 52, 58) for rep in range(4)
+                for a, value in (("base", 1.), ("candidate", .5))]
+        for issue in ("missing", "noise", "zero"):
+            samples = [dict(r) for r in rows]
+            if issue == "missing":
+                samples.pop()
+            elif issue == "noise":
+                samples[-1]["noise_h"] = {}
+            else:
+                samples[-1]["disp_harm"] = 0.
+            ev = robust._evidence(samples, X, [46, 52, 58], -1, [1], 1, 4)
+            self.assertTrue(robust._judge(ev, 1))
+            self.assertFalse(robust._promising(ev, 1))
+
+    def test_h2_search_skips_ineligible_larger_deviation(self):
+        cal = self.plant()
+        cal.robust_h2 = True
+        original = cal.run_at
+
+        def stroke(m, v, sgn, length, cs, active, kind=None):
+            data, noise = original(m, v, sgn, length, cs, active, kind)
+            if sgn == 1 and v == 52 and cal.p_total == 6:
+                data[2] = 20000 * (cs.get(2, 0j) - .025)
+                if abs(data[2]) < .2:
+                    data[2] = .2
+            return data, noise
+
+        cal.run_at = stroke
+        # Both suspect points have the same speeds, so make only the
+        # first plan fail. No motion is spent on that point.
+        plan = cal.plan
+        calls = []
+
+        def limited(m, v, cruise_s=None):
+            calls.append(v)
+            if len(calls) == 1:
+                return None, "no room"
+            return plan(m, v, cruise_s)
+        cal.plan = limited
+        run.run(cal, PLAN)
+        log = cal.robust_results[X]
+        self.assertEqual(log["skipped"][0]["harmonic"], 2)
+        self.assertEqual(log["harmonic"], 1)
+        self.assertEqual(log["decision"], "accepted")
+        self.assertLessEqual(len(cal.extra), robust.MAX_STROKES)

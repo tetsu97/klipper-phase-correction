@@ -1,4 +1,4 @@
-> **0.18.0-beta.6** · [Compare H1 smoothing](docs/calibration.md#experimental-h1-smoothing) · [VERIFY and midpoints](docs/calibration.md#phase_correction_verify) · [High-speed CoreXY trials](HIGH-SPEED.md) · [Optional H1 and H2 experiments](docs/calibration.md#experimental-h1-fade) · [CoreXZ test instructions](SWITCHWIRE.md) · [Český návod](SWITCHWIRE-CS.md). The regular installation instructions below select a different release.
+> **0.18.0-beta.6** · [ROBUST rechecks for H1 and H2](docs/calibration.md#experimental-robust-recheck) · [Compare H1 smoothing](docs/calibration.md#experimental-h1-smoothing) · [VERIFY and midpoints](docs/calibration.md#phase_correction_verify) · [High-speed CoreXY trials](HIGH-SPEED.md) · [Optional H1 and H2 experiments](docs/calibration.md#experimental-h1-fade) · [CoreXZ test instructions](SWITCHWIRE.md) · [Český návod](SWITCHWIRE-CS.md). The regular installation instructions below select a different release.
 
 <p align="center">
   <img src="docs/img/banner.webp" width="880" alt="klipper-phase-correction: step-timing phase correction for Klipper and Kalico">

@@ -157,3 +157,20 @@ assert out["decision"] == "accepted", out
 assert out["flagged"] and not st["kept"]
 assert sum(x["kind"] == "robust_verify" for x in data["runs"]) == 24
 PYTHON
+mkdir transient_h2
+sed -e '/^\[switchsim xy\]/a scenario: transient_h2' \
+    -e "s!^results_dir: .*!results_dir: $W/transient_h2!" base.cfg > sim.cfg
+sed -i 's/ROBUST=1 /ROBUST=1 ROBUST_H2=1 ROBUST_ADAPTIVE=1 /' sim.gcode
+batch transient_h2
+"$PY" - transient_h2/calibration-*.json <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+st = data["steppers"]["stepper_x"]
+out = st["robust"]
+print("Transient H2", out["decision"], out.get("candidate"))
+assert out["harmonic"] == 2 and out["decision"] == "accepted", out
+assert out["original"]["h"] == 2 and out["adaptive"]
+assert sum(x["kind"] == "robust_verify" for x in data["runs"]) in (24, 48)
+PYTHON

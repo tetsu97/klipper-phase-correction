@@ -123,7 +123,7 @@ def high_plan_note(m, speeds, current=None):
 
 
 class Calibration(Runner):
-    robust = False
+    robust = robust_h2 = robust_adaptive = False
     joint_run = False   # JointCalibration: a JOINT=1 run
     merges = {}     # MERGE=1 (load_merge); empty: a normal calibration
     gaps = False    # GAPS=1: measure the flagged gaps in the same run
@@ -208,6 +208,11 @@ class Calibration(Runner):
                              "again or to add)")
         self.model = gcmd.get("MODEL", self.cfg.get("model", "table")).lower()
         self.robust = bool(gcmd.get_int("ROBUST", 0, minval=0, maxval=1))
+        self.robust_h2 = bool(gcmd.get_int("ROBUST_H2", 0, minval=0, maxval=1))
+        self.robust_adaptive = bool(gcmd.get_int(
+            "ROBUST_ADAPTIVE", 0, minval=0, maxval=1))
+        if (self.robust_h2 or self.robust_adaptive) and not self.robust:
+            raise gcmd.error("ROBUST_H2 and ROBUST_ADAPTIVE require ROBUST=1")
         self.robust_results = {}
         if self.robust:
             from . import robust
@@ -1207,7 +1212,7 @@ class Calibration(Runner):
         if self.robust:
             from . import robust
             self.info("ROBUST may add up to %d strokes per motor beyond "
-                      "the time estimate" % robust.MAX_STROKES)
+                      "the time estimate" % robust.max_strokes(self))
         est = sum(len(p) * CAL_SEC_PER_SPEED for p in plans.values())
         self.info("phase correction calibration: %s, harmonics %s, model %s, "
                   "centre %s Z%.1f, about %.0f min" % (

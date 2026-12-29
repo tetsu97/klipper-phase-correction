@@ -15,19 +15,22 @@ class SwitchSim(delta_sim.DeltaSim):
         self.sensor = config.get_name().split()[-1]
         self.command = "SW_REPORT_" + self.sensor.upper()
         self.mode = config.getchoice("scenario", ["standard", "stress", "loss",
-                                                  "transient"],
+                                                  "transient", "transient_h2"],
                                      "standard")
         self.captures = 0
         super().__init__(config)
 
     def motor_position(self, name, h, th, t):
-        if self.mode == "transient" and name == "stepper_x":
-            # A local H1 shift on the first pass only. During the
+        if self.mode in ("transient", "transient_h2") and name == "stepper_x":
+            # A local H1 or H2 shift on the first pass only. During the
             # independent comparison the simulated motor is stable.
             pc = self.printer.lookup_object("phase_correction")
             point = pc.progress or {}
             if point.get("speed") == 52 and point["index"] <= 6:
-                h = h + .002 * np.cos(th + .4)
+                if self.mode == "transient_h2":
+                    h = h + .0013 * np.cos(2 * th + 1.1)
+                else:
+                    h = h + .002 * np.cos(th + .4)
         if self.mode != "stress":
             return super().motor_position(name, h, th, t)
         # Delay only the injected fourth-order error. Its phase now

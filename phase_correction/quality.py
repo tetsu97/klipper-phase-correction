@@ -17,7 +17,7 @@ def _ratio(value, scale):
     return None
 
 
-def assess(rows, speeds):
+def assess(rows, speeds, *, probe_h2=False):
     """Report one entry per measured order. Do not bridge a missing speed.
 
     The neighbour estimate follows the runtime's polar interpolation. Both
@@ -62,8 +62,14 @@ def assess(rows, speeds):
                         cmath.phase(c / pred)), 3),
                     amplitude_error_mrad=round(1000 * (abs(c) - abs(pred)), 4),
                     error_mrad=round(1000 * delta, 4))
-        if gap <= .15 and delta > .20 * abs(pred) and delta >= .001:
-            item["status"] = "recheck"
+        if delta > .20 * abs(pred) and delta >= .001:
+            if gap <= .15:
+                item["status"] = "recheck"
+            elif (probe_h2 and h == 2 and gap <= .20
+                  and (item.get("residual_ratio") or 0.) >= .20):
+                # Experimental probe eligibility only. Do not relax CHECK
+                # or the evidence needed to replace a measured point.
+                item.update(status="recheck", trigger="h2_residual")
     return result
 
 

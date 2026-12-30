@@ -135,7 +135,7 @@ def simulate(seed, policy="base"):
         if policy != "base":
             from plant_policies import postprocess
             from _pc import load
-            postprocess(tabs, policy)
+            postprocess(tabs, policy, rows)
             load("robust_candidates").limits(tabs, harness.HS)
         scores = {}
         for key, h, speeds in (("low", 1, TEST[:5]), ("mid", 2, TEST[14:21])):

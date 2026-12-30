@@ -5,6 +5,16 @@ import statistics
 
 
 def configure(cal, m, plan, policy, plant):
+    if policy == "dense":
+        return sorted(plan+[(90., 1.), (110., 1.)])
+    if policy == "risk":
+        def gap(m, plan, rows):
+            v = h2_midpoint(rows)
+            return [(v, 1.)] if v else []
+        cal.gap_plan = gap
+        return plan
+    if policy == "blend":
+        return plan
     if policy == "long":
         return [(v, 2. if v <= 20 else length) for v, length in plan]
     if policy == "adaptive":
@@ -44,8 +54,60 @@ def low_knot(points, mode):
     return [(v, round(abs(centre), 5), round(angle, 4))] + list(points[1:])
 
 
-def postprocess(tabs, policy):
+def postprocess(tabs, policy, rows):
+    if policy == "blend":
+        h2_blend(tabs, rows)
     if policy in ("predict", "fade"):
         for direction in (0, 1):
             key = 1, direction
             tabs[key] = low_knot(tabs.get(key, []), policy)
+
+
+def risk(left, right):
+    """Dimensionless H2 change between two accepted endpoints."""
+    if not left.get("ok") or not right.get("ok"):
+        return 0.
+    a, b = [complex(*r["c"]) for r in (left, right)]
+    g, j = [complex(*r["G"]) for r in (left, right)]
+    if not min(abs(a), abs(b), abs(g), abs(j)):
+        return 0.
+    snr = min(abs(complex(*r["d"]))/max(r["noise"], 1.e-9) for r in (left, right))
+    return min(1., snr/8.) * (abs(a-b)/max(abs(a), abs(b))
+                              + .3*abs(g-j)/max(abs(g), abs(j)))
+
+
+def h2_midpoint(rows):
+    by_dir = {(r["dir"], r["speed"]): r for r in rows if r["h"] == 2}
+    scores = []
+    for left, right in ((80., 100.), (100., 120.)):
+        score = max(risk(by_dir.get((s, left), {}), by_dir.get((s, right), {}))
+                    for s in (-1, 1))
+        scores.append((score, (left+right)/2))
+    value, speed = max(scores)
+    return speed if value > .12 else None
+
+
+def h2_blend(tabs, rows):
+    """Blend each interior H2 knot by up to 25% toward its neighbours."""
+    for direction in (0, 1):
+        key = 2, direction
+        pts = tabs.get(key, [])
+        index = {r["speed"]: r for r in rows if r["h"] == 2
+                 and int(r["dir"] > 0) == direction and r["ok"]}
+        result = list(pts)
+        for i in range(1, len(pts)-1):
+            a, v, b = [p[0] for p in pts[i-1:i+2]]
+            if not (80 <= v <= 120 and all(x in index for x in (a, v, b))):
+                continue
+            left, current, right = [index[x] for x in (a, v, b)]
+            old = complex(*current["c"])
+            if not old:
+                continue
+            bridge = ((b-v)*complex(*left["c"])+(v-a)*complex(*right["c"]))/(b-a)
+            spread = max(abs(complex(*current["G"])), 1.e-9)
+            uncertainty = max(current["noise"], current["fit_rms"])/spread
+            alpha = .25 * min(1., uncertainty/max(abs(old-bridge), 1.e-9))
+            z = old + alpha*(bridge-old)
+            phase = pts[i][2]+cmath.phase(z/old)
+            result[i] = v, round(abs(z), 5), round(phase, 4)
+        tabs[key] = result

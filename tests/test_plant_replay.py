@@ -38,3 +38,22 @@ class Plant(unittest.TestCase):
             after = plant.simulate(1, mode)
             self.assertEqual(before["mid"], after["mid"])
             self.assertEqual(before["strokes"], after["strokes"])
+
+
+class Dense(unittest.TestCase):
+    def test_blind_selection(self):
+        rows = [dict(speed=v, dir=1, h=2, ok=True, c=[.01, 0],
+                     d=[12, 0], G=[100 if v == 80 else 900, 0], noise=.1)
+                for v in (80, 90, 100, 110, 120)]
+        self.assertEqual(policies.h2_midpoint(rows), 90.)
+        rows[1]["c"] = [.8, 0]
+        self.assertEqual(policies.h2_midpoint(rows), 90.)
+        rows[0]["ok"] = False
+        self.assertIsNone(policies.h2_midpoint(rows))
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs NumPy")
+    def test_preserve_low_band(self):
+        before = plant.simulate(4)
+        for policy in ("risk", "blend", "dense"):
+            after = plant.simulate(4, policy)
+            self.assertEqual(before["low"], after["low"])

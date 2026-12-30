@@ -341,3 +341,48 @@ cells worse by both 10% and 0.01 µm as a diagnostic, with the largest signed
 increase and its location. These thresholds have no validated print-quality
 interpretation. Grid errors use the hidden synthetic optimum only after
 decisions are final. A lower mean can hide local regressions.
+
+### Local H2 checks
+
+The following policies change only the validation of additional H2 knots
+in the offline 20% budget experiment. Rechecks of existing knots keep the
+original rule. The centre needs improvement in both target and combined
+displacement. Flanks are single pairs, so a pass at a flank is a screening
+result. It cannot establish a statistically significant improvement.
+
+| Policy | Flank speeds for 80–90–100 | Acceptance at both flanks |
+| --- | --- | --- |
+| budget20 | 85, 95 | Combined displacement does not rise |
+| guard_outer | 82, 98 | Same as budget20 |
+| guard_third | 83, 97 | Same as budget20 |
+| guard_joint | 82, 98 | Neither combined displacement nor H2 rises |
+| guard_margin | 82, 98 | Combined does not rise and H2 drops by at least the paired noise floor |
+| guard_double | 85, 95, 82, 98 | Same as guard_joint at four speeds |
+| guard_five | 82, 98 | Same as guard_joint with five centre pairs instead of three |
+| guard_bounded | 82, 98 | H2 drops and any combined rise stays within both 5% and the paired noise floor |
+
+The outer check is one fifth of the distance from each endpoint to the
+new knot. A larger reservation may leave too little budget for another
+attempt. Compare changed counts and regressions among those changed, as
+well as the average effect across all completed seeds.
+
+```sh
+python3 plant_replay.py development.csv --start 100000 --count 4096 --policies base,budget20,guard_outer,guard_third,guard_joint,guard_margin,guard_double
+python3 plant_grid.py development.csv development-grid.csv --changed-only
+for model in standard asymmetric
+do
+  python3 plant_replay.py "$model.csv" --plant "$model" --start 120000 --count 8192 --policies base,budget20,guard_joint,guard_five
+  python3 plant_grid.py "$model.csv" "$model-grid.csv" --changed-only --subdivisions 4
+  python3 plant_replay.py "next-$model.csv" --plant "$model" --start 140000 --count 8192 --policies base,budget20,guard_joint,guard_bounded
+  python3 plant_grid.py "next-$model.csv" "next-$model-grid.csv" --changed-only --subdivisions 4
+done
+```
+
+The asymmetric model draws a separate H2 resonance centre (68–128 mm/s),
+width (2–14 mm/s), gain multiplier (0.5–1.6) and phase bending direction
+for each motor direction. Other orders use the same generator. The two
+models share seeds and are correlated. The grid reader takes the model
+from the replay CSV and treats older files as standard. Four subdivisions
+evaluate 1,122 direction and speed combinations including the integer grid.
+The output also counts integer-only regressions and cells exceeding the
+more sensitive 5% and 0.005 µm threshold.

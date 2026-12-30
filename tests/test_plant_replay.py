@@ -109,3 +109,102 @@ class Budget(unittest.TestCase):
             self.assertEqual(before["low"], selective["low"])
             for p in ("first_h2", "last_h2", "both_h2"):
                 self.assertEqual(before["low"], plant.simulate(seed, p)["low"])
+
+
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "needs NumPy")
+class FlankCheck(unittest.TestCase):
+    def test_veto_each_metric_and_noise_margin(self):
+        import plant_budget as b
+
+        def reading(total, target, noise=.01):
+            return dict(disp_harm=total, disp_h={2: target}, noise_h={2: noise})
+
+        pair = dict(base=reading(.3, .15), candidate=reading(.25, .16))
+        self.assertTrue(b.flank_ok(pair, 2, "total"))
+        self.assertFalse(b.flank_ok(pair, 2, "joint"))
+        pair["candidate"] = reading(.31, .12)
+        self.assertFalse(b.flank_ok(pair, 2, "joint"))
+        pair["candidate"] = reading(.25, .14)
+        self.assertTrue(b.flank_ok(pair, 2, "joint"))
+        self.assertFalse(b.flank_ok(pair, 2, "margin"))
+        pair["candidate"] = reading(.25, .12)
+        self.assertTrue(b.flank_ok(pair, 2, "margin"))
+        for bad in (math.nan, math.inf, -.1):
+            pair["candidate"] = reading(.25, bad)
+            self.assertFalse(b.flank_ok(pair, 2, "joint"))
+            pair["base"] = reading(bad, .15)
+            pair["candidate"] = reading(.25, .12)
+            self.assertFalse(b.flank_ok(pair, 2, "joint"))
+            pair["base"] = reading(.30, .15)
+
+    def test_actual_speeds_and_stop_at_first_veto(self):
+        import collections
+        import random
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import plant_budget as b
+        m = SimpleNamespace(name="stepper_x", measurable=lambda h, v: True)
+
+        def sample(cal, motor, v, s, length, tabs, hs, arm, rep, h):
+            value = .4 if arm == "base" else .1
+            if v == 82 and arm == "candidate":
+                value = .5
+            return dict(arm=arm, disp_harm=value, disp_h={2: value}), None
+
+        for mode, expected in (("original", {90: 6, 85: 2, 95: 2}),
+                               ("joint", {90: 6, 82: 2}),
+                               ("five", {90: 10, 82: 2})):
+            with patch.object(b.validation, "sample", side_effect=sample) as seen, \
+                    patch.object(b.validation, "evidence",
+                                 return_value={"total": [{"status": "improved"}]}):
+                accepted = b.validate(None, m, [2], {}, {}, 1, 2, 80, 90, 100,
+                                      random.Random(1), mode)
+                self.assertEqual(accepted, mode == "original")
+                self.assertEqual(collections.Counter(x[0][2] for x in seen.call_args_list),
+                                 expected)
+
+    def test_fine_grid_reproduces_anchors_and_changes_no_decisions(self):
+        import plant_grid
+        for model in ("standard", "asymmetric"):
+            coarse, fine = {}, {}
+            a = plant.simulate(57344, "guard_joint", coarse, model)
+            b = plant.simulate(57344, "guard_joint", fine, model, 4)
+            self.assertEqual(a, b)
+            self.assertEqual(len(fine), 1122)
+            self.assertTrue(all(fine[k] == v for k, v in coarse.items()))
+            self.assertEqual(plant_grid.pair((57344, "base", model), 4)[7:10], (0, 0, 0))
+            self.assertEqual(plant_grid.pair((57344, "budget20", model), 4)[9],
+                             plant_grid.pair((57344, "budget20", model))[7])
+
+    def test_mode_caps_and_loss(self):
+        import plant_budget as b
+        for model in ("standard", "asymmetric"):
+            for seed in (57344, 57348, 57350):
+                ref = plant.simulate(seed, plant_name=model)
+                for mode in b.CHECKS:
+                    r = plant.simulate(seed, "guard_"+mode, plant_name=model)
+                    self.assertEqual(r["state"], ref["state"])
+                    self.assertLessEqual(r["cost"], 1.2*ref["cost"] + 1.e-7)
+                    if r["state"] == "ok" and not r["changes"]:
+                        self.assertEqual(r["total"], ref["total"])
+
+    def test_bounded_veto_respects_both_limits(self):
+        from plant_budget import flank_ok
+        base = dict(disp_harm=.4, disp_h={2: .21}, noise_h={2: .006})
+        trial = dict(disp_harm=.405, disp_h={2: .20}, noise_h={2: .008})
+        pair = dict(base=base, candidate=trial)
+        self.assertTrue(flank_ok(pair, 2, "bounded"))
+        self.assertFalse(flank_ok(pair, 2, "joint"))
+        trial["disp_harm"] = .411
+        self.assertFalse(flank_ok(pair, 2, "bounded"))
+        trial["noise_h"][2] = .05
+        self.assertTrue(flank_ok(pair, 2, "bounded"))
+        trial["disp_harm"] = .421
+        self.assertFalse(flank_ok(pair, 2, "bounded"))
+        trial["disp_harm"] = .3
+        trial["disp_h"][2] = .21
+        self.assertFalse(flank_ok(pair, 2, "bounded"))
+        trial["disp_h"][2] = .15
+        for bad in (None, {}, {2: -.01}, {2: math.nan}, {1: .01}):
+            trial["noise_h"] = bad
+            self.assertFalse(flank_ok(pair, 2, "bounded"))

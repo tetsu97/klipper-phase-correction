@@ -99,9 +99,36 @@ class Plant:
         return abs((error-target)*g) * 1000 / (math.tau*h*v/.8)**2
 
 
-def simulate(seed, policy="base", grid=None):
+class AsymmetricPlant(Plant):
+    """Stress transfer to shifted, sharper and direction-dependent H2 peaks."""
+    def __init__(self, seed):
+        super().__init__(seed)
+        rng = random.Random("asymmetric/%d" % seed)
+        self.params = {s: (rng.uniform(68, 128), rng.uniform(2, 14),
+                           rng.uniform(.5, 1.6), rng.choice((-1, 1)))
+                       for s in (-1, 1)}
+
+    def response(self, v, s, h):
+        if h != 2:
+            return super().response(v, s, h)
+        key = v, s, h
+        if key not in self.cache:
+            centre, width, gain, direction = self.params[s]
+            a = (v-centre)/width
+            peak = self.peak / (1 + a*a)
+            phase = self.angle + .15*s + .004*v + direction*peak
+            target = cmath.rect(.016 * (1.-.4*peak), phase)
+            response = interp(GAIN[2], v) * self.scale * gain * (1.+peak)
+            self.cache[key] = target, cmath.rect(response, .5*math.atan(a) + .1*s)
+        return self.cache[key]
+
+
+PLANTS = {"standard": Plant, "asymmetric": AsymmetricPlant}
+
+
+def simulate(seed, policy="base", grid=None, plant_name="standard", subdivisions=1):
     """Optionally fill an independent evaluation grid after all decisions."""
-    plant = Plant(seed)
+    plant = PLANTS[plant_name](seed)
     with tempfile.TemporaryDirectory() as folder:
         name = harness.X
         pc = harness.Pc(folder, [name])
@@ -112,7 +139,8 @@ def simulate(seed, policy="base", grid=None):
         m = cal.motors[name]
         m.measurable = lambda h, v: h*v/.8 <= 1152.
         plan = [(v, 1.) for v in GRID]
-        budget = policy in ("budget5", "budget10", "budget20")
+        guard = policy.startswith("guard_")
+        budget = guard or policy in ("budget5", "budget10", "budget20")
         if policy == "beta6":
             cal.robust = cal.robust_h2 = cal.robust_adaptive = cal.robust_end = True
             cal.robust_results = {}
@@ -140,9 +168,13 @@ def simulate(seed, policy="base", grid=None):
         attempted = 0
         changes = sum(bool(r.get("robust")) for r in rows)
         if budget:
-            from plant_budget import evaluate
+            from plant_budget import CHECKS, evaluate
+            check = policy[6:] if guard else "original"
+            if check not in CHECKS:
+                raise ValueError("unknown flank check")
             tabs = dict(tabs)
-            attempted, changes = evaluate(cal, m, plant, tabs, rows, int(policy[6:])/100)
+            fraction = .20 if guard else int(policy[6:])/100
+            attempted, changes = evaluate(cal, m, plant, tabs, rows, fraction, check)
         elif policy == "beta6":
             attempted = int("probe_mrad" in cal.robust_results[name])
         elif policy != "base":
@@ -164,7 +196,10 @@ def simulate(seed, policy="base", grid=None):
                                  for h in harness.HS if m.measurable(h, v)))
 
         if grid is not None:
-            for v in range(10, 151):
+            if subdivisions < 1:
+                raise ValueError("invalid subdivisions")
+            for tick in range(10*subdivisions, 150*subdivisions+1):
+                v = tick/subdivisions
                 for s in (-1, 1):
                     grid[v, s] = combined(v, s)
         scores = {}
@@ -179,8 +214,8 @@ def simulate(seed, policy="base", grid=None):
 
 
 def block(task):
-    start, stop, policies = task
-    return [simulate(i, p) for i in range(start, stop) for p in policies]
+    start, stop, policies, plant_name = task
+    return [simulate(i, p, plant_name=plant_name) for i in range(start, stop) for p in policies]
 
 
 def main():
@@ -190,18 +225,19 @@ def main():
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--policies", default="base")
+    parser.add_argument("--plant", choices=PLANTS, default="standard")
     args = parser.parse_args()
     if args.count < 1 or args.jobs < 1:
         parser.error("count and jobs must be positive")
     stop = args.start + args.count
-    tasks = [(i, min(stop, i+16), args.policies.split(","))
+    tasks = [(i, min(stop, i+16), args.policies.split(","), args.plant)
              for i in range(args.start, stop, 16)]
     fields = "seed kind policy state strokes cost total changes attempted low low_peak mid mid_peak"
     with args.output.open("x") as f, multiprocessing.Pool(args.jobs) as pool:
-        out = csv.DictWriter(f, fields.split())
+        out = csv.DictWriter(f, fields.split() + ["plant"])
         out.writeheader()
         for rows in pool.imap(block, tasks):
-            out.writerows(rows)
+            out.writerows(dict(r, plant=args.plant) for r in rows)
 
 
 if __name__ == "__main__":

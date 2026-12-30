@@ -47,15 +47,65 @@ def priority(rows):
     return sorted(items, key=lambda x: -x[0])
 
 
-def validate(cal, m, hs, before, trial, sign, h, a, v, b, rng):
-    """Three independent centre pairs, then two held-out flank vetoes."""
-    speeds = (v, (a+v)/2, (v+b)/2)
+# Distances as fractions from each endpoint towards the proposed knot.
+# Only the H2 insertion experiment changes. Existing knot checks stay fixed.
+CHECKS = {
+    "original": ((.5,), "total"),
+    "outer": ((.2,), "total"),
+    "third": ((.3,), "total"),
+    "joint": ((.2,), "joint"),
+    "bounded": ((.2,), "bounded"),
+    "five": ((.2,), "joint"),
+    "margin": ((.2,), "margin"),
+    "double": ((.5, .2), "joint"),
+}
+
+
+def flank_ok(pair, h, rule):
+    base, trial = pair["base"], pair["candidate"]
+    x, y = base["disp_harm"], trial["disp_harm"]
+    if not (0 <= x < math.inf and 0 <= y < math.inf):
+        return False
+    if rule == "bounded":
+        floors = [(row.get("noise_h") or {}) for row in (base, trial)]
+        if not floors[0] or floors[0].keys() != floors[1].keys() or h not in floors[0]:
+            return False
+        noise = [n for floor in floors for n in floor.values()]
+        if not all(0 <= n < math.inf for n in noise):
+            return False
+        # The flank has only one pair. Limit noise allowance to 5% of
+        # the initial total and still require a strict target decrease.
+        return (y <= x + min(.05*x, math.sqrt(sum(n*n for n in noise)))
+                and 0 <= trial["disp_h"][h] < base["disp_h"][h] < math.inf)
+    if y > x:
+        return False
+    if rule == "total":
+        return True
+    if not 0 <= trial["disp_h"][h] <= base["disp_h"][h] < math.inf:
+        return False
+    drop = base["disp_h"][h] - trial["disp_h"][h]
+    if rule == "joint":
+        return True
+    if rule == "margin":
+        noise = [r["noise_h"][h] for r in (base, trial)]
+        return all(x >= 0 for x in noise) and drop >= math.hypot(*noise)
+    raise ValueError("unknown flank rule")
+
+
+def centre_pairs(check):
+    return 5 if check == "five" else 3
+
+
+def validate(cal, m, hs, before, trial, sign, h, a, v, b, rng, check="original"):
+    """Independent centre pairs, then one pair per flank location."""
+    fractions, rule = CHECKS[check]
+    speeds = [v] + [edge + f*(v-edge) for f in fractions for edge in (a, b)]
     visible = [i for i in hs if all(m.measurable(i, t) for t in speeds)]
     if h not in visible:
         return False
     for speed in speeds:
         cells = []
-        for rep in range(3 if speed == v else 1):
+        for rep in range(centre_pairs(check) if speed == v else 1):
             arms = [("base", before), ("candidate", trial)]
             rng.shuffle(arms)
             for label, tabs in arms:
@@ -63,17 +113,17 @@ def validate(cal, m, hs, before, trial, sign, h, a, v, b, rng):
                                                visible, label, rep, h)
                 cells.append(sample)
         if speed == v:
-            ev = validation.evidence(cells, m.name, [v], sign, visible, h, 3)
+            ev = validation.evidence(cells, m.name, [v], sign, visible, h, centre_pairs(check))
             if any(group[0]["status"] != "improved" for group in ev.values()):
                 return False
         else:
             pair = {r["arm"]: r for r in cells}
-            if pair["candidate"]["disp_harm"] > pair["base"]["disp_harm"]:
+            if not flank_ok(pair, h, rule):
                 return False
     return True
 
 
-def evaluate(cal, m, plant, tabs, rows, fraction):
+def evaluate(cal, m, plant, tabs, rows, fraction, check="original"):
     """Run on a copy. Charge actual synthetic time and reserve worst case."""
     limit = plant.cost*(1.+fraction)
     hs = cal.hs_of(m)
@@ -85,7 +135,11 @@ def evaluate(cal, m, plant, tabs, rows, fraction):
             break
         if any(s == sign and a < right and left < b for s, left, right in used):
             continue
-        required = 10 + (8 if estimate is None else 0)
+        mode = check if h == 2 and estimate is None else "original"
+        # Reserve both arms at every location and at most eight probe strokes.
+        required = 2*centre_pairs(mode) + 4*len(CHECKS[mode][0])
+        if estimate is None:
+            required += 8
         if plant.cost + required*2.1 > limit:
             continue
         attempted += 1
@@ -107,7 +161,7 @@ def evaluate(cal, m, plant, tabs, rows, fraction):
             candidates.limits(trial, hs)
         except profiles.ProfileError:
             continue
-        if validate(cal, m, hs, tabs, trial, sign, h, a, v, b, rng):
+        if validate(cal, m, hs, tabs, trial, sign, h, a, v, b, rng, mode):
             tabs.update(trial)
             used.append((sign, a, b))
             accepted += 1

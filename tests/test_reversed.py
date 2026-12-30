@@ -289,5 +289,22 @@ class TestStepper(unittest.TestCase):
         self.assertIsNotNone(st.reference())
 
 
+class TestStationaryReference(unittest.TestCase):
+    def test_one_microstep_mismatch_until_driver_agrees(self):
+        for inverted in (True, False):
+            for delta in (-Q, Q):
+                st, driver = make(inverted=inverted)
+                driver.start = delta
+                for _ in range(2):
+                    st.measure_fine()
+                    self.assertIsNone(st.reference())
+                    self.assertIn("MSCNT", st.ref_problem())
+                    self.assertEqual(st.fine, 0.)
+                driver.start = 0
+                st.measure_fine()
+                self.assertIsNotNone(st.reference())
+                self.assertIsNone(st.ref_problem())
+
+
 if __name__ == "__main__":
     unittest.main()

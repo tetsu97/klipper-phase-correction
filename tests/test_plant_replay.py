@@ -57,3 +57,55 @@ class Dense(unittest.TestCase):
         for policy in ("risk", "blend", "dense"):
             after = plant.simulate(4, policy)
             self.assertEqual(before["low"], after["low"])
+
+
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "needs NumPy")
+class Budget(unittest.TestCase):
+    def test_budget_and_loss(self):
+        for seed in (57344, 57345, 57348, 57350):
+            base = plant.simulate(seed)
+            for pct in (5, 10, 20):
+                case = plant.simulate(seed, "budget%d" % pct)
+                self.assertEqual(case["state"], base["state"])
+                self.assertLessEqual(case["cost"], base["cost"] * (1+pct/100.) + 1.e-7)
+                if case["state"] == "ok":
+                    self.assertLessEqual(case["changes"], case["attempted"])
+                    self.assertLessEqual(case["attempted"], 4)
+                else:
+                    self.assertEqual(case["strokes"], base["strokes"])
+
+    def test_accept_multiple_and_replay(self):
+        trial = plant.simulate(57344, "budget20")
+        self.assertEqual(trial, plant.simulate(57344, "budget20"))
+        self.assertEqual(trial["changes"], 2)
+        self.assertLess(trial["total"], plant.simulate(57344)["total"])
+
+    def test_overlap_per_direction(self):
+        from unittest.mock import patch
+        import plant_budget
+        # The second window overlaps the first. The opposite sign is independent.
+        windows = [(1., sign, 1, v-10, v, v+10, .01j)
+                   for sign, v in ((1, 30), (1, 40), (-1, 40))]
+        with patch.object(plant_budget, "priority", return_value=windows), \
+                patch.object(plant_budget, "validate", return_value=True) as validate:
+            result = plant.simulate(57344, "budget20")
+            self.assertEqual(result["attempted"], 2)
+            self.assertEqual([x[0][5] for x in validate.call_args_list], [1, -1])
+
+    def test_grid_is_read_only(self):
+        import plant_grid
+        grid = {}
+        self.assertEqual(plant.simulate(1, "risk", grid), plant.simulate(1, "risk"))
+        self.assertEqual(len(grid), 282)
+        self.assertEqual(plant_grid.pair((1, "base"))[2:5], (1., 1., 0.))
+
+    def test_selective_h2(self):
+        for seed in (1, 4, 5):
+            before = plant.simulate(seed)
+            full = plant.simulate(seed, "risk")
+            selective = plant.simulate(seed, "risk_h2")
+            self.assertEqual(full["cost"], selective["cost"])
+            self.assertEqual(full["mid"], selective["mid"])
+            self.assertEqual(before["low"], selective["low"])
+            for p in ("first_h2", "last_h2", "both_h2"):
+                self.assertEqual(before["low"], plant.simulate(seed, p)["low"])

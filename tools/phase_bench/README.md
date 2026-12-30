@@ -288,3 +288,56 @@ Phase is relative to the circular mean of the recorded target vibration.
 Timings exclude imports and file I/O. They are descriptive and excluded
 from the baseline comparison. A decision or measurement change exits 1.
 An incompatible corpus, seed or trial count exits 2.
+
+## Synthetic calibration experiments
+
+Run from the checkout with NumPy installed. Use fresh output filenames.
+The following commands reproduce the seed windows used in the experiments.
+Use smaller counts for a smoke test. Increase `--jobs` on a dedicated host.
+
+```sh
+cd tools/phase_bench
+python3 plant_replay.py base.csv --count 100000
+python3 plant_replay.py low.csv --policies long,adaptive,predict,fade --start 61440 --count 8192
+python3 plant_replay.py mid.csv --policies dense,risk,blend --start 61440 --count 8192
+python3 plant_replay.py only.csv --policies risk_h2,first_h2,last_h2,both_h2 --start 61440 --count 8192
+python3 plant_replay.py budget.csv --policies beta6,budget5,budget10,budget20 --start 57344 --count 16384
+python3 plant_grid.py budget.csv budget-grid.csv --start 65536 --changed-only
+python3 plant_grid.py only.csv only-grid.csv --start 65536
+python3 plant_grid.py mid.csv mid-grid.csv --start 65536
+python3 plant_grid.py low.csv low-grid.csv --start 65536
+```
+
+Pair policies against `base` by seed and check states before comparing
+metrics. Seeds from 65536 onwards are the evaluation split. Stress classes
+cycle every eight seeds. Capture loss checks the test fixture's state on
+abort. The other classes model noise, gain, phase, drift, isolated outliers,
+resonance and a quiet motor. The simulator uses one synthetic motor, two
+directions, a fixed electrical period of 0.8 mm and approximate magnitudes
+from one CoreXY. It exercises measurement and table reconstruction before
+any experimental table edits. It skips firmware installation, persistence,
+step timing, mechanics, USB and the print environment.
+
+Low-speed variants double the measurement length, retry weak H1, predict
+the first knot from nearby complex values or test a fade. H2 variants try
+both extra speeds, choose one from endpoint information, or smooth noisy
+knots. The extra-speed variants measure all visible orders at that speed.
+Variants ending in `_h2` acquire extra speeds after the main grid and
+restore all other orders from the original rows. They use the blind choice,
+90, 110 or both points respectively. The beta6 comparison enables all ROBUST switches, including the end check.
+Budget variants rank local candidates by estimated displacement, skip
+accepted overlapping regions per direction and try at most four candidates.
+They reserve synthetic cost before probing, use three centre pairs and
+a single pair at each flank. This is weaker evidence than the full paired
+check. Only the offline tables are edited. The changes column counts
+accepted ROBUST edits, so use `--changed-only` only with ROBUST runs.
+
+Cost is 1.1 plus normalized cruise length per stroke. It is a proxy for
+time. Low and mid are mean single-order displacement errors in µm for
+H1 at 10–20 and H2 at 80–120 mm/s. Total averages the root sum of squares
+of visible orders across 23 speeds and both signs. The grid pass recomputes
+this quantity at every integer speed from 10 through 150 mm/s. It counts
+cells worse by both 10% and 0.01 µm as a diagnostic, with the largest signed
+increase and its location. These thresholds have no validated print-quality
+interpretation. Grid errors use the hidden synthetic optimum only after
+decisions are final. A lower mean can hide local regressions.

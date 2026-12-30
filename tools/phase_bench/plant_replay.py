@@ -99,7 +99,8 @@ class Plant:
         return abs((error-target)*g) * 1000 / (math.tau*h*v/.8)**2
 
 
-def simulate(seed, policy="base"):
+def simulate(seed, policy="base", grid=None):
+    """Optionally fill an independent evaluation grid after all decisions."""
     plant = Plant(seed)
     with tempfile.TemporaryDirectory() as folder:
         name = harness.X
@@ -111,7 +112,11 @@ def simulate(seed, policy="base"):
         m = cal.motors[name]
         m.measurable = lambda h, v: h*v/.8 <= 1152.
         plan = [(v, 1.) for v in GRID]
-        if policy != "base":
+        budget = policy in ("budget5", "budget10", "budget20")
+        if policy == "beta6":
+            cal.robust = cal.robust_h2 = cal.robust_adaptive = cal.robust_end = True
+            cal.robust_results = {}
+        elif policy != "base" and not budget:
             from plant_policies import configure
             plan = configure(cal, m, plan, policy, plant)
         before = harness.state(pc)
@@ -132,22 +137,45 @@ def simulate(seed, policy="base"):
             pc.steppers[name].fingerprint(), m.period)
         if any(tabs.get(k, []) != rebuilt.get(k, []) for k in set(tabs) | set(rebuilt)):
             raise ValueError("REFIT mismatch")
-        if policy != "base":
+        attempted = 0
+        changes = sum(bool(r.get("robust")) for r in rows)
+        if budget:
+            from plant_budget import evaluate
+            tabs = dict(tabs)
+            attempted, changes = evaluate(cal, m, plant, tabs, rows, int(policy[6:])/100)
+        elif policy == "beta6":
+            attempted = int("probe_mrad" in cal.robust_results[name])
+        elif policy != "base":
             from plant_policies import postprocess
             from _pc import load
+            if policy.endswith("_h2"):
+                # Isolate application to H2. Acquisition still pays for each
+                # full stroke, just as in an all-orders calibration.
+                original, _ = harness.models.build_from_report(
+                    "table", [r for r in rows if not r.get("gap")], harness.HS,
+                    list(GRID), pc.steppers[name].fingerprint(), m.period)
+                for key in set(tabs) | set(original):
+                    if key[0] != 2:
+                        tabs[key] = original.get(key, [])
             postprocess(tabs, policy, rows)
             load("robust_candidates").limits(tabs, harness.HS)
+        def combined(v, s):
+            return math.sqrt(sum(plant.residual(tabs, h, v, s)**2
+                                 for h in harness.HS if m.measurable(h, v)))
+
+        if grid is not None:
+            for v in range(10, 151):
+                for s in (-1, 1):
+                    grid[v, s] = combined(v, s)
         scores = {}
         for key, h, speeds in (("low", 1, TEST[:5]), ("mid", 2, TEST[14:21])):
             errors = [plant.residual(tabs, h, v, s) for s in (-1, 1) for v in speeds]
             scores[key] = sum(errors)/len(errors)
             scores[key+"_peak"] = max(errors)
-        aggregate = [math.sqrt(sum(plant.residual(tabs, h, v, s)**2
-                                    for h in harness.HS if m.measurable(h, v)))
-                     for s in (-1, 1) for v in TEST]
+        aggregate = [combined(v, s) for s in (-1, 1) for v in TEST]
         return dict(seed=seed, kind=plant.kind, policy=policy, state="ok",
                     strokes=plant.count, cost=plant.cost, total=sum(aggregate)/len(aggregate),
-                    changes=sum(bool(r.get("robust")) for r in rows), **scores)
+                    changes=changes, attempted=attempted, **scores)
 
 
 def block(task):
@@ -168,7 +196,7 @@ def main():
     stop = args.start + args.count
     tasks = [(i, min(stop, i+16), args.policies.split(","))
              for i in range(args.start, stop, 16)]
-    fields = "seed kind policy state strokes cost total changes low low_peak mid mid_peak"
+    fields = "seed kind policy state strokes cost total changes attempted low low_peak mid mid_peak"
     with args.output.open("x") as f, multiprocessing.Pool(args.jobs) as pool:
         out = csv.DictWriter(f, fields.split())
         out.writeheader()

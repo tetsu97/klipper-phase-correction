@@ -7,8 +7,14 @@ import statistics
 def configure(cal, m, plan, policy, plant):
     if policy == "dense":
         return sorted(plan+[(90., 1.), (110., 1.)])
-    if policy == "risk":
+    if policy in ("risk", "risk_h2", "both_h2", "first_h2", "last_h2"):
         def gap(m, plan, rows):
+            if policy == "both_h2":
+                return [(90., 1.), (110., 1.)]
+            if policy == "first_h2":
+                return [(90., 1.)]
+            if policy == "last_h2":
+                return [(110., 1.)]
             v = h2_midpoint(rows)
             return [(v, 1.)] if v else []
         cal.gap_plan = gap

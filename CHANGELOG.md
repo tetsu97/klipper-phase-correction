@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.18.0-beta.6 (2026-12-28)
+## 0.18.0-beta.6 (2026-12-30)
 
 * [Review saved calibration points](docs/calibration.md#checking-a-calibration-point)
   with CHECK REPORT=. REFIT H1_OMIT= writes a separate comparison table.

@@ -1,0 +1,180 @@
+"""Offline-only synthetic motor through Calibration.measure_motors and REFIT.
+
+Noise and response magnitudes are approximate medians from one CoreXY
+machine. The complex optimum and disturbances are synthetic. No hardware
+or G-code is used. See README for the limits of this experiment.
+"""
+import argparse
+import cmath
+import csv
+import math
+import multiprocessing
+from pathlib import Path
+import random
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
+import test_merge_run as harness
+
+GRID = (10., 14.5, 20., 30., 40., 52., 64., 80., 100., 120., 150.)
+NOISE = (9.6, 11.9, 6.8, 15., 26., 26., 21., 29., 30., 21., 17.)
+GAIN = {1: (768, 1405, 2469, 10088, 58087, 24561, 45653, 34356, 19802, 52654, 121277),
+        2: (2995, 8754, 57199, 51025, 37338, 26051, 69474, 253738, 352837, 145467, 115470)}
+TEST = (10., 12., 14.5, 17., 20., 25., 30., 35., 40., 46., 52., 58.,
+        64., 72., 80., 85., 90., 95., 100., 110., 120., 135., 150.)
+KINDS = ("quiet", "noise", "phase", "gain", "resonance", "drift", "loss", "outlier")
+
+
+def interp(values, v):
+    for i, right in enumerate(GRID[1:], 1):
+        if v <= right:
+            w = (v - GRID[i-1]) / (right - GRID[i-1])
+            return values[i-1] * (1.-w) + values[i] * w
+    raise ValueError("speed outside synthetic grid")
+
+
+class Plant:
+    def __init__(self, seed):
+        self.seed = seed
+        self.kind = KINDS[seed % len(KINDS)]
+        rng = random.Random(seed)
+        self.noise = rng.uniform(.65, 1.4) * (2 if self.kind == "noise" else 1)
+        self.centre = rng.uniform(78, 115)
+        self.width = rng.uniform(4, 19)
+        self.peak = rng.uniform(.15, .95) if self.kind == "resonance" else .13
+        self.drift = rng.uniform(-.35, .35) if self.kind == "drift" else 0
+        self.angle = rng.uniform(-math.pi, math.pi)
+        self.loss = rng.randrange(3, 91)
+        self.turn = rng.uniform(-.65, .65) if self.kind == "phase" else .045
+        self.scale = rng.uniform(.5, 1.8) if self.kind == "gain" else 1.
+        self.count = 0
+        self.cost = 0.
+        self.streams = {}
+        self.cache = {}
+
+    def response(self, v, s, h):
+        key = v, s, h
+        if key not in self.cache:
+            gain = interp(GAIN.get(h, GAIN[2]), v) * self.scale
+            a = (v-self.centre)/self.width
+            peak = self.peak / (1 + a*a) if h == 2 else 0.
+            size = {1: .0108, 2: .016, 4: .006, 8: .002}[h]
+            phase = self.angle + .15*s + h*.002*v + peak
+            if h == 1:
+                phase += self.turn * math.exp(-v/21.)
+            if h > 2:
+                phase += .016*v
+            target = cmath.rect(size * (1.-.4*peak), phase)
+            g = cmath.rect(gain * (1.+peak), .5*math.atan(a) + .1*s)
+            self.cache[key] = target, g
+        return self.cache[key]
+
+    def stroke(self, m, v, s, length, cs, active, kind=None):
+        self.count += 1
+        self.cost += 1.1 + float(length)
+        if self.kind == "loss" and self.count == self.loss:
+            raise harness.Err("synthetic capture lost")
+        # Independent streams keep measurements at other speeds matched
+        # when a policy spends extra strokes on a retry.
+        key = v, s, kind
+        if key not in self.streams:
+            self.streams[key] = random.Random("%d/%g/%d/%s" % (self.seed, v, s, kind))
+        rng = self.streams[key]
+        noise = self.noise * interp(NOISE, v)/math.sqrt(length)
+        z = {}
+        for h in active:
+            c, g = self.response(v, s, h)
+            c *= cmath.exp(1j*self.drift*min(1., self.count/150.))
+            if self.kind == "outlier" and h in (1, 2) and v in (52., 100.) and kind == "probe":
+                c *= cmath.exp(.36j)
+            n = complex(rng.gauss(0, 1), rng.gauss(0, 1))*noise/math.sqrt(2.)
+            z[h] = (cs.get(h, 0j)-c)*g + n
+        return z, noise
+
+    def residual(self, tabs, h, v, sign):
+        c, g = self.response(v, sign, h)
+        error = harness.models.lookup(tabs.get((h, int(sign > 0))), v)
+        target = c * cmath.exp(1j*self.drift)
+        return abs((error-target)*g) * 1000 / (math.tau*h*v/.8)**2
+
+
+def simulate(seed, policy="base"):
+    plant = Plant(seed)
+    with tempfile.TemporaryDirectory() as folder:
+        name = harness.X
+        pc = harness.Pc(folder, [name])
+        cal = harness.make(folder, "synthetic", pc, (name,))
+        cal.gaps = False
+        cal.run_at = plant.stroke
+        cal.plan = lambda m, v, cruise_s=None: (cruise_s or 1., None)
+        m = cal.motors[name]
+        m.measurable = lambda h, v: h*v/.8 <= 1152.
+        plan = [(v, 1.) for v in GRID]
+        if policy != "base":
+            from plant_policies import configure
+            plan = configure(cal, m, plan, policy, plant)
+        before = harness.state(pc)
+        try:
+            results, kept = cal.measure_motors({name: plan})
+        except harness.Err as exc:
+            if "synthetic capture lost" not in str(exc) or before != harness.state(pc):
+                raise
+            return dict(seed=seed, kind=plant.kind, policy=policy, state="rollback",
+                        strokes=plant.count, cost=plant.cost)
+        if kept:
+            return dict(seed=seed, kind=plant.kind, policy=policy, state="kept",
+                        strokes=plant.count, cost=plant.cost)
+        item = results[name]
+        rows, tabs = item["report"], item["tables"]
+        rebuilt, _ = harness.models.build_from_report(
+            "table", rows, harness.HS, sorted({x["speed"] for x in rows}),
+            pc.steppers[name].fingerprint(), m.period)
+        if any(tabs.get(k, []) != rebuilt.get(k, []) for k in set(tabs) | set(rebuilt)):
+            raise ValueError("REFIT mismatch")
+        if policy != "base":
+            from plant_policies import postprocess
+            from _pc import load
+            postprocess(tabs, policy)
+            load("robust_candidates").limits(tabs, harness.HS)
+        scores = {}
+        for key, h, speeds in (("low", 1, TEST[:5]), ("mid", 2, TEST[14:21])):
+            errors = [plant.residual(tabs, h, v, s) for s in (-1, 1) for v in speeds]
+            scores[key] = sum(errors)/len(errors)
+            scores[key+"_peak"] = max(errors)
+        aggregate = [math.sqrt(sum(plant.residual(tabs, h, v, s)**2
+                                    for h in harness.HS if m.measurable(h, v)))
+                     for s in (-1, 1) for v in TEST]
+        return dict(seed=seed, kind=plant.kind, policy=policy, state="ok",
+                    strokes=plant.count, cost=plant.cost, total=sum(aggregate)/len(aggregate),
+                    changes=sum(bool(r.get("robust")) for r in rows), **scores)
+
+
+def block(task):
+    start, stop, policies = task
+    return [simulate(i, p) for i in range(start, stop) for p in policies]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--count", type=int, default=128)
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--policies", default="base")
+    args = parser.parse_args()
+    if args.count < 1 or args.jobs < 1:
+        parser.error("count and jobs must be positive")
+    stop = args.start + args.count
+    tasks = [(i, min(stop, i+16), args.policies.split(","))
+             for i in range(args.start, stop, 16)]
+    fields = "seed kind policy state strokes cost total changes low low_peak mid mid_peak"
+    with args.output.open("x") as f, multiprocessing.Pool(args.jobs) as pool:
+        out = csv.DictWriter(f, fields.split())
+        out.writeheader()
+        for rows in pool.imap(block, tasks):
+            out.writerows(rows)
+
+
+if __name__ == "__main__":
+    main()

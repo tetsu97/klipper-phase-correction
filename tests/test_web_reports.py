@@ -72,6 +72,11 @@ const st = {speeds, accel_chip:"chip", period_mm:.8, members:["x"], fingerprint:
   tables:{"1-pos":[[280,.01,0]]}, report:speeds.map(speed => ({speed, dir:1, ok:true, h:1, c:[.01,0]}))};
 st.report.push({speed:120, dir:-1, ok:false, h:4, why:"<skipped>"});
 const summary = calibrationQuality(data, "x", st, [1,4]);
+const icm = {...data, accel_rates:{chip:15816}, accel_limits_hz:{chip:3979}};
+const icmRow = {...st, speeds:[80,400], report:[{speed:80, dir:1, ok:true, h:8}]};
+assert.match(calibrationQuality(icm, "x", icmRow, [8]), /3979 Hz/);
+assert.match(calibrationQuality(icm, "x", icmRow, [8]), /397.9 mm.s/);
+assert.doesNotMatch(calibrationQuality({...icm,accel_limits_hz:{}}, "x", icmRow, [8]), /3979 Hz/);
 assert.match(summary,/Stable endpoint/);
 const tail = { ...st, report:[...st.report, {h:2,dir:1,speed:80,ok:true},
   {h:2,dir:1,speed:100,ok:true}, {h:2,dir:1,speed:120,ok:false,why:"inconsistent probes"}] };

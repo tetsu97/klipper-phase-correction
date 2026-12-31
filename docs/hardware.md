@@ -286,7 +286,7 @@ and rotation_distance); otherwise they are calibrated one by one.
 ## Accelerometers
 
 Any Klipper accelerometer with an internal client should work. The usable
-band is 3/8 of the measured sample rate. Harmonics above it are not
+band is normally 3/8 of the measured sample rate. Harmonics above it are not
 measured, and their table tapers to zero. With an ADXL345 and a 0.8 mm
 electrical period, H8 is measurable up to 100 mm/s and H4 up to 220 mm/s,
 so those cells stay empty in the reports.
@@ -297,6 +297,7 @@ so those cells stay empty in the reports.
 | MPU-9250 / MPU-6050 / ICM-20948 | ~4000 Hz | ~1500 Hz | expected to work, untested |
 | LIS2DW | 1600 Hz | 600 Hz | expected to work, untested; fewer high-speed harmonics |
 | LIS3DH | 1344 Hz | ~500 Hz | expected to work, untested; fewer high-speed harmonics |
+| ICM-42686-P with Kalico icm426xx | 8000 or 16000 Hz | up to 3000 or 3979 Hz | experimental, synthetic tests only |
 | Beacon (accelerometer revision) | per chip | 3/8 of rate | expected to work, untested |
 
 How the chip is chosen (the console prints the result):
@@ -311,9 +312,22 @@ How the chip is chosen (the console prints the result):
    a motor that moves only along that axis, or `accel_chips` (Kalico). A
    CoreXY motor moves both axes: with separate `accel_chip_x` /
    `accel_chip_y` it takes the X one;
-4. otherwise the first accelerometer found, in alphabetical order of the
-   section names (not the order in the config): set `accel_chip_x` or the
-   panel's *Accelerometer* on a printer with several.
+4. otherwise use alphabetical order of section names, placing experimental
+   icm426xx sections last. Select the intended sensor explicitly on a printer
+   with several accelerometers.
+
+The experimental [Kalico icm426xx driver](https://github.com/Scleroma/kalico/blob/icm426xx/klippy/extras/icm426xx.py)
+must already be installed and working. The plugin does not install firmware.
+Use the full config section name, for example `ACCEL_CHIP="icm426xx head"`.
+The measurement ceiling is the lower of 3/8 of the measured rate and
+3979 Hz, the anti-alias filter setting in the reviewed driver. This is
+a ceiling, not a verified flat response. With a 0.8 mm electrical period
+H8 at 400 mm/s is 4000 Hz, beyond that ceiling. Check the console and
+firmware log for lost samples. The plugin rejects reported rate and
+overflow warnings, invalid samples and discontinuities. The 160 MiB
+RAW buffer holds about 331 seconds of samples at 15816 Hz. Start with
+short VERIFY runs and check the report for truncation. No motion or
+step-compression limits are relaxed by the sensor choice.
 
 The web panel shows which chip each motor uses and why (Profile card,
 Settings, status `checks.accel`), and the Calibrate / Verify / Live dialogs

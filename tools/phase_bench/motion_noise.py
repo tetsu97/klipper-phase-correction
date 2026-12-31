@@ -53,7 +53,7 @@ def audit(root, *, paired=False):
             sig -= sig.mean()
             angle = a['theta'][sel]
             f = v / p
-            band = .375*fs
+            band = rl.sensor_limit(c, fs)
             window = fs / len(sel)
 
             def read(q):

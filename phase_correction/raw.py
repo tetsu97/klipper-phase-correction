@@ -8,7 +8,7 @@
 #   index        JSON (utf-8 bytes as uint8): {"format": 1, "type",
 #                "session", "meta", "truncated", "cruises": [...]}; each
 #                cruise: stepper, speed (motor mm/s), dir (+1/-1), u
-#                (toolhead xyz per motor mm), period_mm, chip, fs and the
+#                (toolhead xyz per motor mm), period_mm, chip, fs, optional limit_hz and the
 #                caller's tag (calibration: probe corrections; verify: arm,
 #                repeat; live: state, stroke)
 #   t<i>         float64 sample times [s, print time]

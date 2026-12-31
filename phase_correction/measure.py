@@ -22,7 +22,7 @@ from . import accel, corexz, delta, groups, idex, models, signal_analysis
 from .actuators import has_field
 from .plots import plot
 from .raw import RawStore
-from .speeds import FMAX_FRACTION, MAX_SPEEDS, default_speeds
+from .speeds import FMAX_FRACTION, MAX_SPEEDS, default_speeds, sensor_limit
 
 # Keep existing imports from measure working for plugins and replay tools.
 NOISE_ORDERS = signal_analysis.NOISE_ORDERS
@@ -42,7 +42,7 @@ displacement_um = signal_analysis.displacement_um
 axes_lockin = signal_analysis.axes_lockin
 axes_verdict = signal_analysis.axes_verdict
 
-FMAX_DEFAULT = 1200.0
+FMAX_DEFAULT = FMAX_FRACTION * 3200.
 CRUISE_S = 1.0         # s of cruise wanted
 MIN_PERIODS = 30       # electrical periods of cruise wanted
 CROSS_PERIODS = 1.25   # move after a table write (the driver reseeds at 0)
@@ -159,9 +159,15 @@ def past_positions(stepper, t, v, convention):
 
 
 class CaptureData:
-    def __init__(self, t, acc, theta, pos):
+    def __init__(self, t, acc, theta, pos, chip_name=None):
         self.t, self.acc, self.theta, self.pos = t, acc, theta, pos
-        self.fs = 1.0 / np.median(np.diff(t))
+        if (chip_name or "").split()[:1] == ["icm426xx"]:
+            # At 15816 Hz, rounded microsecond timestamps have a median
+            # period of 63 us. Use the span after checking for gaps.
+            self.fs = float((len(t)-1) / (t[-1]-t[0]))
+            self.limit_hz = sensor_limit(self.fs, chip_name)
+        else:
+            self.fs = 1.0 / np.median(np.diff(t))
 
     def velocity(self, half_window):
         """Motor speed from the step position, +-half_window seconds."""
@@ -338,7 +344,7 @@ class Motor:
                 "center": [round(float(x), 2) for x in c]}
 
     def fmax(self):
-        return FMAX_FRACTION * self.fs if self.fs else FMAX_DEFAULT
+        return sensor_limit(self.fs, self.chip_name) if self.fs else FMAX_DEFAULT
 
     def measurable(self, h, v):
         return h * v / self.period <= self.fmax()
@@ -533,7 +539,7 @@ class Runner:
             u, setup, isolated = self._vector(n, g)
             chip_name, source = self._accel_chip(n, accel.motor_axis(u))
             if accel.ambiguous(source):
-                self.info("%s: accelerometer %s chosen alphabetically "
+                self.info("%s: accelerometer %s selected automatically "
                           "(%s) - set accel_chip_%s (panel: Settings) if "
                           "that is not the one on the toolhead" % (
                               n, chip_name, source, n.replace(" ", "_")))
@@ -607,7 +613,33 @@ class Runner:
             m.fs = self.accel_rates[m.chip_name]
         for name, fs in sorted(self.accel_rates.items()):
             self.info("accelerometer [%s]: %.0f samples/s, harmonics up to "
-                      "%.0f Hz are measured" % (name, fs, FMAX_FRACTION * fs))
+                      "%.0f Hz are measured" % (name, fs, sensor_limit(fs, name)))
+
+    def _check_icm_samples(self, m, t):
+        # The Kalico icm426xx driver reports these conditions as warnings.
+        # Never fit a correction to a capture the driver rejected.
+        chip = getattr(m, "chip", None)
+        flags = getattr(chip, "warned", ()) or ()
+        if "overflow" in flags or "rate" in flags:
+            raise self.gcmd.error(
+                "accelerometer [%s] reported FIFO overflow or invalid "
+                "sample rate - check the sensor log" % m.chip_name)
+        if getattr(chip, "last_error_count", 0):
+            raise self.gcmd.error(
+                "accelerometer [%s] reported invalid samples" % m.chip_name)
+        if len(t) < 2:
+            return  # the caller checks the minimum number of samples
+        dt = np.diff(t)
+        med = np.median(dt)
+        if med <= 0 or dt.min() < .5*med or dt.max() > 1.5*med:
+            raise self.gcmd.error(
+                "accelerometer [%s] missing or irregular samples" % m.chip_name)
+        rate = getattr(chip, "data_rate", None)
+        fs = (len(t)-1) / (t[-1]-t[0])
+        if rate and abs(fs-rate) > .05*rate:
+            raise self.gcmd.error(
+                "accelerometer [%s] measured %.0f Hz, expected %.0f Hz"
+                % (m.chip_name, fs, rate))
 
     def _sensor_rows(self, m, samples):
         # Check before looking up MCU positions or fitting a correction.
@@ -624,7 +656,9 @@ class Runner:
                 rows = np.array([(s[0], s[1], s[2], s[3]) for s in samples],
                                 dtype=float)
             if rows.ndim == 2 and np.isfinite(rows).all():
-                if np.any(rows[1:, 0] < rows[:-1, 0]):
+                if m.chip_name.split()[:1] == ["icm426xx"]:
+                    self._check_icm_samples(m, rows[:, 0])
+                elif np.any(rows[1:, 0] < rows[:-1, 0]):
                     return rows[np.argsort(rows[:, 0], kind="stable")]
                 return rows
         except (IndexError, KeyError, TypeError, ValueError, OverflowError):
@@ -1221,7 +1255,7 @@ class Runner:
             m.st.phases()
         pos = (mcu - mcu[0]) * stepper.get_step_dist()
         acc = signal_analysis.project_xyz(arr[:, 1:4], m.u) / m.un
-        cap = CaptureData(t, acc, theta, pos)
+        cap = CaptureData(t, acc, theta, pos, m.chip_name)
         cap.xyz = arr[:, 1:4]
         cap.cs = cs
         cap.tx_bytes = (tx1 - tx0) if tx0 is not None and tx1 is not None \
@@ -1232,7 +1266,9 @@ class Runner:
                           "speed": v, "dir": sgn,
                           "u": [float(x) for x in m.u],
                           "period_mm": m.period, "chip": m.chip_name,
-                          "fs": cap.fs, "tag": tag or {}},
+                          "fs": cap.fs, "tag": tag or {},
+                          **({"limit_hz": cap.limit_hz}
+                             if hasattr(cap, "limit_hz") else {})},
                          t, cap.xyz, theta, pos)
         return cap
 
@@ -1550,6 +1586,11 @@ class Runner:
         data.setdefault("meta", self.pc.meta())
         data.setdefault("accel_rates", {k: round(v, 1) for k, v in
                                         self.accel_rates.items()})
+        limits = {k: round(sensor_limit(v, k), 1)
+                  for k, v in self.accel_rates.items()
+                  if sensor_limit(v, k) < FMAX_FRACTION * v}
+        if limits:
+            data["accel_limits_hz"] = limits
         data.setdefault("axes_check", self.axes_report())
         if getattr(self, "batch_history", False):
             data["history_counts"] = self.history_counts

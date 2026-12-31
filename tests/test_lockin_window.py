@@ -160,6 +160,67 @@ class AccelIntegrity(unittest.TestCase):
             self.r.cruise(self.m, 60., 1, 10.)
         self.assertEqual(self.events, [1500., "end", 2000., "unpoll"])
 
+    def test_icm_rate_and_spectral_cutoff(self):
+        verify, quality = load("verify", "quality")
+        for nominal, measured, limit in [(8000, 7908, 2965.5), (16000, 15816, 3979.)]:
+            self.m.chip_name = "icm426xx head"
+            self.m.chip.data_rate = nominal
+            ideal = np.arange(measured) / measured
+            t = np.round(ideal, 6)
+            a = 40*np.sin(2*np.pi*2800*ideal)
+            self.rows = list(zip(t, a, a, a))
+            fs = self.r._sample_rate(self.m)
+            self.assertAlmostEqual(fs, measured, places=1)
+            cap = measure.CaptureData(t, a, t, t, self.m.chip_name)
+            self.assertAlmostEqual(cap.limit_hz, limit, places=1)
+            f, disp = verify.Verification.disp_spectrum(cap, np.arange(len(t)))
+            self.assertLessEqual(max(f), limit+.02)
+            self.assertAlmostEqual(f[disp.argmax()], 2800., places=1)
+            self.m.fs = fs
+            self.assertEqual(measure.Motor.fmax(self.m), cap.limit_hz)
+            row = dict(h=8, dir=1, speed=200, ok=True)
+            cov = quality.coverage([row], [200, 400], .8, fs, self.m.chip_name)
+            self.assertEqual(cov[0]["status"], "sensor_limit")
+
+    def test_icm_cruise_records_actual_rate_and_limit(self):
+        raw = load("raw")
+        m = self.m
+        m.name, m.chip_name, m.period = "x", "icm426xx lab", .8
+        m.chip.data_rate = 16000
+        m.u = [1., 0., 0.]
+        stepper = Stub(get_step_dist=lambda: .003125,
+                       get_past_mcu_position=lambda t: round(t*280/.003125))
+        m.st = Stub(stepper=stepper, reference=lambda: (0, 0.),
+                    dir_sign=lambda: 1, phases=lambda: 256)
+        self.r.raw = raw.RawStore()
+        t = np.arange(7908)/15816.
+        self.rows = list(zip(np.round(t, 6), 100*np.cos(2*np.pi*2800*t), t, t))
+        cap = self.r.cruise(m, 280., 1, 140.)
+        saved, = self.r.raw.cruises
+        self.assertAlmostEqual(saved["fs"], 15816., places=1)
+        self.assertEqual(saved["limit_hz"], 3979.)
+        self.assertAlmostEqual(cap.fs, m.fs)
+        self.assertEqual(len(cap.t), 7908)
+        self.assertEqual(self.events[-1], "unpoll")
+
+    def test_icm_rejects_bad_capture(self):
+        self.m.chip_name = "icm426xx"
+        self.m.chip.data_rate = 16000
+        good = [(round(i/15816., 6), 0., 1., 2.) for i in range(500)]
+        for self.rows in (self.rows, good[:5]+good[6:], good[:6]+good[5:],
+                          good[::-1]):
+            with self.assertRaisesRegex(RuntimeError, "icm426xx"):
+                self.r._sample_rate(self.m)
+        self.rows = good
+        for flag in ("rate", "overflow"):
+            self.m.chip.warned = {flag}
+            with self.assertRaisesRegex(RuntimeError, "FIFO"):
+                self.r.cruise(self.m, 60., 1, 10.)
+        self.m.chip.warned = set()
+        self.m.chip.last_error_count = 1
+        with self.assertRaisesRegex(RuntimeError, "invalid samples"):
+            self.r._sample_rate(self.m)
+
     def test_bad_sensor_readings(self):
         for row in ((float("nan"), 1., 2., 3.), (0., 1., float("inf"), 3.),
                     (0., 1.), (0., None, 2., 3.)):

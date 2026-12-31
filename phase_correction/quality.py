@@ -103,9 +103,9 @@ def cutoff_signal(row, previous, period):
                 expected_um=abs(gain * c) * scale)
 
 
-def coverage(rows, speeds=(), period=None, sample_rate=None):
+def coverage(rows, speeds=(), period=None, sample_rate=None, chip_name=None):
     """Accepted range and measured failures beyond it, by order and direction."""
-    from .speeds import FMAX_FRACTION
+    from .speeds import sensor_limit
     plan = sorted(set(speeds))
     tracks = {}
     for row in rows:
@@ -122,7 +122,7 @@ def coverage(rows, speeds=(), period=None, sample_rate=None):
         retry = sorted(x["speed"] for x in track if x["speed"] > last
                        and str(x.get("why")).startswith("inconsistent probes"))
         by_speed = {x["speed"]: x for x in track}
-        limit = (sample_rate * FMAX_FRACTION * period / h
+        limit = (sensor_limit(sample_rate, chip_name) * period / h
                  if sample_rate and period and sample_rate > 0 else None)
         missing = [v for v in plan if v not in by_speed
                    and (not limit or v <= limit)]
@@ -193,7 +193,8 @@ def review(report, names):
         lines.extend(flags)
         rate = (report.get("accel_rates") or {}).get(st.get("accel_chip"))
         lines.extend(ranges(name, coverage(st["report"], st["speeds"],
-                                           st.get("period_mm"), rate)))
+                                           st.get("period_mm"), rate,
+                                           st.get("accel_chip"))))
     if not lines:
         raise ValueError("no selected motor in the report")
     return "\n".join(lines)

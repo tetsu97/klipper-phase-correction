@@ -349,7 +349,8 @@ class Verification(Runner):
         w = np.hanning(n)
         A = np.fft.rfft(a * w) / (np.sum(w) / 2)
         f = np.fft.rfftfreq(n, 1.0 / cap.fs)
-        sel = (f >= SPEC_EDGES[0]) & (f <= cap.fs * FMAX_FRACTION)
+        limit = getattr(cap, "limit_hz", cap.fs * FMAX_FRACTION)
+        sel = (f >= SPEC_EDGES[0]) & (f <= limit)
         f = f[sel]
         return f, np.abs(A[sel]) / (2 * np.pi * f) ** 2 * 1000.0
 

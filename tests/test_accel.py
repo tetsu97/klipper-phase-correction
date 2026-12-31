@@ -67,6 +67,15 @@ class Pick(unittest.TestCase):
                       ("lis2dw", True), ("stepper_x", False), ("", False)):
             self.assertEqual(accel.is_chip(n), ok, n)
 
+    def test_icm_selection(self):
+        for name in ("icm426xx", "icm426xx head"):
+            self.assertTrue(accel.is_chip(name))
+            old = "lis2dw head"
+            self.assertEqual(accel.pick("x", "x", [], [], [name, old])[0], old)
+            self.assertEqual(accel.pick("x", "x", [], [], [name])[0], name)
+            self.assertEqual(accel.pick("x", "x", [(name, "cfg")], [], [old])[0], name)
+        self.assertFalse(accel.is_chip("icm426xx head extra"))
+
     def test_motor_axis(self):
         self.assertEqual(accel.motor_axis([0.7071, 0.7071, 0]), "xy")
         self.assertEqual(accel.motor_axis([0, 1, 0]), "y")

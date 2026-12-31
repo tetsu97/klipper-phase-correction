@@ -51,6 +51,11 @@ def cruise_part(t, pos, v, period):
     return ok[k: len(ok) - k], fs
 
 
+def sensor_limit(c, fs):
+    """Respect the acquisition limit even in a standalone RAW replay."""
+    return min(FMAX_FRACTION * fs, c.get("limit_hz", math.inf))
+
+
 def disp_um(z, h, v, period):
     return 1000.0 * abs(z) / (2 * math.pi * h * v / period) ** 2
 
@@ -99,7 +104,7 @@ def analyse(c, d, harmonics, *, plugin_lockin=False):
     side = np.array([-e[1], e[0], 0.0]) / math.hypot(e[0], e[1])
     dirs = {"along": acc @ e, "across": acc @ side,
             "z": acc @ np.cross(e, side)}
-    fmax = FMAX_FRACTION * fs
+    fmax = sensor_limit(c, fs)
     hs = [h for h in harmonics if h * v / period <= fmax]
     out = {"fs": fs, "samples": len(idx)}
     for name, a in dirs.items():

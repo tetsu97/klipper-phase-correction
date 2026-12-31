@@ -31,9 +31,10 @@ def analyze(runner, meta, arrays, samples, store, worker=None):
     converted = time.perf_counter()
     u = np.asarray(meta['u'])
     acc = measure.signal_analysis.project_xyz(rows[:, 1:], u)/np.linalg.norm(u)
-    cap = measure.CaptureData(rows[:, 0], acc, arrays['theta'], arrays['pos'].astype(float))
+    cap = measure.CaptureData(rows[:, 0], acc, arrays['theta'], arrays['pos'].astype(float),
+                              m.chip_name)
     cap.xyz = rows[:, 1:]
-    m.fmax = lambda: cap.fs * measure.FMAX_FRACTION
+    m.fmax = lambda: measure.sensor_limit(cap.fs, m.chip_name)
     hs = [h for h in (1, 2, 4, 8) if h*v/period <= m.fmax()]
     if store:
         store.add(meta, cap.t, cap.xyz, cap.theta, cap.pos)

@@ -1884,7 +1884,9 @@ function calibrationQuality(data, n, st, hs) {
     !(st.gap_points || []).includes(v))).sort((a,b) => a-b);
   if (!plan.length || !st.report?.length) return "";
   const sample = data.accel_rates?.[st.accel_chip];
-  const band = Number.isFinite(sample) && sample > 0 && st.period_mm > 0 ? sample * .375 : null;
+  const limit = data.accel_limits_hz?.[st.accel_chip];
+  const band = Number.isFinite(sample) && sample > 0 && st.period_mm > 0
+    ? Math.min(sample * .375, Number.isFinite(limit) && limit > 0 ? limit : Infinity) : null;
   const fresh = st.members?.length === 1 && st.members[0] === n && st.fingerprint &&
     !st.split && !st.kept && !st.merged && !st.joint && !data.warm && !data.joint &&
     data.axes === "along" && data.model === "table" &&
@@ -2905,7 +2907,7 @@ function runSummary(r, data) {
 // numbers removed, then the same cleaning as the reports
 const LOG_URL = "/server/files/logs/klippy.log";
 const LOG_MAX = 4e6, LOG_SESSIONS = 3;
-const LOG_KEEP = /^(printer|stepper_\w+|tmc\d+ \S+|phase_correction|autotune_tmc \S+|resonance_tester|input_shaper|adxl345( \S+)?|lis2dw( \S+)?|lis3dh( \S+)?|mpu9250( \S+)?|icm20948( \S+)?|beacon|cartographer|mcu( \S+)?)$/i;
+const LOG_KEEP = /^(printer|stepper_\w+|tmc\d+ \S+|phase_correction|autotune_tmc \S+|resonance_tester|input_shaper|adxl345( \S+)?|lis2dw( \S+)?|lis3dh( \S+)?|mpu9250( \S+)?|icm20948( \S+)?|icm426xx( \S+)?|beacon|cartographer|mcu( \S+)?)$/i;
 function reduceConfig(block) {
   const out = [], dropped = new Map();
   let keep = false;

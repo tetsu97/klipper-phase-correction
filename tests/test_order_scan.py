@@ -35,6 +35,15 @@ class Orders(unittest.TestCase):
         self.assertIn("H1", r)
         self.assertLessEqual(f[-1], 300.001)
 
+    def test_raw_cap(self):
+        c, data = self.sample()
+        c["limit_hz"] = 180.
+        r, f, _, _ = scan.features(c, data)
+        self.assertLessEqual(f[-1], 180.)
+        self.assertNotIn("band_rms", r)
+        self.assertNotIn("H2", r)
+        self.assertIn("H1.5", r)
+
     def test_dropout(self):
         c, data = self.sample()
         data["t"][1200:] += .005

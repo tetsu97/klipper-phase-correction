@@ -24,6 +24,16 @@ FMAX_FRACTION = 0.375  # usable accelerometer band (1200 Hz @ 3200 Hz ODR)
 MAX_SPEEDS = 31        # profiles.NSPD - 1: a slot is kept for the taper point
 
 
+def sensor_limit(fs, chip_name=None):
+    """Hz. The experimental Kalico icm426xx sets its AAF to 3979 Hz.
+    Apply both limits. Filter cutoff alone does not establish accuracy.
+    """
+    limit = FMAX_FRACTION * fs
+    if (chip_name or "").split()[:1] == ["icm426xx"]:
+        return min(limit, 3979.)
+    return limit
+
+
 def default_speeds(period_mm, fe):
     """Motor speeds (mm/s) of the default electrical frequencies."""
     return [round(f * period_mm, 1) for f in fe]

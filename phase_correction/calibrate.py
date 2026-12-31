@@ -1530,7 +1530,7 @@ class Calibration(Runner):
                 st["quality"] = quality.assess(st["report"], st["speeds"])
                 st["coverage"] = quality.coverage(
                     st["report"], st["speeds"], m.period,
-                    getattr(self, "accel_rates", {}).get(m.chip_name))
+                    getattr(self, "accel_rates", {}).get(m.chip_name), m.chip_name)
                 for msg in quality.ranges(n, st["coverage"], brief=True):
                     self.info(msg)
                 for msg in quality.notices(n, st["quality"]):

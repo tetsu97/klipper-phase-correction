@@ -16,7 +16,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
 ACCEL_OBJECTS = ("adxl345", "lis2dw", "lis3dh", "mpu9250", "icm20948",
-                 "beacon")
+                 "beacon", "icm426xx")
 
 
 def is_chip(name):
@@ -72,7 +72,9 @@ def pick(name, axis, choices, rt_names, present):
         others = [c for c in rt_candidates(rt_names, axis) if c != chip]
         return chip, AUTO[0] + (", also possible: %s" % ", ".join(others)
                                 if others else "")
-    for chip in present:
+    # Do not silently switch a working installation to an experimental
+    # device when a second accelerometer appears in the config.
+    for chip in sorted(present, key=lambda x: x.split()[0] == "icm426xx"):
         others = [c for c in present if c != chip]
         return chip, AUTO[1] + (", also present: %s" % ", ".join(others)
                                 if others else "")

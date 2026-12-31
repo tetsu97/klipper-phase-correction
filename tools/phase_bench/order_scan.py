@@ -12,7 +12,7 @@ import raw_lockin as raw
 ORDERS = (.25, .5, .75, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 5.5, 6, 7.5, 8)
 
 
-def spectrum(t, a):
+def spectrum(t, a, limit_hz=np.inf):
     """Hann one-sided acceleration PSD on a uniform clock. Exclude dropouts."""
     dt = np.diff(t)
     if (len(t) < 40 or not np.isfinite(t).all() or not np.isfinite(a).all()
@@ -25,7 +25,7 @@ def spectrum(t, a):
     size = 1 << (4*n-1).bit_length()
     f = np.fft.rfftfreq(size, 1/fs)
     power = abs(np.fft.rfft(w*(x-x.mean()), size))**2 * 2/(fs * (w @ w))
-    stop = np.searchsorted(f, fs * raw.FMAX_FRACTION, side="right")
+    stop = np.searchsorted(f, min(fs * raw.FMAX_FRACTION, limit_hz), side="right")
     power[0] *= .5
     return f[:stop], power[:stop], fs/n
 
@@ -51,7 +51,9 @@ def features(c, data, step=None):
     if not np.linalg.norm(u):
         raise ValueError("missing direction")
     a = data["acc"][idx].astype(float) @ (u/np.linalg.norm(u))
-    f, p, resolution = spectrum(t[idx], a)
+    f, p, resolution = spectrum(t[idx], a, c.get("limit_hz", np.inf))
+    if len(f) < 2:
+        raise ValueError("invalid frequency limit")
     fe = v/period
     th = data["theta"][idx]
     if not np.isfinite(th).all():

@@ -61,3 +61,22 @@ class Orders(unittest.TestCase):
         data["theta"][800] = np.nan
         with self.assertRaises(ValueError):
             scan.features(c, data)
+
+    def test_passive_orders_follow_measured_band(self):
+        for fs in (8000, 15816, 32000):
+            c, data = self.sample(v=240, fs=fs)
+            c["limit_hz"] = min(3979., fs*.375)
+            th = data["theta"]
+            data["acc"][:, 0] = 15*np.cos(th*10) + 32*np.sin(th*12)
+            r, _, _, _ = scan.features(c, data)
+            if fs == 8000:
+                self.assertNotIn("H12", r)
+            else:
+                self.assertAlmostEqual(r["H10"], 15, places=3)
+                self.assertAlmostEqual(r["H12"], 32, places=3)
+        c, data = self.sample(v=400, fs=15816)
+        c["limit_hz"] = 3979
+        r, _, _, _ = scan.features(c, data)
+        self.assertIn("H6", r)
+        for key in ("H8", "H10", "H12"):
+            self.assertNotIn(key, r)

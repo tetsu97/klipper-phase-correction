@@ -9,7 +9,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import raw_lockin as raw
 
-ORDERS = (.25, .5, .75, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 5.5, 6, 7.5, 8)
+ORDERS = (.25, .5, .75, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 5.5, 6, 7.5, 8, 10, 12)
 
 
 def spectrum(t, a, limit_hz=np.inf):

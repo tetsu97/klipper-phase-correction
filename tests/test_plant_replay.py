@@ -208,3 +208,35 @@ class FlankCheck(unittest.TestCase):
         for bad in (None, {}, {2: -.01}, {2: math.nan}, {1: .01}):
             trial["noise_h"] = bad
             self.assertFalse(flank_ok(pair, 2, "bounded"))
+
+
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "needs NumPy")
+class Coupling(unittest.TestCase):
+    def test_only_applied_terms_mix(self):
+        for s in (-1, 1):
+            p = plant.CoupledPlant(0)
+            q = plant.AsymmetricPlant(0)
+            for cs in ({}, {4: .007j}):
+                a, _ = p.stroke(None, 40, s, 1., cs, (1, 2, 4, 8))
+                b, _ = q.stroke(None, 40, s, 1., cs, (1, 2, 4, 8))
+                self.assertEqual(a[1], b[1])
+                self.assertEqual(a[4], b[4])
+                if cs:
+                    self.assertNotEqual(a[2], b[2])
+                    self.assertNotEqual(a[8], b[8])
+                else:
+                    self.assertEqual(a, b)
+
+    def test_passive_order_only_on_corrected_side(self):
+        p = plant.CoupledPlant(0)
+        tabs = {(4, 1): [(30., .006, .6), (50., .006, .6)]}
+        for h in (2, 5, 6):
+            self.assertNotEqual(p.residual(tabs, h, 40., 1), p.residual({}, h, 40., 1))
+            self.assertEqual(p.residual(tabs, h, 40., -1), p.residual({}, h, 40., -1))
+        self.assertEqual(p.residual(tabs, 1, 40., 1), p.residual({}, 1, 40., 1))
+
+    def test_coupled_repeat_and_loss(self):
+        import plant_grid
+        self.assertEqual(plant_grid.pair((0, "base", "coupled"))[7:10], (0, 0, 0))
+        self.assertEqual(plant.simulate(6, "guard_bounded", plant_name="coupled")["state"],
+                         "rollback")

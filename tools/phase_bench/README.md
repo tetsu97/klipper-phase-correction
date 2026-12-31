@@ -403,3 +403,18 @@ This is a screening statistic, not a significance test. Check for lines
 moving with speed, compare matching motor, direction, session, speed and
 repeat, and keep probes separate from verification. Do not equate
 acceleration with sound pressure or use these values as calibration input.
+
+### Cross-order stress test
+
+Use `--plant coupled` with `plant_replay.py` and rescore its CSV using
+`plant_grid.py --changed-only --subdivisions 4`. This model starts with
+the asymmetric H2 resonance. It adds fixed complex fractions of applied
+corrections to other measured orders in the same direction. Each coefficient
+has a seeded random phase and magnitude 0.02 to 0.12. The receiving
+order's gain scales the sum. Both simulated strokes and the independent
+grid use the same mixing coefficients. H3, H5 and H6 are passive terms
+in the independent total only. Their uncorrected amplitudes use 15% of
+the H2 target and an order-dependent phase offset. Calibration still sees
+only H1, H2, H4 and H8. Compare policies to base **within** a model since
+the totals include different orders. These parameters are hypothetical.
+No physical coupling coefficients were inferred from a single printer.

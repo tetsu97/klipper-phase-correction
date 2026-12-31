@@ -123,7 +123,53 @@ class AsymmetricPlant(Plant):
         return self.cache[key]
 
 
-PLANTS = {"standard": Plant, "asymmetric": AsymmetricPlant}
+class CoupledPlant(AsymmetricPlant):
+    """Stress test with complex cross terms, not a fit to a printer.
+
+    Rows are observed orders. Columns are commanded corrections. Mix only
+    the applied command, so the uncorrected response stays unchanged.
+    Orders 3, 5 and 6 are passive observers, never calibration targets.
+    """
+    sources = {1: (2,), 2: (1, 4), 3: (1, 2), 4: (2,),
+               5: (1, 4), 6: (2, 4), 8: (4,)}
+    auxiliary = (3, 5, 6)
+
+    def __init__(self, seed):
+        super().__init__(seed)
+        rng = random.Random("coupled/%d" % seed)
+        self.mix = {}
+        for sign in (-1, 1):
+            for h, sources in self.sources.items():
+                for j in sources:
+                    self.mix[sign, h, j] = cmath.rect(
+                        rng.uniform(.02, .12), rng.uniform(-math.pi, math.pi))
+
+    def response(self, v, s, h):
+        if h not in self.auxiliary:
+            return super().response(v, s, h)
+        # Passive tones have their own phase relative to the H2 resonance.
+        c, gain = super().response(v, s, 2)
+        return c * cmath.rect(.15, h*.7*s), gain
+
+    def cross(self, cs, sign, h):
+        return sum(self.mix[sign, h, j] * cs.get(j, 0j) for j in self.sources[h])
+
+    def stroke(self, m, v, s, length, cs, active, kind=None):
+        z, noise = super().stroke(m, v, s, length, cs, active, kind)
+        for h in z:
+            z[h] += self.response(v, s, h)[1] * self.cross(cs, s, h)
+        return z, noise
+
+    def residual(self, tabs, h, v, sign):
+        cs = {j: harness.models.lookup(tabs.get((j, int(sign > 0))), v)
+              for j in (h, *self.sources[h])}
+        c, g = self.response(v, sign, h)
+        target = c * cmath.exp(1j*self.drift)
+        return abs((cs[h] + self.cross(cs, sign, h) - target)*g) * 1000 / (
+            math.tau*h*v/.8)**2
+
+
+PLANTS = {"standard": Plant, "asymmetric": AsymmetricPlant, "coupled": CoupledPlant}
 
 
 def simulate(seed, policy="base", grid=None, plant_name="standard", subdivisions=1):
@@ -191,9 +237,11 @@ def simulate(seed, policy="base", grid=None, plant_name="standard", subdivisions
                         tabs[key] = original.get(key, [])
             postprocess(tabs, policy, rows)
             load("robust_candidates").limits(tabs, harness.HS)
+        scored = tuple(harness.HS) + getattr(plant, "auxiliary", ())
+
         def combined(v, s):
             return math.sqrt(sum(plant.residual(tabs, h, v, s)**2
-                                 for h in harness.HS if m.measurable(h, v)))
+                                 for h in scored if m.measurable(h, v)))
 
         if grid is not None:
             if subdivisions < 1:

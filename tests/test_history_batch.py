@@ -47,6 +47,25 @@ class History(unittest.TestCase):
     def lookup(self):
         return history.lookup(self.st, self.t, "last-edge")
 
+    def test_clock_conversion_on_strided_edges_and_chunk_boundaries(self):
+        # Non-integer clocks, adjusted secondary MCU and sample times
+        # on both sides of step edges. Include a short final chunk.
+        freq = 120000003.25
+        edge = (2**44 + np.arange(5001)) / freq
+        t = np.empty((len(edge), 3))
+        t[:, 0] = np.nextafter(edge, -np.inf)
+        t[:, 1] = edge
+        t[:, 2] = np.nextafter(edge, np.inf)
+        for times in t.T:
+            for back in (0., .003125/2/380.):
+                for offset in (0., 1.125):
+                    def clock(x):
+                        return int((x-offset)*freq)
+                    expected = [clock(x-back) for x in times]
+                    actual = history.map_times(times, clock, np.int64, back)
+                    np.testing.assert_array_equal(actual, expected)
+        self.assertEqual(len(history.map_times([], int, float)), 0)
+
     def test_edges(self):
         np.testing.assert_array_equal(self.lookup(), self.pos)
 

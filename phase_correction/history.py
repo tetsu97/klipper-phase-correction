@@ -1,9 +1,24 @@
-"""Experimental batched lookup. Fall back to the firmware for any ambiguity."""
+"""Step history access, including an optional checked batch lookup."""
 import numpy as np
 
 MAX_RECORDS = 16384
 FIELDS = ("first_clock", "last_clock", "start_position", "interval",
           "step_count", "add")
+
+
+def map_times(t, convert, dtype, back=0.):
+    """Keep the firmware clock conversion, but avoid per-sample NumPy math."""
+    times = np.asarray(t, dtype=np.float64)
+    out = np.empty(len(times), dtype=dtype)
+    # Pass native doubles to the firmware. Limit temporary Python objects
+    # to one short chunk even for long high-rate captures.
+    for i in range(0, len(times), 2048):
+        chunk = times[i:i+2048]
+        if back:
+            chunk = chunk - back
+        out[i:i+len(chunk)] = np.fromiter(
+            map(convert, chunk.tolist()), dtype, count=len(chunk))
+    return out
 
 
 def unpack(ffi, records, count):
@@ -35,7 +50,7 @@ def lookup(st, t, convention):
     try:
         ffi = st.ffi
         convert = stepper.get_mcu().print_time_to_clock
-        clocks = np.fromiter(map(convert, t), np.int64, count=len(t))
+        clocks = map_times(t, convert, np.int64)
         if clocks[0] <= 0 or clocks[-1] <= clocks[0]:
             return None
         # extract_old has exclusive endpoints. Never use a full buffer:

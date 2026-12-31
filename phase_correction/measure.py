@@ -154,8 +154,8 @@ def past_positions(stepper, t, v, convention):
     constant speed (the cruise; the ramps are not used)."""
     back = 0.5 * stepper.get_step_dist() / v \
         if convention == "nearest-edge" else 0.0
-    return np.array([stepper.get_past_mcu_position(x - back) for x in t],
-                    dtype=float)
+    from .history import map_times
+    return map_times(t, stepper.get_past_mcu_position, float, back)
 
 
 class CaptureData:

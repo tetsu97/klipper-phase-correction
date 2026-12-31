@@ -451,3 +451,57 @@ each direction to request a 6–18 mrad probe targeting eight times the
 estimated noise for H1 and H2. It leaves explicit retry sizes intact.
 These are simulator options only. For unguarded policies score every
 successful seed with `plant_grid.py` without `--changed-only`.
+
+## Directional rechecks and early rejection
+
+Run this NumPy experiment in its own process. It temporarily replaces
+functions inside the synthetic calibration harness. It never writes a
+printer profile. Each file must be new.
+
+```sh
+tool=tools/phase_bench/direction_bench.py
+python3 "$tool" "$lab/directions.csv" --count 2048 --jobs 4
+python3 "$tool" "$lab/holdout.csv" --holdout --count 2048 --jobs 4
+python3 "$tool" "$lab/drift.csv" --drift --count 512 --jobs 4
+```
+
+Each seed is paired across policies for the asymmetric and coupled plants.
+Default seed starts are 262144, 278528 and 294912 respectively. The drift
+suite selects only the drift member of each block of eight. Simulated
+capture losses exercise rollback. Exclude these rows from cost comparisons.
+
+- `base`, `single`, `both`, `h2` and `adaptive` compare standard calibration,
+  one H1 recheck per motor, one H1 recheck per direction, H1 or H2 per
+  direction, and H1 or H2 with an optional second verification pass.
+- `compact` keeps the same eligibility as `h2`. For H2 the original knot
+  competes with a fresh fit, polar interpolation and a complex average of
+  old and fresh fits weighted by the existing gain/noise precision rule.
+  The original remains the paired control. Only the screen winner goes to
+  the separate three-speed comparison.
+- `four` adds a recheck at an otherwise diagnostic H2 point in a vacant
+  direction. `repeat` restricts the H2 alternative to the fresh fit.
+  This experimental selection happens only in the benchmark. The live
+  interpolation diagnostic never adopts a point. `_adaptive` permits eight
+  pairs per speed for promising results.
+- `fast` shortens `h2`. The suffix `_fast` shortens the named policy.
+  A candidate can only be rejected early, after a complete pair. Strict
+  mode needs three clear wins out of four on each total and the centre
+  harmonic. Adaptive mode needs at least three raw decreases in the
+  first four and six in eight to pass the extended check. `saved` counts
+  remaining possible savings on the recorded sequence. Compare actual
+  `strokes` on matched runs to measure the shortened policy.
+- Drift normally settles after 150 strokes. The stress suite extends
+  that to 240. Skipping a pair changes when the next direction is measured.
+  The `_last` variants shorten only the final direction of the single
+  simulated motor. This is not equivalent to doing it after each motor
+  in a multi-motor calibration.
+
+`total` uses the plant's fixed evaluation speeds after settling. For each
+trial the benchmark also checks the affected interval at 0.5 mm/s spacing.
+`spikes` counts accepted trials with any increase over both 10% and 0.01 µm.
+`worse` uses those limits on the interval mean. `useful` counts accepted
+trials with an interval mean drop above both limits and no spike. `missed`
+counts screened winners satisfying that same condition but rejected.
+Unscreened alternatives have no such label. A missed opportunity is
+defined against this synthetic response only. The model cannot establish
+a physical error rate or predict acoustic benefit.

@@ -1438,7 +1438,7 @@ function viewLive(p, done) {
       : pr.total ? (pr.index - 1) / pr.total : 0;
     const remaining = h2
       ? `H2 · ${esc(pr.h2_stroke)}/${esc(pr.h2_strokes)} <span class="muted small">strokes</span>`
-      : `${pr.eta != null ? fmtTime(pr.eta) : "…"} <span class="muted small" style="font-weight:normal">remaining</span>`;
+      : `${pr.eta != null ? fmtTime(pr.eta) : "…"} <span class="muted small" style="font-weight:normal">remaining${pr.eta_source === "history" ? " · past runs" : ""}</span>`;
     // Older plugins only check for a stop between complete points.
     const unit = cmp ? "test" : pr.stop_after_stroke ? "stroke" : "point";
     const stopTitle = cmp ? "The runs so far are compared" : mode === "calibration"

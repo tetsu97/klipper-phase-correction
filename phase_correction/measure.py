@@ -456,6 +456,11 @@ class Runner:
             # Its length can double if the first four pairs are promising.
             if "h2_stroke" in extra:
                 eta = None
+            elif "speeds" in extra and getattr(self, "_timing", None) is not None:
+                estimate = self._timing.mark(stepper, speed, el)
+                if estimate is not None:
+                    eta = estimate
+                    extra["eta_source"] = "history"
             extra["stop_after_stroke"] = True
         self.pc.set_progress(mode=self.p_mode, stepper=stepper,
                              index=self.p_done + 1, total=self.p_total,

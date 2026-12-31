@@ -14,6 +14,22 @@
   principle (untested); run `PHASE_CORRECTION_VERIFY` after re-tensioning. A
   motor or driver change does invalidate it.
 
+### Time remaining on repeat runs
+
+The web panel marks an estimate from previous calibrations as **past runs**.
+For each motor and speed it uses the median time remaining at that point
+in up to three matching runs. It keeps the last eight eligible runs in
+memory until Klipper restarts. A stopped run or a calibration that kept
+a motor's old table does not enter this history.
+
+This applies to fresh, independent table calibrations along the motion
+axis with at least ten planned speeds per motor. The motor order, planned
+distances and speeds, harmonics, acceleration and ROBUST settings must
+match. Short checks, unmatched points, MERGE, WARM, SPLIT, JOINT and
+IDEX use the existing progress estimate. During an H2 interpolation test
+the panel still shows the stroke count. Extra retries and gap probes can
+change the actual duration. Timing history only affects the display.
+
 ### What the measurements do to the printer
 
 * Z moves to the calibration height at 10 mm/s at the current XY position

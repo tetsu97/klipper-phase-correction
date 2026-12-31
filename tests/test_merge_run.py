@@ -185,6 +185,7 @@ def make(d, session, pc=None, names=(X, Y), gain=1.0, turn=TURN, **params):
     cal.pc = pc or Pc(d, [X, Y])
     cal.hs, cal.model, cal.session = list(HS), "table", session
     cal.axes3d = cal.axes_auto = cal.split = False
+    cal.merge = cal.warm = False
     cal.split_results, cal.prior, cal.merges = {}, {}, {}
     cal.gaps = True
     cal.gcmd, cal.printer = Gcmd(**params), Printer()

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* [Time remaining](docs/calibration.md#time-remaining-on-repeat-runs)
+  can use previous runs of the same long calibration plan. The web
+  panel labels these estimates **past runs**. History stays in memory
+  until Klipper restarts.
+
 * [ROBUST=2](docs/calibration.md#experimental-robust-recheck) optionally
   checks each motor direction separately. The panel shows the two
   decisions and offers the option for eligible independent motors.

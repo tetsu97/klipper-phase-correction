@@ -32,7 +32,7 @@ import time
 
 import numpy as np
 
-from . import extrapolate, groups
+from . import calibration_eta, extrapolate, groups
 from . import merge
 from . import metrics
 from . import models, quality
@@ -1193,8 +1193,15 @@ class Calibration(Runner):
     def run(self):
         self.check_ready()
         plans = self.prepare()
+        key = calibration_eta.plan_key(self, plans)
+        history = getattr(self.pc, "_calibration_times", [])
+        self._timing = (calibration_eta.CalibrationETA(history, key)
+                        if key is not None else None)
         results, kept = self.measure_motors(plans)
         self.finish(plans, results, kept)
+        if self._timing is not None and not kept:
+            self.pc._calibration_times = self._timing.complete(
+                history, time.time() - self.p_t0)
 
     def prepare(self):
         """Checks, plan and announcement: {stepper: [(speed, delta)]}."""

@@ -515,3 +515,48 @@ counts screened winners satisfying that same condition but rejected.
 Unscreened alternatives have no such label. A missed opportunity is
 defined against this synthetic response only. The model cannot establish
 a physical error rate or predict acoustic benefit.
+
+## Adaptive H2 probe experiment
+
+Run the offline comparison on two synthetic motors with direction-dependent
+responses. It uses the same paired verification and rollback checks as the
+directional benchmark. It never writes a printer profile.
+
+```sh
+tool=tools/phase_bench/probe_size.py
+python3 "$tool" "$lab/probes.csv" --start 401408 --count 768 --jobs 4
+python3 "$tool" "$lab/probes-holdout.csv" --start 442368 --count 768 --jobs 4
+```
+
+The `h2` strategy exercises flagged points. The `four_adaptive` strategy also
+tries otherwise diagnostic H2 points and allows a second round of paired
+verification. Only an isolated H2 recheck can change probe amplitude.
+H1, the initial calibration, travel length and acceptance rules stay fixed.
+
+* `current` keeps the production choice. The numeric policies force one
+  amplitude in mrad, either 5, 10, 15 or 20.
+* `adaptive` picks the smallest tested amplitude whose predicted response
+  exceeds eight times the noise and reaches four times the original fit
+  RMS error. Missing evidence, a weak retry or an unreachable target
+  falls back to 10 mrad. `floor10` applies a minimum of 10 mrad.
+* `probes` records the direction, motor speed and actual size of each H2
+  recheck. An empty field means no H2 recheck took place. Pair runs by
+  plant, seed and strategy, excluding rollback cases from score comparisons.
+  Accepted changes can include H1. Check both the final score and local
+  spikes, since a cleaner fit can still yield a worse correction.
+
+The model assumes that a simultaneous fit predicts the response of an
+isolated probe. Test this assumption on hardware before using the rule.
+The benchmark does not change the options available in Klipper.
+
+Preview a saved calibration without moving a printer or creating a profile.
+Pass `--report` again to include another JSON file.
+
+```sh
+python3 tools/phase_bench/probe_size.py "$lab/preview.csv" --report calibration.json
+```
+
+Each row describes a hypothetical recheck of an accepted H2 point with
+a recorded fit. It does not imply that ROBUST flagged the point. Sizes
+are in mrad. The predicted SNR and relative error use the original fit
+and the adaptive size. They are estimates, not measured improvements.

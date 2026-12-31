@@ -26,6 +26,8 @@
 * Add [offline tools](tools/phase_bench/README.md) for comparing fixed
   frequencies and motor orders, including H6, H10 and H12 within the
   sensor band, and for comparing calibration strategies on synthetic data.
+  The directional benchmark can test speed order and early rejection
+  under drift with `--order`. Printer measurement order stays unchanged.
 
 ## 0.18.0-beta.6 (2026-12-30)
 

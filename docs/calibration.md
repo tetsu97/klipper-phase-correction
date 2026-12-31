@@ -1226,6 +1226,10 @@ adds no motion. It uses only the configured accelerometer.
 
 #### Independent decisions for each direction
 
+Use 0.18.0-beta.7 or newer for these options. Check the version in
+`PHASE_CORRECTION_STATUS` after restarting Klipper. Beta.6 accepts at
+most `ROBUST=1`. Its reports contain a single decision per motor.
+
 In the panel, open **Calibrate → New calibration** and select **Check
 each motor direction separately**. This option starts unchecked. It
 appears when the plugin reports eligible independent motors with H1,
@@ -1287,6 +1291,15 @@ check or endpoint. The result is under `h2_review.verification`.
 and `skipped` include a reason. This comparison never updates the
 calibration, even when it passes. Regular flagged checks and the fresh
 calibration can still update the profile as usual.
+
+For example, with accepted H2 points at 80, 100 and 120 mm/s, testing
+the 100 mm/s point compares the two tables at 90, 100 and 110 mm/s.
+These are motor speeds. If the calibration rejected 100 mm/s, the
+table may already interpolate across that gap. If it rejected 120 mm/s,
+the right neighbour is missing. Neither case qualifies for this test.
+Check both directions in the current report before interpreting an
+`improved` result. A new calibration can give a different result at
+the same speed. Do not copy the decision to another table or direction.
 
 Allow up to **74 extra strokes per motor** or **122** with
 `ROBUST_ADAPTIVE=1`. The endpoint option also works independently in

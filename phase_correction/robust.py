@@ -6,20 +6,21 @@ from . import groups, models, profiles, quality
 from . import robust_candidates as candidates, robust_validation as validation
 from .signal_analysis import displacement_um
 
-# One point per independent motor. At most 4 probes + 1 check + 3
+# One point per check. At most 4 probes + 1 check + 3
 # refinements, 5 candidates and two arms at 3 speeds in four blocks.
 MAX_STROKES = 37
 
 
 def max_strokes(cal):
-    return MAX_STROKES + (6 * validation.REPEATS if cal.robust_adaptive else 0)
+    budget = MAX_STROKES + (6 * validation.REPEATS if cal.robust_adaptive else 0)
+    return budget * (2 if cal.robust == 2 else 1)
 
 
 def check(cal):
     if (cal.joint_run or cal.merge or cal.split or cal.warm or cal.axes3d
             or cal.model != "table" or cal.pc.fade_start is not None):
         raise cal.gcmd.error(
-            "ROBUST=1 requires a fresh MODEL=table AXES=along calibration "
+            "ROBUST requires a fresh MODEL=table AXES=along calibration "
             "with default fade and no WARM, MERGE, SPLIT or JOINT")
     for group in cal.groups:
         name = group[0]
@@ -27,12 +28,12 @@ def check(cal):
         if (len(group) != 1 or name not in kin
                 or any(groups.same_row(kin[name], row)
                        for n, row in kin.items() if n != name)):
-            raise cal.gcmd.error("ROBUST=1 needs an independent motor")
+            raise cal.gcmd.error("ROBUST needs an independent motor")
         hs = cal.hs_of(name)
         if cal.robust_h2 and 2 not in hs:
             raise cal.gcmd.error("ROBUST_H2=1 needs H2 on each selected motor")
         if 1 not in hs or set(hs) != set(cal.own_hs(name)):
-            raise cal.gcmd.error("ROBUST=1 needs H1 and all motor harmonics")
+            raise cal.gcmd.error("ROBUST needs H1 and all motor harmonics")
 
 
 def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
@@ -148,18 +149,33 @@ def _end_run(cal, m, plans, rows, tables, q, hs, log, lengths):
 
 
 def recheck(cal, m, plans, rows, tables):
-    """One bounded recheck within Calibration's existing rollback scope."""
+    """Rank both directions before any trials. Keep one rollback scope."""
     hs = cal.hs_of(m)
     checks = quality.assess(rows, [v for v, _ in plans], probe_h2=cal.robust_h2)
     orders = (1, 2) if cal.robust_h2 else (1,)
     targets = [q for q in checks if q["h"] in orders and q["status"] == "recheck"]
-    log = dict(decision="unchanged", flagged=len(targets),
-               adaptive=cal.robust_adaptive, h2_enabled=cal.robust_h2)
-    cal.robust_results[m.name] = log
-    ends = []
-    if cal.robust_end:
-        ends = candidates.ends(rows, [v for v, _ in plans], m.period)
-        log["endpoints"] = len(ends)
+    ends = (candidates.ends(rows, [v for v, _ in plans], m.period)
+            if cal.robust_end else [])
+    results = []
+    for sign in ((1, -1) if cal.robust == 2 else (None,)):
+        flagged = [q for q in targets if sign is None or q["dir"] == sign]
+        endpoints = [q for q in ends if sign is None or q["dir"] == sign]
+        log = dict(decision="unchanged", flagged=len(flagged),
+                   adaptive=cal.robust_adaptive, h2_enabled=cal.robust_h2)
+        if sign is not None:
+            log["direction"] = sign
+        if cal.robust_end:
+            log["endpoints"] = len(endpoints)
+        results.append(log)
+        # Rebuild the next trial from the current rows and tables so an
+        # accepted change in the opposite direction cannot be lost.
+        tables = _recheck(cal, m, plans, rows, tables, hs, flagged, endpoints, log)
+    cal.robust_results[m.name] = (dict(directions=results) if cal.robust == 2
+                                  else results[0])
+    return tables
+
+
+def _recheck(cal, m, plans, rows, tables, hs, targets, ends, log):
     if not targets and not ends:
         return tables
     reason = validation.interruption(cal, m)
@@ -174,7 +190,7 @@ def recheck(cal, m, plans, rows, tables):
     ranked = sorted(targets, key=lambda x: -x["error_mrad"])
     # Preserve the single largest H1 check in the original mode. When
     # scanning both orders, skip ineligible targets before any movement.
-    if not cal.robust_h2:
+    if cal.robust == 1 and not cal.robust_h2:
         ranked = ranked[:1]
     for q in ends + ranked:
         v, sign, order = q["speed"], q["dir"], q["h"]

@@ -30,7 +30,7 @@ class Robust(run.Base):
         cal = run.construct(self.pc(), ROBUST=1, ROBUST_H2=1, ROBUST_END=1)
         self.assertTrue(cal.robust_end)
 
-    def end_plant(self, enabled=True, worse=False, pc=None):
+    def end_plant(self, enabled=True, worse=False, pc=None, both=False):
         cal = self.plant(pc=pc)
         cal.robust_end, cal.robust_h2 = enabled, True
         cal.motors[X].measurable = lambda h, v: h * v <= 920
@@ -48,12 +48,25 @@ class Robust(run.Base):
         normal = cal.point_retry
         def point(m, v, sgn, length):
             res = yield from normal(m, v, sgn, length)
-            if sgn == -1 and v >= 120:
+            if (both or sgn == -1) and v >= 120:
                 r = res[2]
                 r.update(ok=False, why="inconsistent probes", resid=r["d"])
             return res
         cal.point_retry = point
         return cal
+
+    def test_both_endpoints_survive_rebuild(self):
+        cal = self.end_plant(both=True)
+        cal.robust = 2
+        run.run(cal, {X: [80., 100., 120., 150.]})
+        data = run.read(cal.pc, "sim")
+        checks = data["steppers"][X]["robust"]["directions"]
+        self.assertEqual([(r["direction"], r["decision"]) for r in checks],
+                         [(1, "accepted"), (-1, "accepted")])
+        refit = tables.refit(cal.pc.store, data, "table", [X])[0][X][0]
+        self.assertEqual(refit, cal.pc.store.tables[X])
+        for track in refit.values():
+            self.assertIn(120., [p[0] for p in track[2]])
 
     def test_endpoint_rebuild_and_rejection(self):
         for enabled, worse in ((False, False), (True, False), (True, True)):
@@ -255,6 +268,66 @@ class Robust(run.Base):
             return out, noise
         cal.run_at = stroke
         return cal
+
+    def directional(self, keep=(), pc=None, stop=False):
+        cal = self.plant(pc=pc, order=2)
+        cal.robust, cal.robust_h2 = 2, True
+        stroke = cal.run_at
+
+        def both(m, v, sgn, length, cs, active, kind=None):
+            # Present the same initial outlier on both sides. Introduce a flank
+            # regression in each direction named in keep.
+            if stop and sgn < 0 and kind == "robust_verify":
+                cal.pc.stop_request = True
+            if cal.p_total <= 6:
+                return stroke(m, v, -1, length, cs, active, kind)
+            if sgn in keep and kind == "robust_verify" and v == 46:
+                cs = dict(cs)
+                cs[2] -= .0025
+            return stroke(m, v, sgn, length, cs, active, kind)
+        cal.run_at = both
+        return cal
+
+    def test_independent_h2_decisions_and_refit(self):
+        for keep in ([-1], [1], [], [-1, 1]):
+            self.fresh()
+            cal = self.directional(keep)
+            run.run(cal, PLAN)
+            data = run.read(cal.pc, "sim")
+            checks = data["steppers"][X]["robust"]["directions"]
+            self.assertEqual([x["direction"] for x in checks], [1, -1])
+            for q in checks:
+                sign = q["direction"]
+                self.assertEqual(q["harmonic"], 2)
+                self.assertEqual(q["decision"],
+                                 "unchanged" if sign in keep else "accepted", q)
+                self.assertTrue(all(c["direction"] == sign for c in q["total"]))
+                pts = cal.pc.store.tables[X][int(sign > 0)][2]
+                self.assertAlmostEqual(pts[1][1], .015 if sign in keep else .010,
+                                       delta=.000011)
+            refit = tables.refit(cal.pc.store, data, "table", [X])[0][X][0]
+            self.assertEqual(refit, cal.pc.store.tables[X])
+            self.assertLessEqual(len(cal.extra), robust.max_strokes(cal))
+
+    def test_directional_stop_in_second_restores_both(self):
+        pc = self.first(names=(X,))
+        before = run.state(pc)
+        with self.assertRaisesRegex(run.Err, "stopped"):
+            run.run(self.directional(pc=pc, stop=True), PLAN)
+        self.assertEqual(before, run.state(pc))
+
+    def test_directional_budget_and_no_op(self):
+        for adaptive, limit in ((0, 74), (1, 122)):
+            cal = run.construct(self.pc(), ROBUST=2, ROBUST_ADAPTIVE=adaptive)
+            self.assertEqual(cal.robust, 2)
+            self.assertEqual(robust.max_strokes(cal), limit)
+        cal = self.plant()
+        cal.robust = 2
+        run.run(cal, PLAN)
+        pos, neg = cal.robust_results[X]["directions"]
+        self.assertEqual(pos["flagged"], 0)
+        self.assertEqual(neg["decision"], "accepted")
+        self.assertEqual({d for _, d, _ in cal.extra}, {-1})
 
     def test_fractional_knots_keep_raw_probe_speeds(self):
         for v in (52.125, 52.127):

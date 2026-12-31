@@ -53,7 +53,7 @@ PHASE_CORRECTION_CALIBRATE [STEPPER=<name>] [SPEEDS=<mm/s,...>]
     [MAX_SPEED=<toolhead mm/s>] [ACCEL=<motor mm/s^2>] [ACCEL_CHIP=<name>]
     [TRAVEL_SPEED=<mm/s>] [MODEL=table|static] [RAW=0|1] [GAPS=0|1]
     [MERGE=1 [SOURCE=<session>]]
-    [ROBUST=1 [ROBUST_H2=1 [ROBUST_END=1]] [ROBUST_ADAPTIVE=1]]
+    [ROBUST=1|2 [ROBUST_H2=1 [ROBUST_END=1]] [ROBUST_ADAPTIVE=1]]
 ```
 
 All parameters are optional:
@@ -72,7 +72,7 @@ All parameters are optional:
 | `MODEL` | `calibration_model` (`table`) | see step 4 below |
 | `GAPS` | 1 | after the planned speeds, up to 3 more per motor are measured where the correction changes fast between two of them (see ["the correction changes fast"](#console-output)); `0` switches that off |
 | `MERGE` | 0 | `1` measures only `SPEEDS=` and merges them into the current calibration, see [MERGE=1](#merge1-re-measure-or-add-some-speeds); `SPEEDS=suggested` takes the speeds the previous calibration suggested |
-| `ROBUST` | 0 | [Recheck one suspect point per independent motor](#experimental-robust-recheck) |
+| `ROBUST` | 0 | [Recheck one point per motor (1) or per motor direction (2)](#experimental-robust-recheck) |
 | `ROBUST_H2` | 0 | With ROBUST, consider H2 as well as H1 |
 | `ROBUST_END` | 0 | With ROBUST and ROBUST_H2, check one early H2 cutoff first |
 | `ROBUST_ADAPTIVE` | 0 | With ROBUST, allow a second set of four pairs per speed for a promising result |
@@ -1206,6 +1206,27 @@ adds no motion. It uses only the configured accelerometer.
    unsuccessful repeat or insufficient evidence. The upper median of
    the candidate's measured centre residuals must also beat both the
    original residual and the uncorrected amplitude for that order.
+
+#### Independent decisions for each direction
+
+`PHASE_CORRECTION_CALIBRATE ROBUST=2 ROBUST_H2=1` checks up to one
+suspect H1 or H2 point **in each direction of each independent motor**.
+Without `ROBUST_H2=1` only H1 is eligible. Each direction gets its own
+ranking, screening, paired checks and decision. The two directions can
+select different speeds and orders. A direction with no eligible point
+adds no motion. The existing thresholds apply separately to each direction.
+
+For example, a confirmed H2 correction in the positive direction can
+be saved while the negative direction keeps its initial fit. A normal
+rejection leaves the other direction's decision intact. Stopping the
+calibration or encountering a fatal error rolls back the entire run.
+The report stores the two results in `steppers.<name>.robust.directions`,
+with `direction` equal to 1 or -1. The panel displays each result.
+
+Allow up to **74 extra strokes per motor** or **122** with
+`ROBUST_ADAPTIVE=1`. The endpoint option also works independently in
+each direction. This mode rechecks flagged points. It does not insert
+new intermediate speeds into the calibration plan.
 
 #### Including H2
 

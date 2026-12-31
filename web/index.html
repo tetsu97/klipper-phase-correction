@@ -1967,7 +1967,16 @@ function calibrationQuality(data, n, st, hs) {
 }
 
 function robustQuality(st) {
-  const q = st.robust;
+  if (Array.isArray(st.robust?.directions)) {
+    return [1,-1].map(sign => {
+      const q = st.robust.directions.find(r => r?.direction === sign);
+      return robustCard(st, q, sign > 0 ? "Positive" : "Negative");
+    }).join("");
+  }
+  return robustCard(st, st.robust, "");
+}
+
+function robustCard(st, q, direction) {
   if (!q || !["accepted", "unchanged"].includes(q.decision)) return "";
   const accepted = q.decision === "accepted";
   const point = [1,2].includes(q.harmonic) && [1,-1].includes(q.direction) && Number.isFinite(q.speed);
@@ -1998,7 +2007,7 @@ function robustQuality(st) {
   const orders = Array.isArray(q.verified_orders) ? q.verified_orders.filter(Number.isInteger).map(h=>"H"+h) : [];
   const skipped = Array.isArray(q.skipped) ? q.skipped.filter(r=>Number.isFinite(r?.speed) &&
     Number.isInteger(r.harmonic)).map(r=>`H${r.harmonic} · ${r.speed} mm/s · ${esc(r.reason || "Skipped")}`) : [];
-  return `<section class="card pc-quality pc-robust"><h3>ROBUST · ${accepted ? "Accepted" : "Unchanged"}</h3>
+  return `<section class="card pc-quality pc-robust"><h3>ROBUST · ${direction ? direction + " · " : ""}${accepted ? "Accepted" : "Unchanged"}</h3>
     <p><b>${title}</b>${q.candidate ? " · " + esc(q.candidate) : ""}</p>
     ${reason ? `<p>${esc(reason)}</p>` : ""}${comparison}
     ${graph ? `<div class="sub">Local paired check · total displacement${orders.length ? " · "+orders.join(", ") : ""}

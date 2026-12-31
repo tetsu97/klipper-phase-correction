@@ -197,3 +197,29 @@ assert all(r["status"] == "improved" for r in out["total"] + out["h2"])
 assert not any(r.get("robust") for r in st["report"])
 print("Transient H2 original residual veto confirmed")
 PYTHON
+
+# Same transient in both directions. Each must get its own held-out
+# measurements and either a verified change or a recorded veto.
+mkdir directional
+sed -i "s!^results_dir: .*!results_dir: $W/directional!" sim.cfg
+sed -i 's/ROBUST=1 /ROBUST=2 /' sim.gcode
+batch directional
+"$PY" - directional/calibration-*.json <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+st = data["steppers"]["stepper_x"]
+checks = st["robust"]["directions"]
+assert [q["direction"] for q in checks] == [1, -1]
+for q in checks:
+    sign = q["direction"]
+    assert q["flagged"] and q["harmonic"] == 2, q
+    assert q["decision"] == "accepted" or q.get("reason"), q
+    assert len(q["total"]) == 3 and all(c["direction"] == sign for c in q["total"])
+    changed = [r for r in st["report"] if r["dir"] == sign and r.get("robust")]
+    assert len(changed) == int(q["decision"] == "accepted"), q
+    print("Directional H2", sign, q["decision"], q.get("reason", ""))
+assert sum(x["kind"] == "robust_verify" for x in data["runs"]) == sum(
+    6 * q["repeats"] for q in checks)
+PYTHON

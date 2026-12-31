@@ -207,15 +207,15 @@ class Calibration(Runner):
             raise gcmd.error("MERGE=1 needs SPEEDS= (the speeds to measure "
                              "again or to add)")
         self.model = gcmd.get("MODEL", self.cfg.get("model", "table")).lower()
-        self.robust = bool(gcmd.get_int("ROBUST", 0, minval=0, maxval=1))
+        self.robust = gcmd.get_int("ROBUST", 0, minval=0, maxval=2)
         self.robust_h2 = bool(gcmd.get_int("ROBUST_H2", 0, minval=0, maxval=1))
         self.robust_adaptive = bool(gcmd.get_int(
             "ROBUST_ADAPTIVE", 0, minval=0, maxval=1))
         if (self.robust_h2 or self.robust_adaptive) and not self.robust:
-            raise gcmd.error("ROBUST_H2 and ROBUST_ADAPTIVE require ROBUST=1")
+            raise gcmd.error("ROBUST_H2 and ROBUST_ADAPTIVE require ROBUST=1 or 2")
         self.robust_end = bool(gcmd.get_int("ROBUST_END", 0, minval=0, maxval=1))
         if self.robust_end and not self.robust_h2:
-            raise gcmd.error("ROBUST_END requires ROBUST=1 ROBUST_H2=1")
+            raise gcmd.error("ROBUST_END requires ROBUST_H2=1 and ROBUST=1 or 2")
         self.robust_results = {}
         if self.robust:
             from . import robust
@@ -1176,11 +1176,13 @@ class Calibration(Runner):
             from . import robust
             tables = robust.recheck(self, m, plan, report, tables)
             result = self.robust_results[m.name]
-            if result.get("candidate") == "endpoint" and result["decision"] == "accepted":
-                key = (2, int(result["direction"] > 0))
+            for check in result.get("directions", [result]):
+                if check.get("candidate") != "endpoint" or check["decision"] != "accepted":
+                    continue
+                sign = check["direction"]
+                key = (2, int(sign > 0))
                 notes[key] = "table, %d speeds" % sum(
-                    x["h"] == 2 and x["dir"] == result["direction"] and x["ok"]
-                    for x in report)
+                    x["h"] == 2 and x["dir"] == sign and x["ok"] for x in report)
         return tables, report, notes
 
     def run(self):

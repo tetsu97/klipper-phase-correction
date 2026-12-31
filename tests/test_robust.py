@@ -538,7 +538,7 @@ class Robust(run.Base):
             self.assertTrue(validation.judge(ev, 1))
             self.assertFalse(validation.promising(ev, 1))
 
-    def test_h2_search_skips_ineligible_larger_deviation(self):
+    def mixed_orders(self):
         cal = self.plant()
         cal.robust_h2 = True
         original = cal.run_at
@@ -552,6 +552,24 @@ class Robust(run.Base):
             return data, noise
 
         cal.run_at = stroke
+        return cal
+
+    def test_directional_rankings_can_pick_different_orders(self):
+        cal = self.mixed_orders()
+        cal.robust = 2
+        run.run(cal, PLAN)
+        pos, neg = cal.robust_results[X]["directions"]
+        self.assertEqual((pos["direction"], pos["harmonic"]), (1, 2))
+        self.assertEqual((neg["direction"], neg["harmonic"]), (-1, 1))
+        self.assertEqual(neg["decision"], "accepted")
+        self.assertEqual({d for _, d, k in cal.extra if k == "robust_verify"},
+                         {-1, 1})
+        data = run.read(cal.pc, "sim")
+        refit = tables.refit(cal.pc.store, data, "table", [X])[0][X][0]
+        self.assertEqual(refit, cal.pc.store.tables[X])
+
+    def test_h2_search_skips_ineligible_larger_deviation(self):
+        cal = self.mixed_orders()
         # Both suspect points have the same speeds, so make only the
         # first plan fail. No motion is spent on that point.
         plan = cal.plan

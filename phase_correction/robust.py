@@ -145,6 +145,41 @@ def _end_run(cal, m, plans, rows, tables, q, hs, log, lengths):
     return trial
 
 
+def _verify_interpolation(cal, m, tables, hs, item, lengths):
+    """Measure the effect of omitting one H2 knot without adopting the trial."""
+    sign, v = item["dir"], item["speed"]
+    key = 2, int(sign > 0)
+    log = item["verification"] = dict(harmonic=2, status="skipped")
+    trial = dict(tables)
+    trial[key] = profiles.continuous(
+        [p for p in tables[key] if p[0] != models.knot_speed(v)])
+    try:
+        candidates.limits(tables, hs)
+        candidates.limits(trial, hs)
+    except profiles.ProfileError:
+        log["reason"] = "table limits"
+        return
+    if models.lookup(tables[key], v) == models.lookup(trial[key], v):
+        log["reason"] = "identical correction"
+        return
+    label = "%s: ROBUST H2%s interpolation at %g mm/s" % (
+        m.name, "+" if sign > 0 else "-", v)
+    cal.info("%s checking (report only)" % label)
+    cal.p_total += 1
+    cal.progress(m.name, v, sign)
+    rng = random.Random("%s/%s/H2/%d" % (cal.session, m.name, sign))
+    residual = validation.verify(cal, m, sorted(lengths), sign, lengths, hs,
+                                 tables, trial, rng, log)
+    cal.pc.idle()
+    cal.set_group(m, {})
+    cal.p_done += 1
+    # Passing the paired comparison is not an acceptance decision. The
+    # calibration rows and original residual remain available for REFIT.
+    log["status"] = "improved" if residual is not None else "unconfirmed"
+    cal.info("%s %s (profile unchanged)" % (
+        label, log.get("detail") or log.get("reason") or log["status"]))
+
+
 def recheck(cal, m, plans, rows, tables):
     """Rank both directions before any trials. Keep one rollback scope."""
     hs = cal.hs_of(m)
@@ -164,13 +199,15 @@ def recheck(cal, m, plans, rows, tables):
         if cal.robust_end:
             log["endpoints"] = len(endpoints)
         results.append(log)
-        # A report-only fallback must never enter _recheck's motion queue.
+        # Use only a vacant direction. No fallback may replace a flagged trial.
         if (sign is not None and cal.robust_h2 and not flagged and not endpoints
                 and not validation.interruption(cal, m)):
             for item in candidates.h2_reviews(rows, checks, sign, m.period):
                 lengths, _ = candidates.plan(cal, m, tables, item, hs)
                 if lengths:
                     log["h2_review"] = item
+                    if cal.robust_h2_verify:
+                        _verify_interpolation(cal, m, tables, hs, item, lengths)
                     break
         # Rebuild the next trial from the current rows and tables so an
         # accepted change in the opposite direction cannot be lost.

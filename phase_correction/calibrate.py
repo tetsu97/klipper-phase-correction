@@ -124,6 +124,7 @@ def high_plan_note(m, speeds, current=None):
 
 class Calibration(Runner):
     robust = robust_h2 = robust_adaptive = robust_end = False
+    robust_h2_verify = False
     joint_run = False   # JointCalibration: a JOINT=1 run
     merges = {}     # MERGE=1 (load_merge); empty: a normal calibration
     gaps = False    # GAPS=1: measure the flagged gaps in the same run
@@ -216,6 +217,10 @@ class Calibration(Runner):
         self.robust_end = bool(gcmd.get_int("ROBUST_END", 0, minval=0, maxval=1))
         if self.robust_end and not self.robust_h2:
             raise gcmd.error("ROBUST_END requires ROBUST_H2=1 and ROBUST=1 or 2")
+        self.robust_h2_verify = bool(gcmd.get_int(
+            "ROBUST_H2_VERIFY", 0, minval=0, maxval=1))
+        if self.robust_h2_verify and (self.robust != 2 or not self.robust_h2):
+            raise gcmd.error("ROBUST_H2_VERIFY requires ROBUST=2 and ROBUST_H2=1")
         self.robust_results = {}
         if self.robust:
             from . import robust

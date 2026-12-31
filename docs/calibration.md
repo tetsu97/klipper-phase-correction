@@ -53,7 +53,7 @@ PHASE_CORRECTION_CALIBRATE [STEPPER=<name>] [SPEEDS=<mm/s,...>]
     [MAX_SPEED=<toolhead mm/s>] [ACCEL=<motor mm/s^2>] [ACCEL_CHIP=<name>]
     [TRAVEL_SPEED=<mm/s>] [MODEL=table|static] [RAW=0|1] [GAPS=0|1]
     [MERGE=1 [SOURCE=<session>]]
-    [ROBUST=1|2 [ROBUST_H2=1 [ROBUST_END=1]] [ROBUST_ADAPTIVE=1]]
+    [ROBUST=1|2 [ROBUST_H2=1 [ROBUST_END=1] [ROBUST_H2_VERIFY=1]] [ROBUST_ADAPTIVE=1]]
 ```
 
 All parameters are optional:
@@ -75,6 +75,7 @@ All parameters are optional:
 | `ROBUST` | 0 | [Recheck one point per motor (1) or per motor direction (2)](#experimental-robust-recheck) |
 | `ROBUST_H2` | 0 | With ROBUST, consider H2 as well as H1 |
 | `ROBUST_END` | 0 | With ROBUST and ROBUST_H2, check one early H2 cutoff first |
+| `ROBUST_H2_VERIFY` | 0 | With ROBUST=2 and ROBUST_H2=1, measure one otherwise unflagged H2 interpolation per available direction for the report |
 | `ROBUST_ADAPTIVE` | 0 | With ROBUST, allow a second set of four pairs per speed for a promising result |
 | `SOURCE` | none | with `MERGE=1`: the calibration session the speeds were chosen for (e.g. `20261209-101500`); refused before anything moves when the tables of any selected motor (every motor of a group) come from another one. The panel's button sends it |
 | `RAW` | `keep_raw` (0) | `1` also writes every stroke's accelerometer data as `raw-calibration-<session>.npz` (see [raw data](#raw-data)) |
@@ -1231,8 +1232,8 @@ with `direction` equal to 1 or -1. The panel displays each result.
 
 With both `ROBUST=2` and `ROBUST_H2=1`, a direction without a flagged
 point or endpoint can include an optional `h2_review` in its report.
-This suggests one interior speed for a separate experiment. It adds
-no motion and cannot change the profile or the decision. The two
+By default this suggests one interior speed for a separate experiment.
+The suggestion adds no motion and cannot change the profile or decision. The two
 adjacent planned speeds must have accepted H2 measurements. The
 measured residual and the estimated response to interpolating across
 the middle point must both exceed twice the noise. The smaller of the
@@ -1240,6 +1241,19 @@ two displacements (`score_um`) sets priority among feasible checks.
 The score gives no indication of whether interpolation would help.
 Compare the two tables at the centre and on both sides before drawing
 a conclusion.
+
+To measure that suggestion during calibration, use
+`PHASE_CORRECTION_CALIBRATE ROBUST=2 ROBUST_H2=1 ROBUST_H2_VERIFY=1`.
+This experimental option uses only the accelerometer. It compares
+the original table with a temporary copy missing the selected H2 point.
+There are four pairs at the point and four at each neighbouring midpoint
+(24 strokes per available direction, up to 48 with adaptive checks).
+It shares the existing one-check budget and never displaces a flagged
+check or endpoint. The result is under `h2_review.verification`.
+`improved` means the paired vibration checks passed. `unconfirmed`
+and `skipped` include a reason. This comparison never updates the
+calibration, even when it passes. Regular flagged checks and the fresh
+calibration can still update the profile as usual.
 
 Allow up to **74 extra strokes per motor** or **122** with
 `ROBUST_ADAPTIVE=1`. The endpoint option also works independently in

@@ -223,3 +223,31 @@ for q in checks:
 assert sum(x["kind"] == "robust_verify" for x in data["runs"]) == sum(
     6 * q["repeats"] for q in checks)
 PYTHON
+
+# A smaller transient misses the regular flag. Exercise the optional
+# comparison on a real host, including the report and saved calibration.
+mkdir subtle
+sed -i -e 's/scenario: transient_h2/scenario: subtle_h2/' \
+    -e "s!^results_dir: .*!results_dir: $W/subtle!" sim.cfg
+sed -i 's/ROBUST=2 /ROBUST=2 ROBUST_H2_VERIFY=1 /' sim.gcode
+batch subtle
+"$PY" - subtle/calibration-*.json <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+st = data["steppers"]["stepper_x"]
+checks = st["robust"]["directions"]
+count = 0
+for q in checks:
+    print("H2 review", q["direction"], q.get("flagged"),
+          q.get("h2_review", {}).get("verification", {}).get("status"))
+    assert not q["flagged"] and q["decision"] == "unchanged", q
+    v = q["h2_review"]["verification"]
+    assert v["status"] in ("improved", "unconfirmed"), v
+    count += 6 * v["repeats"]
+assert sum(x["kind"] == "robust_verify" for x in data["runs"]) == count
+assert not any(r.get("robust") for r in st["report"])
+assert all(any(p[0] == 52 for p in st["tables"][key])
+           for key in ("2-pos", "2-neg"))
+PYTHON

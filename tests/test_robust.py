@@ -364,6 +364,75 @@ class Robust(run.Base):
                              (52., -1, [40., 64.]))
             self.assertGreater(q["score_um"], 2 * q["noise_um"])
 
+    def test_h2_verify_requires_directional_h2(self):
+        for opts in ({}, {"ROBUST": 1, "ROBUST_H2": 1}, {"ROBUST": 2}):
+            with self.assertRaisesRegex(run.Err, "ROBUST_H2_VERIFY"):
+                run.construct(self.pc(), ROBUST_H2_VERIFY=1, **opts)
+        cal = run.construct(self.pc(), ROBUST=2, ROBUST_H2=1, ROBUST_H2_VERIFY=1)
+        self.assertTrue(cal.robust_h2_verify)
+
+    def verify_plant(self, pc=None, stop=False):
+        cal = self.plant(case="smooth", order=2, pc=pc)
+        cal.robust, cal.robust_h2, cal.robust_h2_verify = 2, True, True
+        original = cal.run_at
+
+        def stroke(m, v, sgn, length, cs, active, kind=None):
+            data, noise = original(m, v, sgn, length, cs, active, kind)
+            if kind == "robust_verify":
+                if stop and sgn < 0:
+                    cal.pc.stop_request = True
+                # A real bump on + and a spurious one on -.
+                if sgn > 0:
+                    target = .011 if v == 52 else .0105
+                    data[2] = 20000 * (cs.get(2, 0j) - target) + .2j
+            elif v == 52:
+                data[2] = 20000 * (cs.get(2, 0j) - .011)
+                if abs(data[2]) < .2:
+                    data[2] = .2
+            return data, noise
+        cal.run_at = stroke
+        return cal
+
+    def test_h2_verify_checks_both_directions_without_installing(self):
+        cal = self.verify_plant()
+        run.run(cal, PLAN)
+        data = run.read(cal.pc, "sim")
+        checks = data["steppers"][X]["robust"]["directions"]
+        for q in checks:
+            sign = q["direction"]
+            self.assertEqual((q["decision"], q["flagged"]), ("unchanged", 0))
+            result = q["h2_review"]["verification"]
+            self.assertEqual(result["status"],
+                             "improved" if sign < 0 else "unconfirmed", q)
+            self.assertEqual(result["repeats"], 4)
+            for key in ("total", "h2"):
+                self.assertEqual([(r["direction"], r["speed"])
+                                  for r in result[key]],
+                                 [(sign, v) for v in (46, 52, 58)])
+            self.assertAlmostEqual(cal.pc.store.tables[X][int(sign > 0)][2][1][1],
+                                   .011, delta=.000011)
+        self.assertEqual(len(cal.extra), 48)
+        self.assertTrue(all(k == "robust_verify" for _, _, k in cal.extra))
+        refit = tables.refit(cal.pc.store, data, "table", [X])[0][X][0]
+        self.assertEqual(refit, cal.pc.store.tables[X])
+
+    def test_h2_verify_abort_restores_profile(self):
+        pc = self.first(names=(X,))
+        before = run.state(pc)
+        with self.assertRaisesRegex(run.Err, "stopped"):
+            run.run(self.verify_plant(pc=pc, stop=True), PLAN)
+        self.assertEqual(before, run.state(pc))
+
+    def test_h2_verify_never_displaces_flagged_rechecks(self):
+        cal = self.directional()
+        cal.robust_h2_verify = True
+        run.run(cal, PLAN)
+        for q in cal.robust_results[X]["directions"]:
+            self.assertTrue(q["flagged"])
+            self.assertNotIn("h2_review", q)
+            self.assertEqual(q["decision"], "accepted")
+        self.assertLessEqual(len(cal.extra), robust.max_strokes(cal))
+
     def test_h2_review_requires_adjacent_and_reliable_measurements(self):
         def review(rows):
             checks = robust.quality.assess(rows, [40, 50, 60], probe_h2=True)

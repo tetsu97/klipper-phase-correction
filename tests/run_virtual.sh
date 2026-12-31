@@ -31,7 +31,10 @@ SET_KINEMATIC_POSITION X=125 Y=125 Z=100
 PHASE_CORRECTION_REF STEPPER=stepper_x MSCNT=100
 PHASE_CORRECTION_REF STEPPER=stepper_y MSCNT=100
 G
-# Fix only the copied verifier's shuffle for a reproducible testing order.
+# Fix both shuffles only in the private copy. ROBUST normally seeds
+# from the session timestamp, so a change of wall clock changes which
+# candidate sees each synthetic noise sample.
+sed -i 's/cal.session, m.name/"20261231-000000", m.name/g' klippy/extras/phase_correction/robust.py
 sed -i 's/random.Random()/random.Random(618)/' klippy/extras/phase_correction/verify.py
 # Compare every returned position at identical sample times. Only the
 # private copy carries this expensive test oracle.
@@ -174,4 +177,23 @@ print("Transient H2", out["decision"], out.get("candidate"))
 assert out["harmonic"] == 2 and out["decision"] == "accepted", out
 assert out["original"]["h"] == 2 and out["adaptive"]
 assert sum(x["kind"] == "robust_verify" for x in data["runs"]) in (24, 48)
+PYTHON
+
+# With this second deterministic order the repeated verification improves
+# but still fails the original-residual check. Keep that veto covered too.
+sed -i 's/20261231-000000/20261231-000005/g' klippy/extras/phase_correction/robust.py
+mkdir transient_veto
+sed -i "s!^results_dir: .*!results_dir: $W/transient_veto!" sim.cfg
+batch transient_veto
+"$PY" - transient_veto/calibration-*.json <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1]) as f:
+    st = json.load(f)["steppers"]["stepper_x"]
+out = st["robust"]
+assert out["harmonic"] == 2 and out["decision"] == "unchanged", out
+assert out["reason"] == "original calibration residual was smaller", out
+assert all(r["status"] == "improved" for r in out["total"] + out["h2"])
+assert not any(r.get("robust") for r in st["report"])
+print("Transient H2 original residual veto confirmed")
 PYTHON

@@ -102,9 +102,15 @@ def harmonic_lockin(a, theta, hs, fe):
     return _harmonics(detrend(a), theta, hs, fe)
 
 
+def _demodulate(ad, e):
+    """Project XYZ without allocating an N by 3 complex product."""
+    if ad.ndim == 2:
+        return (2.0 / len(ad)) * np.einsum("i,ij->j", e, ad)
+    return 2.0 * np.mean(ad * e)
+
+
 def _harmonics(ad, theta, hs, fe):
     """Harmonics of an already detrended channel or XYZ array."""
-    col = (lambda x: x[:, None]) if ad.ndim == 2 else (lambda x: x)
     w = None
     out = {}
     for h in hs:
@@ -113,9 +119,8 @@ def _harmonics(ad, theta, hs, fe):
             if w is None:
                 w = np.hanning(len(ad) + 2)[1:-1]
                 w = w / w.mean()
-            out[h] = 2.0 * np.mean(ad * col(w * e), axis=0)
-        else:
-            out[h] = 2.0 * np.mean(ad * col(e), axis=0)
+            e = w * e
+        out[h] = _demodulate(ad, e)
     return out
 
 
@@ -204,8 +209,7 @@ def lockin(samples, theta, hs, fe, fmax, per_axis=False):
         noise = [abs(2.0 * np.mean(ad * np.exp(-1j * q * theta)))
                  for q in NOISE_ORDERS if q * fe <= fmax] or [0.0]
         return out, float(np.sqrt(np.mean(np.square(noise))))
-    noise = [np.abs(2.0 * np.mean(
-        ad * np.exp(-1j * q * theta)[:, None], axis=0)) ** 2
+    noise = [np.abs(_demodulate(ad, np.exp(-1j * q * theta))) ** 2
         for q in NOISE_ORDERS if q * fe <= fmax] or [np.zeros(3)]
     sig = np.sqrt(np.mean(noise, axis=0))
     return out, sig if per_axis else float(np.sqrt(np.mean(sig ** 2)))

@@ -297,5 +297,26 @@ class AccelIntegrity(unittest.TestCase):
         self.assertGreater(gap, 0.03)
         self.assertEqual(measure.sample_gap(t, 2.0, 3.0), (0.0, 0.0))
 
+
+@unittest.skipIf(np is None, "needs numpy")
+class DenseXYZ(unittest.TestCase):
+    def test_xyz_against_independent_channels(self):
+        sa = load("signal_analysis")
+        rng = np.random.default_rng(20261231)
+        for fs in (3067, 8000, 15816, 32000):
+            xyz = rng.normal(size=(fs, 6))[:, ::2]
+            xyz[:, 2] += 9806.
+            theta = np.arange(fs)*(-2*np.pi*35.1/fs) + 2.4
+            hs = [1, 2, 4, 6, 8, 10, 12]
+            got, noise = sa.lockin(xyz, theta, hs, 35.1, 3979, True)
+            for i, a in enumerate(xyz.T):
+                expected, floor = sa.lockin(a, theta, hs, 35.1, 3979)
+                for h in hs:
+                    self.assertAlmostEqual(got[h][i], expected[h], places=11)
+                self.assertAlmostEqual(noise[i], floor, places=11)
+            _, pooled = sa.lockin(xyz, theta, hs, 35.1, 3979)
+            self.assertAlmostEqual(pooled, np.sqrt(np.mean(noise**2)))
+
+
 if __name__ == "__main__":
     unittest.main()

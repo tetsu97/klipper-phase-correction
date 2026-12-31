@@ -544,6 +544,9 @@ phase_history_batch(const int64_t *rows, int nr, const int64_t *clocks,
         int lo = 0, hi = llabs(r[4]);
         if (t >= r[1])
             lo = hi;
+        else if (t >= r[0] && !r[5])
+            // Equal intervals. The first edge already counts as a step.
+            lo = 1 + (int)((t - r[0]) / r[3]);
         else if (t >= r[0]) {
             while (lo < hi) {
                 int mid = (lo + hi + 1) / 2;

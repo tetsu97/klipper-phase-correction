@@ -35,7 +35,7 @@ def lookup(st, t, convention):
     try:
         ffi = st.ffi
         convert = stepper.get_mcu().print_time_to_clock
-        clocks = np.fromiter((convert(x) for x in t), np.int64, count=len(t))
+        clocks = np.fromiter(map(convert, t), np.int64, count=len(t))
         if clocks[0] <= 0 or clocks[-1] <= clocks[0]:
             return None
         # extract_old has exclusive endpoints. Never use a full buffer:

@@ -71,3 +71,18 @@ class History(unittest.TestCase):
         self.t[11] = 16
         self.pos[20] += 1
         self.assertIsNone(self.lookup())
+
+    def test_constant_intervals_before_at_and_after_edges(self):
+        for count in (1, 2, 17, 65535):
+            for sign in (-1, 1):
+                start, step = 2**35, 101
+                edges = start + step*np.arange(count, dtype=np.int64)
+                self.packets = self.ffi.new(
+                    "struct packet[]",
+                    [[sign*count, 0, start, int(edges[-1]), 17, step]])
+                self.stepper.dump_steps = lambda *args: (self.packets, 1)
+                self.t = np.sort(np.concatenate([edges-1, edges, edges+1]))
+                self.pos = 17 + sign*np.searchsorted(edges, self.t, side="right")
+                self.stepper.get_past_mcu_position = lambda x: (
+                    17 + sign*np.searchsorted(edges, x, side="right"))
+                np.testing.assert_array_equal(self.lookup(), self.pos)

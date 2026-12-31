@@ -1,6 +1,8 @@
 # Candidate selection, motion planning and bounded trial tables.
 # This file may be distributed under the terms of the GNU GPLv3 license.
-from . import extrapolate, models, profiles
+import math
+
+from . import extrapolate, models, profiles, quality
 from .signal_analysis import displacement_um
 
 
@@ -75,6 +77,43 @@ def plan(cal, m, tables, q, hs):
                 return None, "H%d outside sensor band at %g mm/s" % (h, speed)
         lengths[speed] = length
     return lengths, None
+
+
+def h2_reviews(rows, checks, sign, period):
+    """Rank unflagged interior H2 knots for inspection only.
+
+    The response to leaving out a knot has unknown phase relative to the
+    residual. The smaller of their magnitudes measures what is worth
+    investigating, not how much an alternative table would save.
+    """
+    from .verify import NOISE_SNR
+    track = {r["speed"]: r for r in rows if r["dir"] == sign and r["h"] == 2}
+    ranked = []
+    for q in checks:
+        # assess() only supplies neighbours for unique, accepted triples
+        # on consecutive planned speeds within the same direction.
+        if (q["h"] != 2 or q["dir"] != sign or q["status"] != "accepted"
+                or "neighbours" not in q):
+            continue
+        v = q["speed"]
+        row = track[v]
+        noise = row.get("noise")
+        gain = quality._vector(row, "G")
+        residual = quality._vector(row, "resid")
+        if (not gain or not residual or not noise or noise <= 0
+                or not math.isfinite(noise) or row.get("weak_retry")):
+            continue
+        response = abs(gain) * q["error_mrad"] / 1000.
+        strength = min(abs(residual), response)
+        if strength <= NOISE_SNR * noise or not math.isfinite(response):
+            continue
+        score = displacement_um(strength, 2, v, period)
+        ranked.append(dict(h=2, dir=sign, speed=v, neighbours=q["neighbours"],
+                           error_mrad=q["error_mrad"], score_um=score,
+                           residual_um=displacement_um(residual, 2, v, period),
+                           response_um=displacement_um(response, 2, v, period),
+                           noise_um=displacement_um(noise, 2, v, period)))
+    return sorted(ranked, key=lambda x: (-x["score_um"], x["speed"]))
 
 
 def ends(rows, speeds, period):

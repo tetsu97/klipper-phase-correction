@@ -164,6 +164,14 @@ def recheck(cal, m, plans, rows, tables):
         if cal.robust_end:
             log["endpoints"] = len(endpoints)
         results.append(log)
+        # A report-only fallback must never enter _recheck's motion queue.
+        if (sign is not None and cal.robust_h2 and not flagged and not endpoints
+                and not validation.interruption(cal, m)):
+            for item in candidates.h2_reviews(rows, checks, sign, m.period):
+                lengths, _ = candidates.plan(cal, m, tables, item, hs)
+                if lengths:
+                    log["h2_review"] = item
+                    break
         # Rebuild the next trial from the current rows and tables so an
         # accepted change in the opposite direction cannot be lost.
         tables = _recheck(cal, m, plans, rows, tables, hs, flagged, endpoints, log)

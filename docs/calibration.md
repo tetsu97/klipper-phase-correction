@@ -1229,6 +1229,18 @@ calibration or encountering a fatal error rolls back the entire run.
 The report stores the two results in `steppers.<name>.robust.directions`,
 with `direction` equal to 1 or -1. The panel displays each result.
 
+With both `ROBUST=2` and `ROBUST_H2=1`, a direction without a flagged
+point or endpoint can include an optional `h2_review` in its report.
+This suggests one interior speed for a separate experiment. It adds
+no motion and cannot change the profile or the decision. The two
+adjacent planned speeds must have accepted H2 measurements. The
+measured residual and the estimated response to interpolating across
+the middle point must both exceed twice the noise. The smaller of the
+two displacements (`score_um`) sets priority among feasible checks.
+The score gives no indication of whether interpolation would help.
+Compare the two tables at the centre and on both sides before drawing
+a conclusion.
+
 Allow up to **74 extra strokes per motor** or **122** with
 `ROBUST_ADAPTIVE=1`. The endpoint option also works independently in
 each direction. This mode rechecks flagged points. It does not insert

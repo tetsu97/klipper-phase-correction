@@ -329,6 +329,70 @@ class Robust(run.Base):
         self.assertEqual(neg["decision"], "accepted")
         self.assertEqual({d for _, d, _ in cal.extra}, {-1})
 
+    def test_unflagged_h2_review_is_directional_and_report_only(self):
+        for mode, h2 in ((2, True), (2, False), (1, True)):
+            self.fresh()
+            cal = self.plant(case="smooth", order=2)
+            cal.robust, cal.robust_h2 = mode, h2
+            original = cal.run_at
+
+            def stroke(m, v, sgn, length, cs, active, kind=None):
+                out, noise = original(m, v, sgn, length, cs, active, kind)
+                if v == 52 and sgn < 0:
+                    out[2] = 20000 * (cs.get(2, 0j) - .011)
+                    if abs(out[2]) < .2:
+                        out[2] = .2
+                return out, noise
+            cal.run_at = stroke
+            run.run(cal, PLAN)
+            result = run.read(cal.pc, "sim")["steppers"][X]["robust"]
+            self.assertEqual(cal.extra, [])
+            self.assertAlmostEqual(cal.pc.store.tables[X][0][2][1][1],
+                                   .011, delta=.000011)
+            if mode != 2:
+                self.assertNotIn("h2_review", result)
+                continue
+            pos, neg = result["directions"]
+            self.assertNotIn("h2_review", pos)
+            self.assertEqual(neg["decision"], "unchanged")
+            self.assertEqual(neg["flagged"], 0)
+            if not h2:
+                self.assertNotIn("h2_review", neg)
+                continue
+            q = neg["h2_review"]
+            self.assertEqual((q["speed"], q["dir"], q["neighbours"]),
+                             (52., -1, [40., 64.]))
+            self.assertGreater(q["score_um"], 2 * q["noise_um"])
+
+    def test_h2_review_requires_adjacent_and_reliable_measurements(self):
+        def review(rows):
+            checks = robust.quality.assess(rows, [40, 50, 60], probe_h2=True)
+            return candidates.h2_reviews(rows, checks, -1, .8)
+        a, b, c = [dict(speed=v, dir=-1, h=2, ok=True, c=[mag, 0.],
+                        noise=1., G=[10000., 0.], resid=[5., 0.])
+                   for v, mag in [(40, .01), (50, .011), (60, .01)]]
+        self.assertEqual(len(review([a, b, c])), 1)
+        for other in (dict(resid=[2., 0.]), dict(G=[2000., 0.]),
+                      dict(G=[float("nan"), 0.]), dict(noise=0.),
+                      dict(noise=float("nan")), dict(weak_retry=True),
+                      dict(c=[.016, 0.])):
+            self.assertEqual(review([a, dict(b, **other), c]), [], other)
+        for rows in ([b, c], [a, b, c, b], [a, b, dict(c, dir=1)],
+                     [a, b, dict(c, ok=False)], [a, b, dict(c, h=1)]):
+            self.assertEqual(review(rows), [])
+
+    def test_h2_review_ranks_by_displacement_without_crossing_directions(self):
+        speeds = [40, 50, 60, 70, 80]
+        rows = [dict(speed=v, dir=d, h=2, ok=True, noise=1., G=[10000., 0.],
+                     resid=[5. if v in (50, 70) else 0., 0.],
+                     c=[.011 if v in (50, 70) else .01, 0.])
+                for v in speeds for d in (-1, 1)]
+        checks = robust.quality.assess(rows, speeds, probe_h2=True)
+        for d in (-1, 1):
+            ranked = candidates.h2_reviews(rows[::-1], checks[::-1], d, .8)
+            self.assertEqual([(r["dir"], r["speed"]) for r in ranked],
+                             [(d, 50), (d, 70)])
+
     def test_fractional_knots_keep_raw_probe_speeds(self):
         for v in (52.125, 52.127):
             self.fresh()

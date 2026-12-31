@@ -12,6 +12,9 @@ MAX_STROKES = 37
 
 
 def max_strokes(cal):
+    if cal.robust_repair:
+        from .robust_repair import MAX_PER_DIRECTION
+        return 2 * MAX_PER_DIRECTION
     budget = MAX_STROKES + (6 * validation.REPEATS if cal.robust_adaptive else 0)
     return budget * (2 if cal.robust == 2 else 1)
 
@@ -187,6 +190,9 @@ def recheck(cal, m, plans, rows, tables):
     """Rank both directions before any trials. Keep one rollback scope."""
     hs = cal.hs_of(m)
     checks = quality.assess(rows, [v for v, _ in plans], probe_h2=cal.robust_h2)
+    if cal.robust_repair:
+        from .robust_repair import repair
+        return repair(cal, m, plans, rows, tables, hs, checks)
     orders = (1, 2) if cal.robust_h2 else (1,)
     targets = [q for q in checks if q["h"] in orders and q["status"] == "recheck"]
     ends = (candidates.ends(rows, [v for v, _ in plans], m.period)

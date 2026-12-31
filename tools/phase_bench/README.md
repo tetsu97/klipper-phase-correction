@@ -602,8 +602,9 @@ The offline functions support a separate experiment with measured data.
    sampled inside the interval. Report endpoint drift separately. Changing
    a neighbor can also change an interpolated value at an omitted speed.
 
-These are research thresholds. The helper adds no live calibration mode
-and does not authorize an automatic change after a successful check.
+These are research thresholds. The helper shares the decision rules
+with [experimental H2 repair](../../docs/calibration.md#experimental-directional-h2-repair).
+Running the offline tool never starts a calibration or changes a profile.
 
 To check the screen against a separate, paired OFF/ON report, add
 `--verify verify.json`. The output field `verification` includes the

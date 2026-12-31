@@ -73,6 +73,19 @@ assert.match(two, /Positive · Accepted/);
 assert.match(two, /Negative · Unchanged/);
 assert.match(two, /&lt;noise&gt;/);
 assert.equal((two.match(/Updated/g)||[]).length, 1);
+const repairCheck = {direction:1, decision:"unchanged", trigger:"repair",
+  speed:100, harmonic:2, candidate:"standard", probe_mrad:15,
+  probes:[{size:10},{size:15},{size:"<x>"}],
+  verification:[90,95,100,105,110].map(speed => ({speed,
+    pairs:Array(4).fill([.15, speed === 105 ? 1.75 : .5, 1])}))};
+const checked = robustQuality({robust:{directions:[repairCheck]}});
+assert.match(checked,/selected 10 mrad/);
+assert.match(checked,/100 · target/);
+assert.match(checked,/\+75\.0%/);
+assert.match(checked,/-85\.0%/);
+assert.doesNotMatch(checked,/<x>|selected 15 mrad/);
+repairCheck.verification[2].pairs[0] = [NaN,1,1];
+assert.doesNotMatch(robustQuality({robust:repairCheck}),/geometric mean|NaN/);
 const hint = {speed:100,residual_um:1.246,threshold_um:.5};
 const view = verification => robustQuality({robust:{directions:[{
   direction:-1,decision:"unchanged",h2_residual:hint,h2_review:{speed:90,verification}}]}});

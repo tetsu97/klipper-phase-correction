@@ -17,7 +17,7 @@ def plan_key(cal, plans):
     return (tracks, tuple(cal.center), getattr(cal, "z", None), cal.accel,
             getattr(cal, "travel_speed", None), cal.raw is not None,
             cal.gaps, cal.robust, cal.robust_h2, cal.robust_adaptive,
-            cal.robust_end, cal.robust_h2_verify)
+            cal.robust_end, cal.robust_h2_verify, cal.robust_repair)
 
 
 class CalibrationETA:

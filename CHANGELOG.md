@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* Add opt-in [directional H2 repair](docs/calibration.md#experimental-directional-h2-repair)
+  for independent motors. `ROBUST_REPAIR=1` compares isolated probes and
+  interpolation, then checks the target and surrounding speeds in new
+  paired runs. The report shows the decision for each direction.
+
 * [Time remaining](docs/calibration.md#time-remaining-on-repeat-runs)
   can use previous runs of the same long calibration plan. The web
   panel labels these estimates **past runs**. History stays in memory

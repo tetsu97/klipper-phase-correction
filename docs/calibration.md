@@ -69,7 +69,7 @@ PHASE_CORRECTION_CALIBRATE [STEPPER=<name>] [SPEEDS=<mm/s,...>]
     [MAX_SPEED=<toolhead mm/s>] [ACCEL=<motor mm/s^2>] [ACCEL_CHIP=<name>]
     [TRAVEL_SPEED=<mm/s>] [MODEL=table|static] [RAW=0|1] [GAPS=0|1]
     [MERGE=1 [SOURCE=<session>]]
-    [ROBUST=1|2 [ROBUST_H2=1 [ROBUST_END=1] [ROBUST_H2_VERIFY=1]] [ROBUST_ADAPTIVE=1]]
+    [ROBUST=1|2 [ROBUST_H2=1 [ROBUST_END=1] [ROBUST_H2_VERIFY=1] [ROBUST_REPAIR=1]] [ROBUST_ADAPTIVE=1]]
 ```
 
 All parameters are optional:
@@ -92,6 +92,7 @@ All parameters are optional:
 | `ROBUST_H2` | 0 | With ROBUST, consider H2 as well as H1 |
 | `ROBUST_END` | 0 | With ROBUST and ROBUST_H2, check one early H2 cutoff first |
 | `ROBUST_H2_VERIFY` | 0 | With ROBUST=2 and ROBUST_H2=1, measure one otherwise unflagged H2 interpolation per available direction for the report |
+| `ROBUST_REPAIR` | 0 | Experimental [directional H2 repair](#experimental-directional-h2-repair) with separate screening and interval checks |
 | `ROBUST_ADAPTIVE` | 0 | With ROBUST, allow a second set of four pairs per speed for a promising result |
 | `SOURCE` | none | with `MERGE=1`: the calibration session the speeds were chosen for (e.g. `20261209-101500`); refused before anything moves when the tables of any selected motor (every motor of a group) come from another one. The panel's button sends it |
 | `RAW` | `keep_raw` (0) | `1` also writes every stroke's accelerometer data as `raw-calibration-<session>.npz` (see [raw data](#raw-data)) |
@@ -1305,6 +1306,52 @@ Allow up to **74 extra strokes per motor** or **122** with
 `ROBUST_ADAPTIVE=1`. The endpoint option also works independently in
 each direction. This mode rechecks flagged points. It does not insert
 new intermediate speeds into the calibration plan.
+
+#### Experimental directional H2 repair
+
+This optional calibration mode moves the printer and can change the saved
+correction. Back up the current profile, use an idle homed printer with
+clear travel and supervise the measurement. Check that the installed
+version supports this option. Older versions can ignore unknown parameters.
+
+```text
+PHASE_CORRECTION_CALIBRATE STEPPER=stepper_y MODEL=table ROBUST=2 ROBUST_H2=1 ROBUST_REPAIR=1
+```
+
+Use the name of an independent motor. The usual ROBUST prerequisites
+apply. This mode replaces the regular rechecks with H2 trials only.
+Leave ROBUST_END, ROBUST_ADAPTIVE and ROBUST_H2_VERIFY off. No microphone
+is needed. Allow up to **102 extra strokes per direction, 204 per motor**
+beyond the estimate. The stroke counter shows an upper bound. The check
+can finish early.
+
+1. In each direction consider the largest H2 deviation of at least
+   12 mrad from polar interpolation between immediate accepted neighbors.
+   Skip triples containing added gap points. The threshold is experimental.
+   A large deviation can reflect real motor behavior.
+2. Hold the other orders fixed. Measure paired zero and probe responses
+   at three phases with three repeats each. Try 10, 15 and 20 mrad in
+   order until the estimated correction passes signal and fit checks
+   and changes by at most 2 mrad when any one repeat is omitted.
+3. At the target compare the original table with safe, distinct alternatives
+   from interpolation, a qualified 10 mrad measurement and the stable fit.
+   Both new pairs must reduce H2 and total harmonic displacement by more
+   than 10% while increasing broadband displacement by at most 5%.
+   Rank by the worse total ratio, then the worse H2 ratio.
+4. Test the winner on four fresh pairs per speed at the target, both
+   adjacent midpoints and both unchanged endpoints. Require at least
+   three successful pairs at the target. Reject a geometric mean increase
+   above 10% in total or broadband displacement at any interior test speed.
+   The endpoints are controls. The measured residual must also remain
+   below the uncorrected H2 magnitude.
+
+The report records trial sizes, screening ratios, verification pairs
+and the decision for each direction under `robust.directions`. Each
+verification triple is the candidate divided by the original for H2,
+harmonic total and broadband displacement, in that order. A failed trial
+keeps the original calibration point from this run. A cancellation or
+failed calibration restores the previous profile. Verify any accepted
+change with a separate run over the affected interval before printing.
 
 #### Including H2
 

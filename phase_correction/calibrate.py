@@ -124,7 +124,7 @@ def high_plan_note(m, speeds, current=None):
 
 class Calibration(Runner):
     robust = robust_h2 = robust_adaptive = robust_end = False
-    robust_h2_verify = False
+    robust_h2_verify = robust_repair = False
     joint_run = False   # JointCalibration: a JOINT=1 run
     merges = {}     # MERGE=1 (load_merge); empty: a normal calibration
     gaps = False    # GAPS=1: measure the flagged gaps in the same run
@@ -221,6 +221,14 @@ class Calibration(Runner):
             "ROBUST_H2_VERIFY", 0, minval=0, maxval=1))
         if self.robust_h2_verify and (self.robust != 2 or not self.robust_h2):
             raise gcmd.error("ROBUST_H2_VERIFY requires ROBUST=2 and ROBUST_H2=1")
+        self.robust_repair = bool(gcmd.get_int(
+            "ROBUST_REPAIR", 0, minval=0, maxval=1))
+        if self.robust_repair and (
+                self.robust != 2 or not self.robust_h2 or self.robust_end
+                or self.robust_h2_verify or self.robust_adaptive):
+            raise gcmd.error(
+                "ROBUST_REPAIR requires ROBUST=2 ROBUST_H2=1 without "
+                "ROBUST_END, ROBUST_ADAPTIVE or ROBUST_H2_VERIFY")
         self.robust_results = {}
         if self.robust:
             from . import robust
@@ -330,7 +338,7 @@ class Calibration(Runner):
         for name in m.members:
             self.pc.store.set_constant(name, m.member_cs(name, cs))
 
-    def run_at(self, m, v, sgn, delta, cs, active, kind=None):
+    def run_at(self, m, v, sgn, delta, cs, active, kind=None, *, band=False):
         """One cruise with the correction cs applied; lock-in of active.
         kind: probe / check / refine (run log)."""
         self.pc.idle()
@@ -348,6 +356,12 @@ class Calibration(Runner):
             return z, nz
         lock = self.lockin3 if self.axes3d else self.lockin
         z, nz, idx = lock(m, cap, v, active, axes=bare)
+        if band:
+            from .verify import Verification
+            wide = Verification.band_disp_um(*Verification.disp_spectrum(cap, idx))
+            self.log_run(m, v, sgn, cap, idx, {m.name: cs}, nz, kind,
+                         disp_band=wide)
+            return z, nz, wide
         self.log_run(m, v, sgn, cap, idx, {m.name: cs}, nz, kind)
         return z, nz
 

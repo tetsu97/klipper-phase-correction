@@ -23,6 +23,81 @@ class Robust(run.Base):
         pc.kin_rows = {X: (1., 1., 0.)}
         return pc
 
+    def repair_plant(self, case="good", pc=None):
+        cal = self.plant(pc=pc)
+        cal.robust, cal.robust_h2, cal.robust_repair = 2, True, True
+        cal.repairs = []
+
+        def stroke(m, v, sgn, length, cs, active, kind=None, *, band=False):
+            repair = kind.startswith("repair_") if kind else False
+            if repair:
+                cal.repairs.append((sgn, v, kind))
+            outlier = v == 52 and not repair and case != "smooth"
+            target = .026 if outlier else .01
+            if case == "local" and kind == "repair_verify" and sgn > 0 and v == 46:
+                target = .018
+            if case == "stop" and sgn < 0 and kind == "repair_verify":
+                cal.pc.stop_request = True
+            if case == "lost" and sgn < 0 and kind == "repair_screen":
+                cal._gap_warned = {X}
+            noise = .001
+            if kind == "repair_probe" and case == "overshoot":
+                noise = 1000.
+            out = {}
+            for h in run.HS:
+                z = cs.get(h, 0j) - (target if h == 2 else .002)
+                floor = .001 if outlier and h == 2 else .00001
+                out[h] = 20000 * (z if abs(z) > floor else floor)
+            if band:
+                high = (case == "band" and v == 58 and sgn < 0
+                        and abs(cs[2]) < .014)
+                return out, noise, 2. if high else 1.
+            return out, noise
+
+        cal.run_at = stroke
+        return cal
+
+    def test_repair_parameters(self):
+        params = dict(ROBUST=2, ROBUST_H2=1, ROBUST_REPAIR=1)
+        for option in (dict(ROBUST=1), dict(ROBUST_H2=0), dict(ROBUST_END=1),
+                       dict(ROBUST_ADAPTIVE=1), dict(ROBUST_H2_VERIFY=1)):
+            with self.assertRaisesRegex(run.Err, "ROBUST_REPAIR"):
+                run.construct(self.pc(), **dict(params, **option))
+        cal = run.construct(self.pc(), **params)
+        self.assertEqual(robust.max_strokes(cal), 204)
+        self.assertFalse(run.construct(self.pc(), ROBUST=2, ROBUST_H2=1).robust_repair)
+
+    def test_repair_per_direction_and_refit(self):
+        for case, accepted in (("good", {1, -1}), ("local", {-1}),
+                               ("band", {1}), ("smooth", set()),
+                               ("lost", {1}), ("overshoot", {1, -1})):
+            self.fresh()
+            cal = self.repair_plant(case)
+            run.run(cal, PLAN)
+            data = run.read(cal.pc, "sim")
+            logs = data["steppers"][X]["robust"]["directions"]
+            self.assertEqual({q["direction"] for q in logs
+                              if q["decision"] == "accepted"}, accepted,
+                             (case, [(q.get("reason"), q["strokes"]) for q in logs]))
+            self.assertLessEqual(len(cal.repairs), robust.max_strokes(cal))
+            self.assertEqual(sum(r["strokes"] for r in logs), len(cal.repairs))
+            if case == "smooth":
+                self.assertFalse(cal.repairs)
+            if case == "overshoot":
+                self.assertTrue(all(len(r["probes"]) == 3 and
+                                    r["candidate"] == "interp" for r in logs))
+            if case == "good":
+                self.assertTrue(all(len(r["probes"]) == 1 for r in logs))
+            refit = tables.refit(cal.pc.store, data, "table", [X])[0][X][0]
+            self.assertEqual(refit, cal.pc.store.tables[X])
+
+    def test_repair_stop_restores_previous_profile(self):
+        pc = self.first(names=(X,))
+        before = run.state(pc)
+        with self.assertRaisesRegex(run.Err, "stopped"):
+            run.run(self.repair_plant("stop", pc), PLAN)
+        self.assertEqual(before, run.state(pc))
+
     def test_end_requires_explicit_h2(self):
         for opts in ({}, {"ROBUST": 1}, {"ROBUST_H2": 1}):
             with self.assertRaisesRegex(run.Err, "ROBUST"):

@@ -2022,11 +2022,33 @@ function robustCard(st, q, direction) {
   const orders = Array.isArray(q.verified_orders) ? q.verified_orders.filter(Number.isInteger).map(h=>"H"+h) : [];
   const skipped = Array.isArray(q.skipped) ? q.skipped.filter(r=>Number.isFinite(r?.speed) &&
     Number.isInteger(r.harmonic)).map(r=>`H${r.harmonic} · ${r.speed} mm/s · ${esc(r.reason || "Skipped")}`) : [];
+  let repair = "";
+  if (q.trigger === "repair" && point) {
+    const probes = Array.isArray(q.probes) ? q.probes.filter(p => [10,15,20].includes(p?.size)) : [];
+    const size = q.candidate === "standard" ? 10 : q.candidate === "adaptive" &&
+      [10,15,20].includes(q.probe_mrad) ? q.probe_mrad : null;
+    if (probes.length) repair = `<p>H2 probes · ${probes.map(p => p.size).join(", ")} mrad${size ? " · selected " + size + " mrad" : ""}</p>`;
+    const rows = Array.isArray(q.verification) ? q.verification : [];
+    const checks = rows.filter(r => Number.isFinite(r?.speed) && Array.isArray(r.pairs) &&
+      r.pairs.length === 4 && r.pairs.every(p => Array.isArray(p) && p.length === 3 &&
+        p.every(x => Number.isFinite(x) && x > 0 && x < 1e6)));
+    if (checks.length === 5 && new Set(checks.map(r => r.speed)).size === 5) {
+      const body = checks.map(r => {
+        const cells = [0,1,2].map(i => {
+          const pct = 100 * Math.expm1(r.pairs.reduce((s,p) => s + Math.log(p[i]), 0) / 4);
+          return `<td>${pct > 0 ? "+" : ""}${fmt(pct,1)}%</td>`;
+        });
+        return `<tr><td>${r.speed}${r.speed === q.speed ? " · target" : ""}</td>${cells.join("")}</tr>`;
+      });
+      repair += `<div class="sub">Candidate vs original · geometric mean of 4 pairs per speed. Negative values mean less vibration. The first and last speeds are unchanged controls.</div>
+        <div style="overflow-x:auto"><table class="data"><thead><tr><th>Motor mm/s</th><th>H2</th><th>Total</th><th>Band</th></tr></thead><tbody>${body.join("")}</tbody></table></div>`;
+    }
+  }
   return `<section class="card pc-quality pc-robust"><h3>ROBUST · ${direction ? direction + " · " : ""}${accepted ? "Accepted" : "Unchanged"}</h3>
     ${review ? `<p><b>H2 interpolation at ${review.speed} mm/s</b> · ${status}. Measured point kept.</p>`
       : `<p><b>${title}</b>${q.candidate ? " · " + esc(q.candidate) : ""}</p>`}
     ${hint}
-    ${reason ? `<p>${esc(reason)}</p>` : ""}${comparison}
+    ${reason ? `<p>${esc(reason)}</p>` : ""}${comparison}${repair}
     ${graph ? `<div class="sub">Local paired check · total displacement${orders.length ? " · "+orders.join(", ") : ""}
     ${Number.isInteger(paired.repeats) ? " · "+paired.repeats+" pairs per speed" : ""}</div>
     <p>Original (top, 100%) and ${review ? "interpolation" : "candidate"} (bottom) at each speed. Lower is better.</p>${graph}` : ""}

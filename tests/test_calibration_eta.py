@@ -61,7 +61,7 @@ class Integration(unittest.TestCase):
             setattr(a, option, True)
             self.assertIsNone(eta.plan_key(a, plans))
         for option in ("robust", "robust_h2", "robust_h2_verify",
-                       "robust_adaptive", "robust_end", "gaps", "accel"):
+                       "robust_adaptive", "robust_end", "robust_repair", "gaps", "accel"):
             a = self.new("b")
             setattr(a, option, 2)
             self.assertNotEqual(key, eta.plan_key(a, plans))

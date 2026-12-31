@@ -1,6 +1,7 @@
 """Offline-only four-way H2 search and paired stopping rules."""
 import importlib.util
 import itertools
+import random
 from pathlib import Path
 import sys
 import unittest
@@ -77,4 +78,30 @@ class DirectionBench(unittest.TestCase):
         results = {r["policy"]: r for r in rows}
         for name in ("four_adaptive", "repeat_adaptive"):
             self.assertEqual(results[name]["total"], results[name+"_last"]["total"])
+        self.assertIs(bench.STROKE, bench.plant.Plant.stroke)
+
+    def test_priority_does_not_change_rng_consumption_or_arm_order(self):
+        old = [(v, .01, 0.) for v in (90, 100, 110)]
+        new = [(90, .02, 0.), (100, .01, 0.), (110, .015, 0.)]
+        normal, trial = random.Random(12), random.Random(12)
+        priority = bench.PriorityOrder(trial, {1: old}, {1: new}, 1)
+        speeds = [90, 100, 110]
+        normal.shuffle(speeds[:])
+        priority.shuffle(speeds)
+        self.assertEqual(speeds, [100, 110, 90])
+        for _ in speeds:
+            a = ["base", "candidate"]
+            b = a[:]
+            normal.shuffle(a)
+            priority.shuffle(b)
+            self.assertEqual(a, b)
+        self.assertEqual(normal.getstate(), trial.getstate())
+
+    def test_order_last_check_keeps_acceptance(self):
+        runs = bench.batch((335877, "asymmetric", bench.ORDER))
+        self.assertEqual(len(runs), 15)
+        by_name = {r["policy"]: r for r in runs}
+        for name in ("h2", "four_adaptive", "repeat_adaptive"):
+            for key in ("selections", "total"):
+                self.assertEqual(by_name[name][key], by_name[name+"_last"][key])
         self.assertIs(bench.STROKE, bench.plant.Plant.stroke)

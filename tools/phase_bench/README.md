@@ -463,6 +463,7 @@ tool=tools/phase_bench/direction_bench.py
 python3 "$tool" "$lab/directions.csv" --count 2048 --jobs 4
 python3 "$tool" "$lab/holdout.csv" --holdout --count 2048 --jobs 4
 python3 "$tool" "$lab/drift.csv" --drift --count 512 --jobs 4
+python3 "$tool" "$lab/order.csv" --order --count 512 --jobs 4
 ```
 
 Each seed is paired across policies for the asymmetric and coupled plants.
@@ -495,6 +496,15 @@ capture losses exercise rollback. Exclude these rows from cost comparisons.
   The `_last` variants shorten only the final direction of the single
   simulated motor. This is not equivalent to doing it after each motor
   in a multi-motor calibration.
+- `--order` runs the same late drift model with fresh seeds starting at
+  335872. For each of `h2`, `four_adaptive` and `repeat_adaptive`, compare
+  the regular, `_fast`, `_last`, `_risk` and `_risk_fast` variants. The
+  risk variants put the smallest relative correction change first in
+  each block, using `abs(new - old) / (0.001 + abs(old))` in radians.
+  The idea is to test the least promising speed early. The shuffle still
+  consumes the same random draws. Compare `selections` as well as `total`
+  and stroke count. The number of accepted changes alone can hide a
+  switch between directions.
 
 `total` uses the plant's fixed evaluation speeds after settling. For each
 trial the benchmark also checks the affected interval at 0.5 mm/s spacing.

@@ -87,6 +87,28 @@ def stop_after(samples, centre, h, hs, adaptive, *, prefix=False):
     return None if prefix else len(samples)
 
 
+class PriorityOrder:
+    """Try the speed with the smallest fractional correction change first.
+
+    This is a risk proxy, not a measured benefit. Consume the same shuffle
+    as the regular policy. Randomize ties and preserve each arm shuffle.
+    """
+    def __init__(self, rng, original, trial, key):
+        self.rng = rng
+        self.original = original[key]
+        self.trial = trial[key]
+
+    def _fraction(self, speed):
+        old = models.lookup(self.original, speed)
+        new = models.lookup(self.trial, speed)
+        return abs(new - old) / (.001 + abs(old))
+
+    def shuffle(self, items):
+        self.rng.shuffle(items)
+        if len(items) == 3:  # three speeds, two arms
+            items.sort(key=self._fraction)
+
+
 def score(p, m, tabs, sign, v):
     orders = tuple(plant.harness.HS) + getattr(p, "auxiliary", ())
     return math.sqrt(sum(p.residual(tabs, h, v, sign)**2
@@ -106,7 +128,7 @@ def truth(p, m, speeds, sign, before, trial):
 
 
 def run(seed, name, policy):
-    if policy not in POLICIES + HOLDOUT + DRIFT:
+    if policy not in POLICIES + HOLDOUT + DRIFT + ORDER:
         raise ValueError(policy)
     four = policy.startswith(("four", "repeat"))
     adaptive = "adaptive" in policy
@@ -133,6 +155,8 @@ def run(seed, name, policy):
         # Only one motor is simulated. The negative direction is measured
         # last. This shortcut would not hold for the first of two motors.
         allow_stop = shorten or (policy.endswith("_last") and sign == -1)
+        if "_risk" in policy:
+            rng = PriorityOrder(rng, original, trial, (log["harmonic"], int(sign > 0)))
         samples = []
         p = cal.run_at.__self__
 
@@ -207,6 +231,9 @@ HOLDOUT = ("base", "h2", "fast", "adaptive", "adaptive_fast",
 DRIFT = ("base", "four_adaptive", "four_adaptive_fast", "repeat_adaptive",
          "repeat_adaptive_fast", "four_adaptive_last", "repeat_adaptive_last",
          "h2", "fast")
+ORDER = tuple(name + suffix
+              for name in ("four_adaptive", "repeat_adaptive", "h2")
+              for suffix in ("", "_fast", "_last", "_risk", "_risk_fast"))
 STROKE = plant.Plant.stroke
 
 
@@ -223,7 +250,7 @@ def late_drift(self, m, v, s, length, cs, active, kind=None):
 
 def batch(task):
     seed, name, policies = task
-    if policies == DRIFT:
+    if policies in (DRIFT, ORDER):
         with patch.object(plant.Plant, "stroke", late_drift):
             rows = [run(seed, name, policy) for policy in policies]
     else:
@@ -241,6 +268,8 @@ if __name__ == "__main__":
                        help="compare early stops and repeat-only on fresh seeds")
     group.add_argument("--drift", action="store_true",
                        help="stress checks during ongoing drift, drift seeds only")
+    group.add_argument("--order", action="store_true",
+                       help="compare speed order and early stops under late drift")
     ap.add_argument("--count", type=int, default=64)
     ap.add_argument("--start", type=int)
     ap.add_argument("--jobs", type=int, default=1)
@@ -248,12 +277,14 @@ if __name__ == "__main__":
     if args.jobs < 1 or args.count < 1:
         ap.error("positive count and workers required")
     if args.start is None:
-        args.start = 294912 if args.drift else (278528 if args.holdout else 262144)
-    if args.drift and args.start % len(plant.KINDS):
+        args.start = (335872 if args.order else 294912 if args.drift
+                      else 278528 if args.holdout else 262144)
+    if (args.drift or args.order) and args.start % len(plant.KINDS):
         ap.error("drift start must be a multiple of the number of plant kinds")
     with args.output.open("x") as f, multiprocessing.Pool(args.jobs) as pool:
-        policies = DRIFT if args.drift else (HOLDOUT if args.holdout else POLICIES)
-        if args.drift:
+        policies = (ORDER if args.order else DRIFT if args.drift
+                    else HOLDOUT if args.holdout else POLICIES)
+        if args.drift or args.order:
             seeds = (args.start + i*len(plant.KINDS) + plant.KINDS.index("drift")
                      for i in range(args.count))
         else:

@@ -5,6 +5,32 @@ import statistics
 
 
 def configure(cal, m, plan, policy, plant):
+    if policy == "predict_h2":
+        from knot_check import next_knot
+
+        def by_error(m, plan, rows):
+            v = next_knot(rows, m.period)
+            return [(v, 1.)] if v else []
+
+        cal.gap_plan = by_error
+        return plan
+    if policy == "probe_snr":
+        # Use the most recent response in this direction. Retain the
+        # calibrator's explicit overrides for retries and weak harmonics.
+        original = cal.point_steps
+        last = {}
+
+        def point(m, v, sign, *args, **kwargs):
+            if not kwargs and sign in last:
+                kwargs["probe"] = last[sign]
+            result = yield from original(m, v, sign, *args, **kwargs)
+            required = [8*r["noise"]/abs(r["G"]) for h, r in result.items()
+                        if h <= 2 and r["G"] and r["noise"] > 0]
+            last[sign] = min(.018, max(.006, max(required, default=.010)))
+            return result
+
+        cal.point_steps = point
+        return plan
     if policy == "dense":
         return sorted(plan+[(90., 1.), (110., 1.)])
     if policy in ("risk", "risk_h2", "both_h2", "first_h2", "last_h2"):

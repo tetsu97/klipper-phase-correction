@@ -428,3 +428,24 @@ the H2 target and an order-dependent phase offset. Calibration still sees
 only H1, H2, H4 and H8. Compare policies to base **within** a model since
 the totals include different orders. These parameters are hypothetical.
 No physical coupling coefficients were inferred from a single printer.
+
+### Held-out knots and probe size
+
+Use `knot_check.leave_one_out(rows, period_mm)` on a single motor's
+unmerged calibration report. For each accepted triple, hide the middle
+correction and compare a short polar arc, a Cartesian chord and a switch
+to the chord above 60 degrees of phase separation. Each error is the
+distance to the measured correction times its local response converted
+to micrometres. This proxy includes measurement noise. Verify on hardware
+before treating a smaller error as an improvement. The priority score
+only uses the two visible endpoints.
+
+In `plant_replay.py`, `predict_h2` uses that score to choose at most one
+additional H2 midpoint in 64–120 mm/s and retains the original knots of
+all other orders. Compare with `first_h2` (fixed 90), `risk_h2` (existing
+relative score), and `guard_bounded` (different budget and validation).
+The independent `probe_snr` experiment uses the preceding response in
+each direction to request a 6–18 mrad probe targeting eight times the
+estimated noise for H1 and H2. It leaves explicit retry sizes intact.
+These are simulator options only. For unguarded policies score every
+successful seed with `plant_grid.py` without `--changed-only`.

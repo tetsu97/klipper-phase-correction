@@ -283,3 +283,41 @@ class Coupling(unittest.TestCase):
         self.assertEqual(plant_grid.pair((0, "base", "coupled"))[7:10], (0, 0, 0))
         self.assertEqual(plant.simulate(6, "guard_bounded", plant_name="coupled")["state"],
                          "rollback")
+
+
+class KnotPrediction(unittest.TestCase):
+    def test_short_arc_and_switch(self):
+        import knot_check as k
+        x, y = complex(-1., .01), complex(-1., -.01)
+        v = k.estimates(x, y, .5)
+        self.assertAlmostEqual(v["polar"].real, -abs(x))
+        self.assertEqual(v["polar"], v["switch"])
+        self.assertAlmostEqual(abs(k.estimates(1, -1, .5)["switch"]), 0)
+        with self.assertRaises(ValueError):
+            k.estimates(0, 1, .5)
+
+    def test_withheld_value_does_not_influence_priority(self):
+        import knot_check as k
+        rows = [dict(h=2, dir=1, speed=v, ok=True, c=(a, 0), G=(1e5, 0),
+                     noise=1., d=(100, 0))
+                for v, a in [(80, .01), (90, .011), (100, .012)]]
+        a, = k.leave_one_out(rows, .8)
+        self.assertAlmostEqual(a["polar"], 0.)
+        rows[1]["c"] = (0, .009)
+        b, = k.leave_one_out(rows, .8)
+        self.assertEqual(a["predicted"], b["predicted"])
+        self.assertGreater(b["polar"], a["polar"])
+        rows[1]["ok"] = False
+        self.assertEqual(list(k.leave_one_out(rows, .8)), [])
+        self.assertIsNone(k.next_knot(rows, .8))
+        self.assertEqual(k.next_knot(rows[::2], .8), 90.)
+        with self.assertRaises(ValueError):
+            list(k.tracks(rows+rows))
+
+    def test_synthetic_variants(self):
+        for mode in ("predict_h2", "probe_snr"):
+            row = plant.simulate(229376, mode, plant_name="coupled")
+            self.assertEqual(row, plant.simulate(229376, mode, plant_name="coupled"))
+            self.assertNotEqual(row["mid"], plant.simulate(
+                229376, plant_name="coupled")["mid"])
+            self.assertEqual(plant.simulate(229382, mode)["state"], "rollback")

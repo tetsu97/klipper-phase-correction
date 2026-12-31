@@ -386,3 +386,20 @@ from the replay CSV and treats older files as standard. Four subdivisions
 evaluate 1,122 direction and speed combinations including the integer grid.
 The output also counts integer-only regressions and cells exceeding the
 more sensitive 5% and 0.005 µm threshold.
+
+### Offline order screening
+
+Run `python3 tools/phase_bench/order_scan.py raw-*.npz > strokes.csv`
+with NumPy. Use one copy of each session. The scanner uses the longest
+continuous part of the trimmed cruise, the projection along motion and
+the electrical angle saved in RAW. H columns are Hann-weighted peak
+accelerations in mm/s² for orders with at least six cycles. The frequency
+spectrum uses a uniform time grid and a Hann PSD up to 0.375 times the
+measured sample rate. The peak and RMS band covers 270–340 Hz.
+`prom` is the nominal line power relative to the median local background
+in dB, outside 2.5 native bins and within 0.12 electrical orders, only
+when at least four bins fit on each side. Missing metrics are blank.
+This is a screening statistic, not a significance test. Check for lines
+moving with speed, compare matching motor, direction, session, speed and
+repeat, and keep probes separate from verification. Do not equate
+acceleration with sound pressure or use these values as calibration input.

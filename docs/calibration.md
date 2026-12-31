@@ -1242,7 +1242,22 @@ The score gives no indication of whether interpolation would help.
 Compare the two tables at the centre and on both sides before drawing
 a conclusion.
 
-To measure that suggestion during calibration, use
+The same direction can also report `h2_residual` for one accepted H2
+point worth measuring again. The first and last speeds are eligible too.
+A poor neighbour can affect an interpolation test, so this speed can
+differ from the suggested interior speed. The panel shows the remaining
+H2 displacement and the experimental threshold, both in µm.
+The threshold is the largest of 0.05 µm, twice the measured noise at H2
+and the smaller of 0.5 µm and 20% of the original H2 displacement.
+The largest residual divided by its threshold wins, provided the ratio
+is at least one. This ranking adds no moves and never replaces a point.
+A repeat measurement is needed to tell whether a different fit would help.
+
+To measure the interpolation suggestion during calibration, enable
+**Check each motor direction separately** and **Test H2 interpolation**
+in the panel's new calibration dialog. Both default to off. The second
+option appears only when the plugin advertises support for every
+selected motor. The equivalent console command is
 `PHASE_CORRECTION_CALIBRATE ROBUST=2 ROBUST_H2=1 ROBUST_H2_VERIFY=1`.
 This experimental option uses only the accelerometer. It compares
 the original table with a temporary copy missing the selected H2 point.

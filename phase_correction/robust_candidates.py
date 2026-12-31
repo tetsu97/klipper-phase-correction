@@ -79,6 +79,37 @@ def plan(cal, m, tables, q, hs):
     return lengths, None
 
 
+def h2_residual(rows, sign, period):
+    """Report the strongest remaining H2, including the first and last knot.
+
+    This is a measurement priority only. A large residual does not tell
+    us whether a different coefficient would improve the result.
+    """
+    from .verify import NOISE_SNR
+    best = None
+    for row in rows:
+        if (row["h"] != 2 or row["dir"] != sign or not row.get("ok")
+                or row.get("weak_retry")):
+            continue
+        v, noise = row["speed"], row.get("noise")
+        before = quality._vector(row, "d")
+        after = quality._vector(row, "resid")
+        if (not before or not after or not quality._vector(row, "G")
+                or not noise or not math.isfinite(noise) or noise <= 0):
+            continue
+        base = displacement_um(before, 2, v, period)
+        residual = displacement_um(after, 2, v, period)
+        floor = displacement_um(noise, 2, v, period)
+        threshold = max(.05, NOISE_SNR * floor, min(.5, .2 * base))
+        ratio = residual / threshold
+        if not math.isfinite(ratio) or ratio < 1:
+            continue
+        if best is None or (ratio, -v) > (best["ratio"], -best["speed"]):
+            best = dict(speed=v, residual_um=residual, threshold_um=threshold,
+                        noise_um=floor, ratio=ratio)
+    return best
+
+
 def h2_reviews(rows, checks, sign, period):
     """Rank unflagged interior H2 knots for inspection only.
 

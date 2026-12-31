@@ -73,6 +73,22 @@ assert.match(two, /Positive · Accepted/);
 assert.match(two, /Negative · Unchanged/);
 assert.match(two, /&lt;noise&gt;/);
 assert.equal((two.match(/Updated/g)||[]).length, 1);
+const hint = {speed:100,residual_um:1.246,threshold_um:.5};
+const view = verification => robustQuality({robust:{directions:[{
+  direction:-1,decision:"unchanged",h2_residual:hint,h2_review:{speed:90,verification}}]}});
+const improved = view({status:"improved",total:q.total,repeats:4});
+assert.match(improved,/Negative · Unchanged/);
+assert.match(improved,/H2 interpolation at 90 mm.s/);
+assert.match(improved,/Improved in the paired test. Measured point kept/);
+assert.match(improved,/100 mm.s warrants a repeat/);
+assert.match(improved,/1.246 µm/);
+assert.match(improved,/4 pairs per speed/);
+assert.match(improved,/width:25%/);
+assert.doesNotMatch(improved,/No eligible point|Accepted/);
+assert.match(view(),/Suggested comparison only/);
+assert.match(view({status:"skipped",reason:"<x>"}),/Comparison skipped.*[\s\S]*&lt;x&gt;/);
+assert.match(view({status:"unconfirmed",detail:"<test>"}),/Improvement unconfirmed/);
+assert.doesNotMatch(view({status:"unconfirmed",detail:"<test>"}),/<test>/);
 const speeds = [80,100,120,280];
 const st = {speeds, accel_chip:"chip", period_mm:.8, members:["x"], fingerprint:"ok",
   tables:{"1-pos":[[280,.01,0]]}, report:speeds.map(speed => ({speed, dir:1, ok:true, h:1, c:[.01,0]}))};

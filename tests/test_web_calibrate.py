@@ -39,7 +39,7 @@ const api = new Function(pre + "\n" + m[1] + "\nreturn { mergePlan, gapSpeeds, s
 const ac = n => n ? ` AC[${n}]` : " AC";
 const inp = JSON.parse(fs.readFileSync(0, "utf8"));
 const out = inp.calls.map(([fn, ...a]) => {
-  if (fn === "calCommands") return api.calCommands(api.calChoices(a[0]), a[1], a[2], ac, a[3]);
+  if (fn === "calCommands") return api.calCommands(api.calChoices(a[0]), a[1], a[2], ac, a[3], a[4]);
   if (fn === "addCommands") return api.addCommands(a[0], a[1], ac);
   if (fn === "MERGE_TOL") return api.MERGE_TOL;
   const r = api[fn](...a);
@@ -168,6 +168,19 @@ class CalibrateDialog(unittest.TestCase):
         base = "PHASE_CORRECTION_CALIBRATE"
         self.assertEqual(cmds, [[base + suffix + " AC"] for suffix in
                                ("", " ROBUST=2 ROBUST_H2=1", " ROBUST=2", "", "")])
+
+    def test_interpolation_requires_both_opt_ins_and_motor_support(self):
+        both = {"robust_directions": 2, "robust_h2_verify": True}
+        xy = status(stepper_x=both, stepper_y=both)
+        old = status(stepper_x=both, stepper_y={"robust_directions": 2})
+        cmds = run_js([["calCommands", pc, False, "", enabled, verify]
+                       for pc, enabled, verify in (
+                           (xy, True, True), (old, True, True),
+                           (xy, False, True), (xy, True, False))])
+        base = "PHASE_CORRECTION_CALIBRATE"
+        check = " ROBUST=2 ROBUST_H2=1"
+        self.assertEqual(cmds, [[base + suffix + " AC"] for suffix in
+                               (check + " ROBUST_H2_VERIFY=1", check, "", check)])
 
     def test_choices(self):
         plain = status(stepper_x={"tables": "single", "merge": None})

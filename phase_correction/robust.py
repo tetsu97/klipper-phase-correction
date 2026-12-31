@@ -205,6 +205,9 @@ def recheck(cal, m, plans, rows, tables):
         # Use only a vacant direction. No fallback may replace a flagged trial.
         if (sign is not None and cal.robust_h2 and not flagged and not endpoints
                 and not validation.interruption(cal, m)):
+            residual = candidates.h2_residual(rows, sign, m.period)
+            if residual:
+                log["h2_residual"] = residual
             for item in candidates.h2_reviews(rows, checks, sign, m.period):
                 lengths, _ = candidates.plan(cal, m, tables, item, hs)
                 if lengths:

@@ -1986,7 +1986,17 @@ function robustCard(st, q, direction) {
   const accepted = q.decision === "accepted";
   const point = [1,2].includes(q.harmonic) && [1,-1].includes(q.direction) && Number.isFinite(q.speed);
   const title = point ? `H${q.harmonic}${q.direction > 0 ? "+" : "−"} at ${q.speed} mm/s` : "Local check";
-  const reason = q.detail || q.reason || (!accepted && !point ? "No eligible point" : "");
+  const review = !point && !accepted && Number.isFinite(q.h2_review?.speed) ? q.h2_review : null;
+  const residual = q.h2_residual;
+  const hint = [residual?.speed, residual?.residual_um, residual?.threshold_um].every(Number.isFinite)
+    ? `<p>H2 at ${residual.speed} mm/s warrants a repeat measurement. Residual ${fmt(residual.residual_um,3)} µm
+        exceeds or equals the review threshold of ${fmt(residual.threshold_um,3)} µm. This flag alone never changes a point.</p>` : "";
+  const check = review?.verification;
+  const paired = check || q;
+  const status = check?.status === "improved" ? "Improved in the paired test"
+    : check?.status === "unconfirmed" ? "Improvement unconfirmed"
+    : check?.status === "skipped" ? "Comparison skipped" : "Suggested comparison only";
+  const reason = review ? check?.detail || check?.reason : q.detail || q.reason || (!accepted && !point && !hint ? "No eligible point" : "");
   const rows = Array.isArray(st.report) ? st.report.filter(r => r?.dir === q.direction && r.h === q.harmonic) : [];
   function coefficient(r) {
     if (!r?.ok || !Array.isArray(r.c) || r.c.length !== 2 || !r.c.every(Number.isFinite)) return "–";
@@ -2000,7 +2010,7 @@ function robustCard(st, q, direction) {
       (previous.length ? ` · last at ${Math.max(...previous.map(r => r.speed))} mm/s` : "");
     comparison = `<div class="pc-top"><div>Original<br>${before}</div><div>Updated<br>${coefficient(current)}</div></div>`;
   }
-  const cells = Array.isArray(q.total) ? q.total.filter(r => Number.isFinite(r?.speed) &&
+  const cells = Array.isArray(paired.total) ? paired.total.filter(r => Number.isFinite(r?.speed) &&
     Number.isFinite(r.change) && r.change >= -1 && r.change < 1e6) : [];
   const scale = Math.max(1, ...cells.map(r => 1 + r.change));
   const graph = cells.map(r => {
@@ -2013,11 +2023,13 @@ function robustCard(st, q, direction) {
   const skipped = Array.isArray(q.skipped) ? q.skipped.filter(r=>Number.isFinite(r?.speed) &&
     Number.isInteger(r.harmonic)).map(r=>`H${r.harmonic} · ${r.speed} mm/s · ${esc(r.reason || "Skipped")}`) : [];
   return `<section class="card pc-quality pc-robust"><h3>ROBUST · ${direction ? direction + " · " : ""}${accepted ? "Accepted" : "Unchanged"}</h3>
-    <p><b>${title}</b>${q.candidate ? " · " + esc(q.candidate) : ""}</p>
+    ${review ? `<p><b>H2 interpolation at ${review.speed} mm/s</b> · ${status}. Measured point kept.</p>`
+      : `<p><b>${title}</b>${q.candidate ? " · " + esc(q.candidate) : ""}</p>`}
+    ${hint}
     ${reason ? `<p>${esc(reason)}</p>` : ""}${comparison}
     ${graph ? `<div class="sub">Local paired check · total displacement${orders.length ? " · "+orders.join(", ") : ""}
-    ${Number.isInteger(q.repeats) ? " · "+q.repeats+" pairs per speed" : ""}</div>
-    <p>Original (top, 100%) and candidate (bottom) at each speed. Lower is better.</p>${graph}` : ""}
+    ${Number.isInteger(paired.repeats) ? " · "+paired.repeats+" pairs per speed" : ""}</div>
+    <p>Original (top, 100%) and ${review ? "interpolation" : "candidate"} (bottom) at each speed. Lower is better.</p>${graph}` : ""}
     ${skipped.length ? `<details><summary>Skipped points</summary>${skipped.join("<br>")}</details>` : ""}</section>`;
 }
 
@@ -3580,7 +3592,8 @@ function calChoices(p) {
   const robust = motors.length && motors.every(m => m.size === 1 &&
     [1,2].includes(cs[m.n]?.robust_directions))
     ? Math.min(...motors.map(m => cs[m.n].robust_directions)) : 0;
-  return { motors, pairs, splittable, robust, others: motors.filter(m => m.size > 2),
+  const verifyH2 = robust === 2 && motors.every(m => cs[m.n]?.robust_h2_verify === true);
+  return { motors, pairs, splittable, robust, verifyH2, others: motors.filter(m => m.size > 2),
     installed: motors.some(m => m.tables !== "none"),
     // the pairs have a table per motor now: keep that choice
     splitNow: splittable.some(m => m.tables === "split") };
@@ -3589,9 +3602,10 @@ function calChoices(p) {
 // and refuses a group it cannot split, and STEPPER= takes one motor
 // (group): next to a group that keeps its shared table, one command per
 // motor.  spArgs: SPEEDS= / MAX_SPEED=; acArgs(motor): ACCEL_CHIP_...=
-function calCommands(ch, split, spArgs, acArgs, directional = false) {
+function calCommands(ch, split, spArgs, acArgs, directional = false, verifyH2 = false) {
   if (directional && !split && ch?.robust)
-    spArgs += " ROBUST=2" + (ch.robust === 2 ? " ROBUST_H2=1" : "");
+    spArgs += " ROBUST=2" + (ch.robust === 2 ? " ROBUST_H2=1" : "")
+      + (verifyH2 && ch.verifyH2 ? " ROBUST_H2_VERIFY=1" : "");
   const sp = split && ch ? ch.splittable.map(m => m.n) : [];
   if (!sp.length) return ["PHASE_CORRECTION_CALIBRATE" + spArgs + acArgs()];
   if (ch.motors.every(m => m.size === 1 || sp.includes(m.n))) return ["PHASE_CORRECTION_CALIBRATE SPLIT=1" + spArgs + acArgs()];
@@ -3640,7 +3654,7 @@ async function calForm(f, af) {
     t.add = t.suggest.slice();
   }));
   const addable = motors.filter(m => tg[m.n] && !tg[m.n].why);
-  let mode = "new", split = !!ch && ch.splitNow, directional = false;
+  let mode = "new", split = !!ch && ch.splitNow, directional = false, verifyH2 = false;
   const row = m => {
     const t = tg[m.n], pl = mergePlan(t.plan, t.add, maxPoints), over = t.add.filter(v => v * t.un > lim + 1e-9);
     return { t, pl, err: pl.error || (over.length ? `${over.join(", ")} mm/s is above the toolhead limit (${fmt(lim, 0)} mm/s toolhead speed)` : "") };
@@ -3650,7 +3664,7 @@ async function calForm(f, af) {
   f.secOf = n => splitOn() && ch.splittable.some(m => m.n === n) ? sps.split || 1.8 * sec : null;
   const cmds = () => mode === "add"
     ? addCommands(addable.filter(m => tg[m.n].add.length).map(m => Object.assign({ n: m.n, speeds: tg[m.n].add }, tg[m.n])), motors.length, af.args)
-    : calCommands(ch, splitOn(), f.args(), af.args, directional);
+    : calCommands(ch, splitOn(), f.args(), af.args, directional, verifyH2);
   // the tables changed while the dialog was open (another calibration, a
   // restore): the speeds were chosen for other tables
   const stale = () => mode !== "add" ? "" : addable.filter(m => tg[m.n].add.length && (pc().sources || {})[m.n] !== tg[m.n].session).map(m => `The tables of ${m.label} no longer come from calibration ${tg[m.n].session}`).join("; ");
@@ -3665,7 +3679,12 @@ async function calForm(f, af) {
       <span><b>Check each motor direction separately</b> (experimental ROBUST=2)</span></label>
     <div class="muted small">Recheck up to one flagged ${ch.robust === 2 ? "H1 or H2" : "H1"} point per direction.
       Each direction keeps its original fit unless the replacement passes verification.
-      Allow up to 74 extra strokes per motor beyond the estimate.</div></div>`;
+      Allow up to 74 extra strokes per motor beyond the estimate.</div>
+    ${ch.verifyH2 ? `<div id="cal-h2-extra" hidden style="margin-top:8px">
+      <label class="toggle"><input type="checkbox" id="cal-h2-verify">
+        <span><b>Test H2 interpolation</b> (report only)</span></label>
+      <div class="muted small">If no other point needs a check, compare the measured table with a copy missing one H2 point.
+        Uses 24 strokes per eligible direction within the same budget. The measured point is kept.</div></div>` : ""}</div>`;
   const html = !ch ? "" : `${ch.installed ? `<div class="sp-row" style="margin-bottom:2px"><span class="muted">What to do</span><span class="chip" data-mode="new">New calibration</span><span class="chip" data-mode="add">Add speeds to the current calibration</span></div>
     <div class="muted small" id="cal-mode-note"></div><div id="cal-add" hidden></div>` : ""}${pairsHtml}${robustHtml}`;
   const drawAdd = el => {
@@ -3718,7 +3737,13 @@ async function calForm(f, af) {
     if (!ch) return;
     el.querySelectorAll("[data-mode]").forEach(c => c.onclick = () => { if (c.dataset.mode === "add" && !addable.length) return; mode = c.dataset.mode; draw(el); });
     const robust = el.querySelector("#cal-robust");
-    if (robust) robust.onchange = () => { directional = robust.checked; };
+    const extra = el.querySelector("#cal-h2-extra"), verify = el.querySelector("#cal-h2-verify");
+    if (robust) robust.onchange = () => {
+      directional = robust.checked;
+      if (extra) extra.hidden = !directional;
+      if (verify && !directional) verifyH2 = verify.checked = false;
+    };
+    if (verify) verify.onchange = () => { verifyH2 = verify.checked; };
     const cb = el.querySelector("#cal-split");
     if (cb) cb.onchange = () => { split = cb.checked; draw(el); };
     draw(el);

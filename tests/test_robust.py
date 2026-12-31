@@ -364,6 +364,44 @@ class Robust(run.Base):
                              (52., -1, [40., 64.]))
             self.assertGreater(q["score_um"], 2 * q["noise_um"])
 
+    def test_h2_residual_ranks_each_direction_and_uses_noise_floor(self):
+        def row(v, sign, base, residual, noise=.01):
+            scale = 1. / robust.displacement_um(1., 2, v, .8)
+            return dict(speed=v, dir=sign, h=2, ok=True, G=[5000., 0.],
+                        noise=noise * scale, d=[0., base * scale],
+                        resid=[residual * scale, 0.])
+
+        a, b = row(90, 1, 6., .6), row(100, 1, 2., .8)
+        c = row(90, -1, 6., .9)
+        rows = [a, b, c, row(80, 1, 2., .9, .6)]
+        pos = candidates.h2_residual(rows, 1, .8)
+        self.assertEqual(pos["speed"], 100)
+        self.assertAlmostEqual(pos["ratio"], 2.)
+        self.assertAlmostEqual(pos["threshold_um"], .4)
+        neg = candidates.h2_residual(rows, -1, .8)
+        self.assertEqual(neg["speed"], 90)
+        self.assertAlmostEqual(neg["threshold_um"], .5)
+        for kwargs in ({"ok": False}, {"h": 1}, {"noise": 0.},
+                       {"G": [0., 0.]}, {"resid": [float("nan"), 0.]},
+                       {"weak_retry": True}):
+            self.assertIsNone(candidates.h2_residual([dict(b, **kwargs)], 1, .8))
+        self.assertIsNone(candidates.h2_residual([row(80, -1, .1, .04)], -1, .8))
+
+    def test_residual_suggestion_never_schedules_a_move(self):
+        cal = self.plant(case="smooth", order=2)
+        cal.robust, cal.robust_h2 = 2, True
+        m = Stub(name=X, period=.8)
+        row = dict(h=2, dir=-1, speed=100., ok=True, c=[.02, 0.],
+                   noise=10., d=[5000., 0.], resid=[2500., 0.], G=[-2e5, 0.])
+        initial = {(2, 0): [(100., .02, 0.)]}
+        self.assertIs(robust.recheck(cal, m, [(100., 1)], [row], initial), initial)
+        pos, neg = cal.robust_results[X]["directions"]
+        self.assertNotIn("h2_residual", pos)
+        self.assertEqual(neg["h2_residual"]["speed"], 100.)
+        self.assertEqual(neg["decision"], "unchanged")
+        self.assertNotIn("h2_review", neg)
+        self.assertEqual(cal.extra, [])
+
     def test_h2_verify_requires_directional_h2(self):
         for opts in ({}, {"ROBUST": 1, "ROBUST_H2": 1}, {"ROBUST": 2}):
             with self.assertRaisesRegex(run.Err, "ROBUST_H2_VERIFY"):

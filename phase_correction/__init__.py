@@ -2933,6 +2933,8 @@ class PhaseCorrection:
             if (self.fade_start is None and self.cal_cfg.get("model") == "table"
                     and 1 in hs and groups.independent(g, self.kin_rows)):
                 res[g[0]]["robust_directions"] = 2 if 2 in hs else 1
+                if 2 in hs:
+                    res[g[0]]["robust_h2_verify"] = True
             if len(g) > 1:
                 res[g[0]]["split"] = (self._split_status or {}).get(g[0])
         return res

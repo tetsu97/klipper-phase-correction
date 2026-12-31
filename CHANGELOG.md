@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+* [ROBUST=2](docs/calibration.md#experimental-robust-recheck) optionally
+  checks each motor direction separately. The panel shows the two
+  decisions and offers the option for eligible independent motors.
+  The default calibration and the ROBUST=1 budget are unchanged.
+* With ROBUST=2 and ROBUST_H2=1, report an H2 measurement worth
+  repeating and an interior point suitable for an interpolation test
+  when a direction has no flagged check or endpoint. Opt in to the
+  paired comparison with ROBUST_H2_VERIFY=1 or **Test H2 interpolation**.
+  The panel shows stroke counts and the measured result. This comparison
+  always keeps the original point.
+* Add experimental [Kalico icm426xx](docs/hardware.md#accelerometers)
+  support with rate, sample and bandwidth checks. Tested on synthetic
+  data only. Requires a separate driver.
+* Reduce temporary memory for XYZ lock-in analysis, speed up step
+  history lookup and pack high-rate RAW captures in the background
+  while retaining the existing NPZ format.
+* Add [offline tools](tools/phase_bench/README.md) for comparing fixed
+  frequencies and motor orders, including H6, H10 and H12 within the
+  sensor band, and for comparing calibration strategies on synthetic data.
+
 ## 0.18.0-beta.6 (2026-12-30)
 
 * [Review saved calibration points](docs/calibration.md#checking-a-calibration-point)

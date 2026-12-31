@@ -560,3 +560,54 @@ Each row describes a hypothetical recheck of an accepted H2 point with
 a recorded fit. It does not imply that ROBUST flagged the point. Sizes
 are in mrad. The predicted SNR and relative error use the original fit
 and the adaptive size. They are estimates, not measured improvements.
+
+## Screen interior knots for a directional recheck
+
+Run this offline on a saved, single-motor or standard XY table calibration.
+
+```sh
+python3 tools/phase_bench/repair.py calibration.json > screen.json
+```
+
+The `points` array ranks H1 and H2 separately identifiable by motor, direction,
+order and motor speed. `deviation` is the magnitude in mrad of the complex
+difference from the immediate neighbors' polar interpolation at that speed.
+The interpolation accounts for unequal spacing and phase wrap. Missing,
+rejected and inserted points break a triple. The screen skips mixed or
+shared tables and marks older ungrouped multi-motor data as diagnostic only.
+
+`remeasure` lists at most one H2 point per motor and direction. The 12 mrad
+threshold is an experimental trigger from one machine. Real changes in
+motor response can produce large deviations, and poor corrections can
+have small deviations. The screen does not modify any profile.
+
+The offline functions support a separate experiment with measured data.
+
+1. Supply `probe_fit` with three balanced phases for each of three repeats
+   at one motor, direction and speed. Keep other harmonics fixed. Use the
+   plugin's `signal_analysis.fit_line`. The fitted correction is limited to
+   36 mrad for this experiment. `adaptive` checks 10, 15 and 20 mrad in order
+   and stops at the first qualifying size whose estimate changes by at most
+   2 mrad when any one repeat is omitted.
+2. Use `ratios` on complete pairs at a single point. Check the report for
+   disturbances and matching tables before passing its rows. Compare
+   interpolation, a qualified 10 mrad fit and the adaptive fit against the
+   original table. `choose` requires two pairs with both H2 and combined
+   displacement below 90% of the original and broadband displacement no
+   higher than 105%. If nothing qualifies, retain the original table.
+3. Validate the assembled trial table with fresh measurements at the
+   target, both midpoints and both unchanged endpoints. `validate` requires
+   three successes in four pairs at the target. It rejects a geometric
+   mean increase above 10% in combined or broadband displacement anywhere
+   sampled inside the interval. Report endpoint drift separately. Changing
+   a neighbor can also change an interpolated value at an omitted speed.
+
+These are research thresholds. The helper adds no live calibration mode
+and does not authorize an automatic change after a successful check.
+
+To check the screen against a separate, paired OFF/ON report, add
+`--verify verify.json`. The output field `verification` includes the
+geometric mean H2 amplitude ratio ON/OFF for complete pairs with matching
+motor, table ID, direction and speed. Values above 1 indicate an increase.
+Check absolute amplitudes and the noise floor before interpreting a ratio.
+The command never infers a file arm's identity from the active table ID.

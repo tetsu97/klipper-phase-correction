@@ -452,6 +452,10 @@ class Runner:
         eta = (el / self.p_done * (self.p_total - self.p_done)
                if self.p_done else None)
         if self.p_mode == "calibration":
+            # A paired H2 check is much longer than an ordinary point.
+            # Its length can double if the first four pairs are promising.
+            if "h2_stroke" in extra:
+                eta = None
             extra["stop_after_stroke"] = True
         self.pc.set_progress(mode=self.p_mode, stepper=stepper,
                              index=self.p_done + 1, total=self.p_total,

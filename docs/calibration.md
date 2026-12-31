@@ -1248,6 +1248,8 @@ This experimental option uses only the accelerometer. It compares
 the original table with a temporary copy missing the selected H2 point.
 There are four pairs at the point and four at each neighbouring midpoint
 (24 strokes per available direction, up to 48 with adaptive checks).
+The panel shows the current stroke and the total for this direction.
+The total doubles if an adaptive check starts a second round.
 It shares the existing one-check budget and never displaces a flagged
 check or endpoint. The result is under `h2_review.verification`.
 `improved` means the paired vibration checks passed. `unconfirmed`

@@ -166,10 +166,13 @@ def _verify_interpolation(cal, m, tables, hs, item, lengths):
         m.name, "+" if sign > 0 else "-", v)
     cal.info("%s checking (report only)" % label)
     cal.p_total += 1
-    cal.progress(m.name, v, sign)
+
+    def progress(speed, stroke, count):
+        cal.progress(m.name, speed, sign, h2_stroke=stroke, h2_strokes=count)
+
     rng = random.Random("%s/%s/H2/%d" % (cal.session, m.name, sign))
     residual = validation.verify(cal, m, sorted(lengths), sign, lengths, hs,
-                                 tables, trial, rng, log)
+                                 tables, trial, rng, log, progress=progress)
     cal.pc.idle()
     cal.set_group(m, {})
     cal.p_done += 1

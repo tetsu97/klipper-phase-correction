@@ -1433,14 +1433,19 @@ function viewLive(p, done) {
   const items = recent.filter(r => r.s === stepper);
   let h = `<div class="card">`;
   if (!done) {
-    const frac = pr.total ? (pr.index - 1) / pr.total : 0;
+    const h2 = mode === "calibration" && pr.h2_strokes > 0;
+    const frac = h2 ? (pr.h2_stroke - 1) / pr.h2_strokes
+      : pr.total ? (pr.index - 1) / pr.total : 0;
+    const remaining = h2
+      ? `H2 · ${esc(pr.h2_stroke)}/${esc(pr.h2_strokes)} <span class="muted small">strokes</span>`
+      : `${pr.eta != null ? fmtTime(pr.eta) : "…"} <span class="muted small" style="font-weight:normal">remaining</span>`;
     // Older plugins only check for a stop between complete points.
     const unit = cmp ? "test" : pr.stop_after_stroke ? "stroke" : "point";
     const stopTitle = cmp ? "The runs so far are compared" : mode === "calibration"
       ? "The previous calibration is kept" : "No report is written and the correction state is restored";
     h += `<div class="row" style="justify-content:space-between"><div><h3>${title} running${cmp ? "" : " · " + esc(stepper)}</h3>
       <div class="sub" style="margin:0">${cmp ? `Run ${pr.index} of ${pr.total} · ${pr.stepper === "warm" ? "warm-up (correction on, not compared)" : `correction <b>${pr.stepper === "off" ? "OFF" : "ON"}</b>`}${mode === "wobblescope" ? " · the test itself runs in Wobblescope" : ""}` : `Point ${pr.index} of ${pr.total} · ${fmt(pr.speed, 0)} mm/s ${pr.dir > 0 ? "→ forward" : "← reverse"}`}${mode === "verification" ? ` · arm <b>${esc(pr.arm || (pr.on ? "on" : "off"))}</b> · repeat ${pr.repeat}/${pr.repeats}` : ""}</div></div>
-      <div style="text-align:right"><div class="big">${pr.eta != null ? fmtTime(pr.eta) : "…"} <span class="muted small" style="font-weight:normal">remaining</span></div><div class="muted small">${fmtTime(pr.elapsed || 0)} elapsed</div></div></div>
+      <div style="text-align:right"><div class="big">${remaining}</div><div class="muted small">${fmtTime(pr.elapsed || 0)} elapsed</div></div></div>
       <div class="progress"><div style="width:${(100 * frac).toFixed(1)}%"></div></div>
       ${mode === "live" ? "" : `<div class="row" style="justify-content:flex-end;margin-top:8px;gap:8px">${canStop() ? `<button class="btn" id="b-run-stop" ${S.stopping ? "disabled" : ""} title="${stopTitle}">${S.stopping ? `Stopping after this ${unit}…` : `Stop after this ${unit}`}</button>` : `<span class="muted small">cannot be cancelled otherwise</span>`}<button class="btn crit" id="b-estop" title="Klipper shuts down at once and needs FIRMWARE_RESTART">${S.estopArm ? "Click again: emergency stop" : "Emergency stop"}</button></div>`}`;
   } else {

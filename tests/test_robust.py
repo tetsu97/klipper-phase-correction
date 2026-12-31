@@ -395,7 +395,16 @@ class Robust(run.Base):
 
     def test_h2_verify_checks_both_directions_without_installing(self):
         cal = self.verify_plant()
+        events = []
+        cal.pc.set_progress = lambda **kw: events.append(kw)
         run.run(cal, PLAN)
+        strokes = [e for e in events if "h2_stroke" in e]
+        self.assertEqual([(e["dir"], e["h2_stroke"]) for e in strokes],
+                         [(d, n) for d in (1, -1) for n in range(1, 25)])
+        self.assertTrue(all(e["h2_strokes"] == 24 and e["eta"] is None
+                            for e in strokes))
+        self.assertEqual([e["speed"] for e in strokes],
+                         [v for v, _, _ in cal.extra])
         data = run.read(cal.pc, "sim")
         checks = data["steppers"][X]["robust"]["directions"]
         for q in checks:

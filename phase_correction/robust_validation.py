@@ -97,7 +97,8 @@ def promising(evidence, target):
                     and c["lower_raw"] >= 3 for c in required))
 
 
-def verify(cal, m, speeds, sign, lengths, hs, original, trial, rng, log):
+def verify(cal, m, speeds, sign, lengths, hs, original, trial, rng, log,
+           progress=None):
     from .verify import disturbed
     target = log["harmonic"]
     samples, centre = [], []
@@ -109,6 +110,9 @@ def verify(cal, m, speeds, sign, lengths, hs, original, trial, rng, log):
                 arms = [("base", original), ("candidate", trial)]
                 rng.shuffle(arms)
                 for arm, tabs in arms:
+                    if progress is not None:
+                        progress(v, len(samples) + 1,
+                                 (start + REPEATS) * len(speeds) * len(arms))
                     r, z = sample(cal, m, v, sign, lengths[v], tabs, hs,
                                    arm, rep, target)
                     samples.append(r)

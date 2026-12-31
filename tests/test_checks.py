@@ -146,6 +146,88 @@ class Raw(unittest.TestCase):
             self.assertFalse(np.shares_memory(a, samples))
         self.assertEqual(st.size, sum(a.nbytes for a in st.arrays.values()))
 
+    def test_high_rate_lossless_and_owned(self):
+        st = raw.RawStore()
+        a = np.random.default_rng(16).normal(size=(4096, 6))
+        a[:, 0] = 1000 + np.arange(len(a)) / 15816
+        a[0, 4], a[2, 5] = -0., np.nan
+        source = (a[:, 0], a[:, 1:4], a[:, 4], a[:, 5])
+        expected = [x.astype(dtype) for x, dtype in zip(
+            source, (np.float64, np.float32, np.float64, np.float32))]
+        self.assertTrue(st.add({"fs": 15816}, *source))
+        a[:] = 0
+        st._packer.join(10)
+        self.assertFalse(st._packer.is_alive())
+        with tempfile.TemporaryDirectory() as d:
+            path = st.write(os.path.join(d, "raw.npz"), "verify", "x", {},
+                            background=True)
+            st.thread.join(10)
+            index, data = raw.load(path)
+        self.assertLess(st.size, st.expanded)
+        self.assertEqual(st.size, sum(x.nbytes for x in st.arrays.values()))
+        self.assertEqual(index["format"], 1)
+        for key, want in zip(("t", "acc", "theta", "pos"), expected):
+            got = data[0][key]
+            self.assertEqual((got.dtype, got.shape), (want.dtype, want.shape))
+            self.assertEqual(got.tobytes(), want.tobytes())
+
+    def test_high_rate_expansion_cap_and_sticky_truncation(self):
+        n = 2048
+        st = raw.RawStore(limit=2*n*raw.BYTES_PER_SAMPLE)
+        a = np.zeros((n, 4))
+        for i in range(4):
+            self.assertTrue(st.add({"fs": 16000}, a[:, 0], a[:, 1:], a[:, 0], a[:, 0]))
+            st._packer.join(10)
+        for length in (n, 1):
+            t = a[:length, 0]
+            self.assertFalse(st.add({"fs": 16000}, t, a[:length, 1:], t, t))
+        self.assertEqual(len(st.arrays), 16)
+        self.assertEqual(st.expanded, 2*st.limit)
+        self.assertLess(st.size, st.limit)
+
+    def test_busy_packer_does_not_queue_or_block_write(self):
+        from unittest.mock import patch
+        import threading
+        gate = threading.Event()
+        st = raw.RawStore()
+        t = np.ones(2048)
+        with patch.object(raw, "_pack", side_effect=lambda *args: gate.wait(10)) as pack:
+            try:
+                for i in range(2):
+                    st.add({"fs": 16000}, t*i, np.zeros((len(t), 3)), t, t)
+                with tempfile.TemporaryDirectory() as d:
+                    path = st.write(os.path.join(d, "raw.npz"), "verify", "x", {})
+                    index, data = raw.load(path)
+                self.assertTrue(st._packer.is_alive())
+                self.assertEqual(pack.call_count, 1)
+                self.assertFalse(index["truncated"])
+                self.assertEqual([x["t"][0] for x in data], [0., 1.])
+            finally:
+                gate.set()
+                st._packer.join(10)
+
+    def test_pack_failure_and_atomic_write_failure(self):
+        from unittest.mock import patch
+        st = raw.RawStore()
+        t = np.ones(2048)
+        with patch.object(raw, "_Packed", side_effect=ValueError), self.assertLogs(level="WARNING"):
+            st.add({"fs": 16000}, t, np.zeros((len(t), 3)), t, t)
+            st._packer.join(10)
+        with tempfile.TemporaryDirectory() as d:
+            path = st.write(os.path.join(d, "raw.npz"), "verify", "x", {})
+            self.assertEqual(st.size, st.expanded)
+            with patch.object(raw.os, "replace", side_effect=OSError), self.assertRaises(OSError):
+                st.write(path, "verify", "y", {})
+            self.assertFalse(os.path.exists(path + ".tmp"))
+            self.assertEqual(raw.load(path)[0]["session"], "x")
+
+    def test_rate_and_length_gate(self):
+        st = raw.RawStore()
+        for fs, n in ((3200, 2048), (16000, 50), (16000, raw.PACK_MAX_SAMPLES + 1)):
+            t = np.ones(n)
+            st.add({"fs": fs}, t, np.zeros((n, 3)), t, t)
+            self.assertIsNone(st._packer)
+
     def test_roundtrip_and_limit(self):
         st = raw.RawStore(limit=3 * 1000 * raw.BYTES_PER_SAMPLE)
         for i in range(4):

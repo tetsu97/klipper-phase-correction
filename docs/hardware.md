@@ -325,8 +325,13 @@ a ceiling, not a verified flat response. With a 0.8 mm electrical period
 H8 at 400 mm/s is 4000 Hz, beyond that ceiling. Check the console and
 firmware log for lost samples. The plugin rejects reported rate and
 overflow warnings, invalid samples and discontinuities. The 160 MiB
-RAW buffer holds about 331 seconds of samples at 15816 Hz. Start with
-short VERIFY runs and check the report for truncation. No motion or
+RAW buffer holds about 331 seconds at 15816 Hz without compression.
+At measured rates of at least 7500 Hz, a background worker can pack
+strokes of 1024 to 32768 samples losslessly between moves. Each new
+stroke must fit uncompressed. If the worker is busy, the next stroke stays
+unpacked. The expanded sample data is limited to 320 MiB, so allow for
+this when reading a full capture. The NPZ format and sample precision
+are unchanged. Start with short VERIFY runs and check for truncation. No motion or
 step-compression limits are relaxed by the sensor choice.
 
 The web panel shows which chip each motor uses and why (Profile card,

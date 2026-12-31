@@ -1209,6 +1209,12 @@ adds no motion. It uses only the configured accelerometer.
 
 #### Independent decisions for each direction
 
+In the panel, open **Calibrate → New calibration** and select **Check
+each motor direction separately**. This option starts unchecked. It
+appears when the plugin reports eligible independent motors with H1,
+the table model and default fade. It includes H2 when all motors
+support it. Adding speeds to an existing calibration skips ROBUST.
+
 `PHASE_CORRECTION_CALIBRATE ROBUST=2 ROBUST_H2=1` checks up to one
 suspect H1 or H2 point **in each direction of each independent motor**.
 Without `ROBUST_H2=1` only H1 is eligible. Each direction gets its own

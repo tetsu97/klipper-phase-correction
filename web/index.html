@@ -3572,7 +3572,10 @@ function calChoices(p) {
     return { n, label: glabel(p, n), size, tables: c.tables || "none", merge: c.merge || null, split: size === 2 ? c.split || null : null };
   });
   const pairs = motors.filter(m => m.size === 2), splittable = pairs.filter(m => !m.split);
-  return { motors, pairs, splittable, others: motors.filter(m => m.size > 2),
+  const robust = motors.length && motors.every(m => m.size === 1 &&
+    [1,2].includes(cs[m.n]?.robust_directions))
+    ? Math.min(...motors.map(m => cs[m.n].robust_directions)) : 0;
+  return { motors, pairs, splittable, robust, others: motors.filter(m => m.size > 2),
     installed: motors.some(m => m.tables !== "none"),
     // the pairs have a table per motor now: keep that choice
     splitNow: splittable.some(m => m.tables === "split") };
@@ -3581,7 +3584,9 @@ function calChoices(p) {
 // and refuses a group it cannot split, and STEPPER= takes one motor
 // (group): next to a group that keeps its shared table, one command per
 // motor.  spArgs: SPEEDS= / MAX_SPEED=; acArgs(motor): ACCEL_CHIP_...=
-function calCommands(ch, split, spArgs, acArgs) {
+function calCommands(ch, split, spArgs, acArgs, directional = false) {
+  if (directional && !split && ch?.robust)
+    spArgs += " ROBUST=2" + (ch.robust === 2 ? " ROBUST_H2=1" : "");
   const sp = split && ch ? ch.splittable.map(m => m.n) : [];
   if (!sp.length) return ["PHASE_CORRECTION_CALIBRATE" + spArgs + acArgs()];
   if (ch.motors.every(m => m.size === 1 || sp.includes(m.n))) return ["PHASE_CORRECTION_CALIBRATE SPLIT=1" + spArgs + acArgs()];
@@ -3630,7 +3635,7 @@ async function calForm(f, af) {
     t.add = t.suggest.slice();
   }));
   const addable = motors.filter(m => tg[m.n] && !tg[m.n].why);
-  let mode = "new", split = !!ch && ch.splitNow;
+  let mode = "new", split = !!ch && ch.splitNow, directional = false;
   const row = m => {
     const t = tg[m.n], pl = mergePlan(t.plan, t.add, maxPoints), over = t.add.filter(v => v * t.un > lim + 1e-9);
     return { t, pl, err: pl.error || (over.length ? `${over.join(", ")} mm/s is above the toolhead limit (${fmt(lim, 0)} mm/s toolhead speed)` : "") };
@@ -3640,7 +3645,7 @@ async function calForm(f, af) {
   f.secOf = n => splitOn() && ch.splittable.some(m => m.n === n) ? sps.split || 1.8 * sec : null;
   const cmds = () => mode === "add"
     ? addCommands(addable.filter(m => tg[m.n].add.length).map(m => Object.assign({ n: m.n, speeds: tg[m.n].add }, tg[m.n])), motors.length, af.args)
-    : calCommands(ch, splitOn(), f.args(), af.args);
+    : calCommands(ch, splitOn(), f.args(), af.args, directional);
   // the tables changed while the dialog was open (another calibration, a
   // restore): the speeds were chosen for other tables
   const stale = () => mode !== "add" ? "" : addable.filter(m => tg[m.n].add.length && (pc().sources || {})[m.n] !== tg[m.n].session).map(m => `The tables of ${m.label} no longer come from calibration ${tg[m.n].session}`).join("; ");
@@ -3650,8 +3655,14 @@ async function calForm(f, af) {
     ${ch.pairs.filter(m => m.split).map(m => `<div class="small" style="margin-top:4px"><b>${esc(m.label)}</b>: not possible, it keeps one shared table. <span class="muted">${esc(m.split.startsWith(m.label + ": ") ? m.split.slice(m.label.length + 2) : m.split)}</span></div>`).join("")}
     ${ch.others.length ? `<div class="muted small" style="margin-top:4px">${esc(ch.others.map(m => m.label).join(", "))}: more than two motors, calibrated as one group with a shared table (SPLIT=1 is for pairs).</div>` : ""}
     <div class="small" id="cal-split-note" style="margin-top:4px"></div></div>`;
+  const robustHtml = !ch?.robust ? "" : `<div id="cal-directions" style="margin:10px 0">
+    <label class="toggle"><input type="checkbox" id="cal-robust">
+      <span><b>Check each motor direction separately</b> (experimental ROBUST=2)</span></label>
+    <div class="muted small">Recheck up to one flagged ${ch.robust === 2 ? "H1 or H2" : "H1"} point per direction.
+      Each direction keeps its original fit unless the replacement passes verification.
+      Allow up to 74 extra strokes per motor beyond the estimate.</div></div>`;
   const html = !ch ? "" : `${ch.installed ? `<div class="sp-row" style="margin-bottom:2px"><span class="muted">What to do</span><span class="chip" data-mode="new">New calibration</span><span class="chip" data-mode="add">Add speeds to the current calibration</span></div>
-    <div class="muted small" id="cal-mode-note"></div><div id="cal-add" hidden></div>` : ""}${pairsHtml}`;
+    <div class="muted small" id="cal-mode-note"></div><div id="cal-add" hidden></div>` : ""}${pairsHtml}${robustHtml}`;
   const drawAdd = el => {
     let n = 0;
     el.querySelector("#cal-add").innerHTML = motors.map(m => {
@@ -3689,6 +3700,8 @@ async function calForm(f, af) {
     const add = el.querySelector("#cal-add"), pairs = el.querySelector("#cal-pairs"), sp = el.querySelector("#sp-head");
     if (add) add.hidden = mode !== "add";
     if (pairs) pairs.hidden = mode !== "new";
+    const directions = el.querySelector("#cal-directions");
+    if (directions) directions.hidden = mode !== "new";
     if (sp && sp.closest("details")) sp.closest("details").hidden = mode === "add";   // the speed list is the motors' own here
     if (mode === "add") drawAdd(el);
     const sn = el.querySelector("#cal-split-note");
@@ -3699,6 +3712,8 @@ async function calForm(f, af) {
   const bind = el => {
     if (!ch) return;
     el.querySelectorAll("[data-mode]").forEach(c => c.onclick = () => { if (c.dataset.mode === "add" && !addable.length) return; mode = c.dataset.mode; draw(el); });
+    const robust = el.querySelector("#cal-robust");
+    if (robust) robust.onchange = () => { directional = robust.checked; };
     const cb = el.querySelector("#cal-split");
     if (cb) cb.onchange = () => { split = cb.checked; draw(el); };
     draw(el);

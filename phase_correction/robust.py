@@ -24,10 +24,7 @@ def check(cal):
             "with default fade and no WARM, MERGE, SPLIT or JOINT")
     for group in cal.groups:
         name = group[0]
-        kin = cal.pc.kin_rows
-        if (len(group) != 1 or name not in kin
-                or any(groups.same_row(kin[name], row)
-                       for n, row in kin.items() if n != name)):
+        if not groups.independent(group, cal.pc.kin_rows):
             raise cal.gcmd.error("ROBUST needs an independent motor")
         hs = cal.hs_of(name)
         if cal.robust_h2 and 2 not in hs:

@@ -2680,9 +2680,7 @@ class PhaseCorrection:
                 raise gcmd.error("table experiments require the default fade")
             # Even with groups: none, a shared belt is outside this test.
             for n in names:
-                if (len(self.group_of(n)) != 1 or n not in self.kin_rows
-                        or any(groups.same_row(self.kin_rows[n], row)
-                               for m, row in self.kin_rows.items() if m != n)):
+                if not groups.independent(self.group_of(n), self.kin_rows):
                     raise gcmd.error("%s: need an independent motor" % n)
             dest = os.path.join(self.results_dir, outfile.strip())
             if os.path.realpath(dest) == os.path.realpath(path):
@@ -2931,6 +2929,10 @@ class PhaseCorrection:
         res = {}
         for g in self.groups:
             res[g[0]] = merge.group_status(self, g)
+            hs = self.motor_harmonics[g[0]]
+            if (self.fade_start is None and self.cal_cfg.get("model") == "table"
+                    and 1 in hs and groups.independent(g, self.kin_rows)):
+                res[g[0]]["robust_directions"] = 2 if 2 in hs else 1
             if len(g) > 1:
                 res[g[0]]["split"] = (self._split_status or {}).get(g[0])
         return res

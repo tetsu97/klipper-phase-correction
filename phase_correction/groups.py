@@ -78,6 +78,14 @@ def kin_rows(steppers, center):
     return rows
 
 
+def independent(group, kin):
+    """A singleton may still share a belt when grouping is disabled."""
+    if len(group) != 1 or group[0] not in kin:
+        return False
+    name = group[0]
+    return not any(same_row(kin[name], row) for n, row in kin.items() if n != name)
+
+
 def same_row(a, b, tol=ROW_TOL):
     return all(abs(x - y) <= tol for x, y in zip(a, b))
 

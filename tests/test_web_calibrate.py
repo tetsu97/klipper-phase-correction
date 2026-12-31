@@ -39,7 +39,7 @@ const api = new Function(pre + "\n" + m[1] + "\nreturn { mergePlan, gapSpeeds, s
 const ac = n => n ? ` AC[${n}]` : " AC";
 const inp = JSON.parse(fs.readFileSync(0, "utf8"));
 const out = inp.calls.map(([fn, ...a]) => {
-  if (fn === "calCommands") return api.calCommands(api.calChoices(a[0]), a[1], a[2], ac);
+  if (fn === "calCommands") return api.calCommands(api.calChoices(a[0]), a[1], a[2], ac, a[3]);
   if (fn === "addCommands") return api.addCommands(a[0], a[1], ac);
   if (fn === "MERGE_TOL") return api.MERGE_TOL;
   const r = api[fn](...a);
@@ -156,6 +156,18 @@ class CalibrateDialog(unittest.TestCase):
         # what it suggests, MERGE=1 takes: added, nothing replaced
         p = merge.plan(cal, js[2])
         self.assertEqual((p["added"], p["replaced"]), (js[2], []))
+
+    def test_directional_opt_in_and_capability(self):
+        both = {"robust_directions": 2}
+        xy = status(stepper_x=both, stepper_y=both)
+        mixed = status(stepper_x={"robust_directions": 1}, stepper_y=both)
+        pair = status(groups=[XX], singles=(), stepper_x=both)
+        cmds = run_js([["calCommands", pc, False, "", enabled]
+                       for pc, enabled in ((xy, False), (xy, True), (mixed, True),
+                                           (status(), True), (pair, True))])
+        base = "PHASE_CORRECTION_CALIBRATE"
+        self.assertEqual(cmds, [[base + suffix + " AC"] for suffix in
+                               ("", " ROBUST=2 ROBUST_H2=1", " ROBUST=2", "", "")])
 
     def test_choices(self):
         plain = status(stepper_x={"tables": "single", "merge": None})

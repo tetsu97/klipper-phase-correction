@@ -163,6 +163,49 @@ class FlankCheck(unittest.TestCase):
                 self.assertEqual(collections.Counter(x[0][2] for x in seen.call_args_list),
                                  expected)
 
+    def test_adaptive_checks_full_pairs_and_reserves_flanks(self):
+        import random
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import plant_budget as b
+        m = SimpleNamespace(name="stepper_x", measurable=lambda h, v: True)
+
+        def run(values, extra=True, mode="adaptive"):
+            seen = []
+
+            def sample(cal, motor, v, s, length, tabs, hs, arm, rep, h):
+                seen.append((v, rep, arm))
+                value = 1. if arm == "base" else (values[rep] if v == 90 else .8)
+                return dict(stepper=m.name, speed=v, dir=s, rep=rep, arm=arm,
+                            disp_harm=value, disp_h={2: value}, noise_h={2: .001}), None
+
+            with patch.object(b.validation, "sample", side_effect=sample):
+                ok = b.validate(None, m, [2], {}, {}, 1, 2, 80, 90, 100,
+                                random.Random(1), mode, allow_extra=extra)
+            self.assertEqual(len(seen), len(set(seen)))
+            return ok, len(seen)
+
+        self.assertEqual(run([.8]*5), (True, 10))
+        self.assertEqual(run([.8]*5, mode="fixed5"), (True, 14))
+        close = [.7, .8, .97, .75, .76]
+        self.assertEqual(run(close), (True, 14))
+        self.assertEqual(run(close, extra=False), (False, 6))
+        self.assertEqual(run(close[:3]+[1.2, 1.2]), (False, 10))
+        self.assertEqual(run([.5, .6, 1.2]), (False, 6))
+        self.assertEqual(run([.96]*3), (False, 6))
+
+    def test_adaptive_requires_both_metrics(self):
+        import plant_budget as b
+        good = dict(status="inconclusive", pairs=3, change=-.2, lower_raw=2, higher=0)
+        for override in (dict(pairs=2), dict(lower_raw=1), dict(change=-.1),
+                         dict(higher=1), dict(status="regression")):
+            bad = dict(good, **override)
+            for x, y in ((good, bad), (bad, good)):
+                self.assertFalse(b.promising({"total": [x], "h2": [y]}, 2))
+        for mode in ("guard_fixed5", "guard_adaptive"):
+            case = plant.simulate(57344, mode, plant_name="coupled")
+            self.assertEqual(case, plant.simulate(57344, mode, plant_name="coupled"))
+
     def test_fine_grid_reproduces_anchors_and_changes_no_decisions(self):
         import plant_grid
         for model in ("standard", "asymmetric"):

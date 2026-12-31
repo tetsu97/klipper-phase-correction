@@ -360,6 +360,16 @@ result. It cannot establish a statistically significant improvement.
 | guard_double | 85, 95, 82, 98 | Same as guard_joint at four speeds |
 | guard_five | 82, 98 | Same as guard_joint with five centre pairs instead of three |
 | guard_bounded | 82, 98 | H2 drops and any combined rise stays within both 5% and the paired noise floor |
+| guard_fixed5 | 82, 98 | Same as guard_bounded with five centre pairs |
+| guard_adaptive | 82, 98 | Same as guard_bounded with three or five centre pairs |
+
+The adaptive simulation stops at three pairs on success. If at least one
+metric is inconclusive, both H2 and combined displacement must fall by
+more than 10% geometrically, with at least two raw wins apiece and no
+loss above the noise threshold. Only then can it spend two more pairs
+within the budget, keeping both flank checks. It recomputes both tests
+over all five pairs. The two looks affect false acceptance rates. Compare
+against unchanged profiles too. These policies are offline experiments.
 
 The outer check is one fifth of the distance from each endpoint to the
 new knot. A larger reservation may leave too little budget for another

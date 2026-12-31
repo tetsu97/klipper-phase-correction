@@ -55,6 +55,8 @@ CHECKS = {
     "third": ((.3,), "total"),
     "joint": ((.2,), "joint"),
     "bounded": ((.2,), "bounded"),
+    "adaptive": ((.2,), "bounded"),
+    "fixed5": ((.2,), "bounded"),
     "five": ((.2,), "joint"),
     "margin": ((.2,), "margin"),
     "double": ((.5, .2), "joint"),
@@ -93,10 +95,22 @@ def flank_ok(pair, h, rule):
 
 
 def centre_pairs(check):
-    return 5 if check == "five" else 3
+    return 5 if check in ("five", "fixed5") else 3
 
 
-def validate(cal, m, hs, before, trial, sign, h, a, v, b, rng, check="original"):
+def promising(ev, target):
+    """Allow one extra look only after two consistent three-pair signals."""
+    groups = [ev.get(k) for k in ("total", "h%d" % target)]
+    if not all(g and len(g) == 1 for g in groups):
+        return False
+    return all(r["status"] in ("improved", "inconclusive")
+               and r["pairs"] == 3 and r.get("change", 0) < -.10
+               and r["lower_raw"] >= 2 and r["higher"] == 0
+               for (r,) in groups)
+
+
+def validate(cal, m, hs, before, trial, sign, h, a, v, b, rng, check="original",
+             allow_extra=False):
     """Independent centre pairs, then one pair per flank location."""
     fractions, rule = CHECKS[check]
     speeds = [v] + [edge + f*(v-edge) for f in fractions for edge in (a, b)]
@@ -105,21 +119,25 @@ def validate(cal, m, hs, before, trial, sign, h, a, v, b, rng, check="original")
         return False
     for speed in speeds:
         cells = []
-        for rep in range(centre_pairs(check) if speed == v else 1):
+        n = centre_pairs(check) if speed == v else 1
+        extend = speed == v and check == "adaptive" and allow_extra
+        for rep in range(5 if extend else n):
             arms = [("base", before), ("candidate", trial)]
             rng.shuffle(arms)
             for label, tabs in arms:
                 sample, _ = validation.sample(cal, m, speed, sign, 1., tabs,
                                                visible, label, rep, h)
                 cells.append(sample)
-        if speed == v:
-            ev = validation.evidence(cells, m.name, [v], sign, visible, h, centre_pairs(check))
-            if any(group[0]["status"] != "improved" for group in ev.values()):
-                return False
-        else:
-            pair = {r["arm"]: r for r in cells}
-            if not flank_ok(pair, h, rule):
-                return False
+            if speed != v:
+                if not flank_ok({r["arm"]: r for r in cells}, h, rule):
+                    return False
+            elif rep + 1 == n:
+                ev = validation.evidence(cells, m.name, [v], sign, visible, h, n)
+                if all(group[0]["status"] == "improved" for group in ev.values()):
+                    break
+                if not extend or n == 5 or not promising(ev, h):
+                    return False
+                n = 5
     return True
 
 
@@ -161,7 +179,12 @@ def evaluate(cal, m, plant, tabs, rows, fraction, check="original"):
             candidates.limits(trial, hs)
         except profiles.ProfileError:
             continue
-        if validate(cal, m, hs, tabs, trial, sign, h, a, v, b, rng, mode):
+        # Probing is complete. Reserve both flanks even if the centre
+        # consumes all five pairs. Never borrow time from the next run.
+        extra = (mode == "adaptive"
+                 and plant.cost + (10 + 4*len(CHECKS[mode][0]))*2.1 <= limit)
+        if validate(cal, m, hs, tabs, trial, sign, h, a, v, b, rng, mode,
+                    allow_extra=extra):
             tabs.update(trial)
             used.append((sign, a, b))
             accepted += 1

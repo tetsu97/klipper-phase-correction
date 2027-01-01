@@ -452,9 +452,9 @@ class Runner:
         eta = (el / self.p_done * (self.p_total - self.p_done)
                if self.p_done else None)
         if self.p_mode == "calibration":
-            # A paired H2 check is much longer than an ordinary point.
-            # Its length can double if the first four pairs are promising.
-            if "h2_stroke" in extra:
+            # A recheck can end after the probe or run multiple paired
+            # blocks. The ordinary per-point average cannot predict it.
+            if "h2_stroke" in extra or "robust_order" in extra:
                 eta = None
             elif "speeds" in extra and getattr(self, "_timing", None) is not None:
                 estimate = self._timing.mark(stepper, speed, el)

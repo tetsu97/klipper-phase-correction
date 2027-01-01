@@ -24,7 +24,8 @@
 
 * [Time remaining](docs/calibration.md#time-remaining-on-repeat-runs)
   can use previous runs of the same long calibration plan. The web
-  panel labels these estimates **past runs**. History stays in memory
+  panel labels these estimates **past runs**. During a ROBUST recheck
+  the panel identifies the harmonic being checked. History stays in memory
   until Klipper restarts.
 
 * [ROBUST=2](docs/calibration.md#experimental-robust-recheck) optionally

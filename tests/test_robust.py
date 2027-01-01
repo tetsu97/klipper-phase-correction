@@ -347,6 +347,20 @@ class Robust(run.Base):
         self.assertIn("direction reserved for flagged point",
                       neg["endpoint_reviews"][0]["reasons"])
 
+    def test_recheck_progress_does_not_predict_an_ordinary_point(self):
+        for cal, plan, order in (
+                (self.plant(), PLAN, 1),
+                (self.end_plant(), {X: [80., 100., 120., 150.]}, 2)):
+            events = []
+            cal.pc.set_progress = lambda **kw: events.append(kw)
+            run.run(cal, plan)
+            checks = [e for e in events if "robust_order" in e]
+            self.assertEqual([e["robust_order"] for e in checks], [order])
+            self.assertIsNone(checks[0]["eta"])
+            self.assertNotIn("eta_source", checks[0])
+            self.assertTrue(any("speeds" in e and e["eta"] is not None
+                                for e in events))
+
     def test_preflight(self):
         pc = self.pc()
         self.assertFalse(run.construct(pc).robust)

@@ -288,7 +288,7 @@ def _recheck(cal, m, plans, rows, tables, hs, targets, ends, log):
         return tables
     cal.info("%s checking" % label)
     cal.p_total += 1
-    cal.progress(m.name, v, sign)
+    cal.progress(m.name, v, sign, robust_order=order)
     run = _end_run if log["trigger"] == "endpoint" else _run
     try:
         new = run(cal, m, plans, rows, tables, q, hs, log, lengths)

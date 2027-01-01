@@ -1185,6 +1185,18 @@ amplitude in µm and unwrapped phase in degrees for both directions.
 Calibration report schemas 2 and 3 work without RAW data or new motion.
 The saved profile alone does not contain all the measurement rows.
 
+To compare orders, choose **All harmonics** in the **Harmonic** menu
+of a multi-harmonic table report. Pick the positive or negative motor
+direction, then use the checkboxes to show individual curves. The two
+plots share a speed axis. Amplitude is in milliradians of electrical
+angle (mrad) or equivalent travel (µm). Phase is unwrapped separately
+for each harmonic in degrees. **Export PNG** saves both plots together.
+
+The overlay shows nonzero table coefficients at accepted calibration
+speeds, before runtime gain. Lines connect those samples, including
+across gaps. Added hold and fade points are omitted. Use the single
+harmonic view to compare both directions or preview a fade.
+
 To compare a speed-dependent table with a fixed H1/H2 fit, use
 `PHASE_CORRECTION_REFIT REPORT=calibration-YYYYMMDD-HHMMSS.json MODEL=static OUT=static.json`.
 If the original table is active, compare `ARMS=off,on,file:static.json`

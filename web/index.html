@@ -2098,9 +2098,13 @@ function viewCalibration(data, n) {
   if (!st0.kept && !st.split && st.period_mm > 0)
     h += `<div class="card" data-profile><div class="row"><h3>Correction by speed</h3>
       <label>Harmonic <select data-harmonic></select></label>
+      <label hidden>Direction <select data-direction><option value="1">Positive (+)</option><option value="-1">Negative (−)</option></select></label>
+      <label hidden>Amplitude <select data-amplitude><option>mrad</option><option>µm</option></select></label>
       <label hidden>Preview from <select data-limit></select> mm/s</label>
       <label hidden>H1 fade <select data-envelope><option value="adaptive">Adaptive</option><option value="long">Long</option></select></label>
-      <button class="btn" style="margin-left:auto">Export PNG</button></div><div data-plots></div></div>`;
+      <button class="btn" style="margin-left:auto">Export PNG</button></div>
+      <div hidden data-orders><div class="row" role="group" aria-label="Visible harmonics"></div></div>
+      <div data-plots></div></div>`;
   let open = false;
   try { open = localStorage.getItem("ps-cal-detail") === "1"; } catch (e) {}
   h += `<details class="adv" data-remember="ps-cal-detail" ${open ? "open" : ""}><summary>Per-harmonic detail: heatmaps, harmonics, correction profile, table</summary>`;
@@ -2211,18 +2215,50 @@ function profilePreview(data, n, h, cap, fade = "adaptive") {
     plots:[{...common,series:amplitude, yLabel:"amplitude [µm]",unit:"µm",tipDigits:3},
            {...common,series:phase, yLabel:"phase [°]",unit:"°",tipDigits:1,signed:true}] };
 }
+// Compare table coefficients at accepted speeds in one direction. The
+// extra knots used to hold or fade a table are not calibration samples.
+function profileOverlay(st, hs, dir, unit, visible = hs) {
+  const scale = unit === "µm" ? 1000 * st.period_mm / (2 * Math.PI) : 1000;
+  const colors = SERIES(), amplitude = [], phase = [], bad = [], missing = [];
+  for (const [i,h] of hs.entries()) {
+    if (!visible.includes(h)) continue;
+    const accepted = (st.report || []).filter(r => r.h === h && r.dir === dir &&
+      r.ok && Number.isFinite(r.speed));
+    const key = h + (dir > 0 ? "-pos" : "-neg");
+    const pts = hiwPoints(st.tables?.[key], bad).filter(([v,m]) =>
+      m > 0 && accepted.some(r => Math.abs(r.speed-v) <= .00501));
+    if (!pts.length) { missing.push("H"+h); continue; }
+    const line = {name:"H"+h, color:colors[i % colors.length]};
+    amplitude.push({...line, points:pts.map(([v,m]) => [v,m*scale])});
+    phase.push({...line, points:pts.map(([v,m,a]) => [v,a*180/Math.PI])});
+  }
+  const spec = {xLabel:"motor speed [mm/s]", xUnit:"mm/s", height:250, xTipFmt:v => `${fmt(v,2)} mm/s`};
+  const direction = dir > 0 ? "Positive (+)" : "Negative (−)";
+  const caption = "Table values at accepted speeds only. Lines connect samples. Phase is unwrapped.";
+  return {direction, caption, missing, bad, boundaries:[],
+    plots:[{...spec,series:amplitude,yLabel:`amplitude [${unit}]`,unit,tipDigits:3},
+           {...spec,series:phase,yLabel:"phase [°]",unit:"°",tipDigits:1,signed:true}]};
+}
 async function profilePng(model, title) {
   const canvas = document.createElement("canvas"), c = canvas.getContext("2d");
   canvas.width = 1800; canvas.height = 1400; c.scale(2,2);
   c.fillStyle = css("--surface"); c.fillRect(0,0,900,700);
   c.fillStyle = css("--ink"); c.font = "bold 18px sans-serif"; c.fillText(title,24,32,850);
   c.font = "14px sans-serif";
-  for (const [i,t] of ["+ direction","− direction"].entries()) {
-    c.fillStyle = SERIES()[i]; c.fillText(t,24+116*i,60);
+  if (model.direction) {
+    c.fillStyle = css("--ink-2"); c.fillText(model.direction,24,60);
+    model.plots[0].series.forEach((s,i) => {
+      c.fillStyle = s.color; c.fillText(s.name,160+80*i,60);
+    });
+    c.fillStyle = css("--ink-2"); c.fillText(model.caption,24,86,850);
+  } else {
+    for (const [i,t] of ["+ direction","− direction"].entries()) {
+      c.fillStyle = SERIES()[i]; c.fillText(t,24+116*i,60);
+    }
+    c.fillStyle = css("--ink-2");
+    c.fillText("Dots = accepted samples   ·   Solid = report table"+(model.preview ? "   ·   Dashed = fade preview" : ""),270,60);
+    c.fillText(model.top ? `H${model.h} at ${model.top} mm/s    ${model.notes.join("     ")}${model.extended ? "    Faint = standard, bold = "+model.name : ""}` : "Unwrapped phase · table before runtime gain",24,86,850);
   }
-  c.fillStyle = css("--ink-2");
-  c.fillText("Dots = accepted samples   ·   Solid = report table"+(model.preview ? "   ·   Dashed = fade preview" : ""),270,60);
-  c.fillText(model.top ? `H${model.h} at ${model.top} mm/s    ${model.notes.join("     ")}${model.extended ? "    Faint = standard, bold = "+model.name : ""}` : "Unwrapped phase · table before runtime gain",24,86,850);
   for (const [i,plot] of model.plots.entries()) {
     if (!plot.series.some(s => s.points.length)) continue;
     const svg = drawLines({...plot},852,278,"export").replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ')
@@ -2243,19 +2279,35 @@ function bindProfile(body, data, n) {
   const hs = calHs(data,n).filter(Number.isInteger);
   const selector = box.querySelector("[data-harmonic]"), limit = box.querySelector("[data-limit]");
   const fade = box.querySelector("[data-envelope]");
-  selector.innerHTML = hs.map(h => `<option value="${h}">H${h}</option>`).join("");
+  const direction = box.querySelector("[data-direction]"), unit = box.querySelector("[data-amplitude]");
+  const orders = box.querySelector("[data-orders]");
+  const canCompare = hs.length > 1 && (!data.model || data.model === "table");
+  selector.innerHTML = hs.map(h => `<option value="${h}">H${h}</option>`).join("") +
+    (canCompare ? '<option value="all">All harmonics</option>' : "");
+  const colors = SERIES();
+  orders.firstElementChild.innerHTML = hs.map((h,i) =>
+    `<label class="toggle"><input type="checkbox" checked value="${h}" style="accent-color:${colors[i % colors.length]}"> H${h}</label>`).join("");
   function refresh() {
-    const h = Number(selector.value), model = profilePreview(data,n,h,Number(limit.value),fade.value);
+    const all = selector.value === "all", h = Number(selector.value);
+    const visible = [...orders.querySelectorAll("input:checked")].map(el => Number(el.value));
+    const model = all ? profileOverlay(data.steppers[n],hs,Number(direction.value),unit.value,visible)
+      : profilePreview(data,n,h,Number(limit.value),fade.value);
+    direction.parentElement.hidden = unit.parentElement.hidden = orders.hidden = !all;
     fade.parentElement.hidden = !model.top || h !== 1;
     limit.parentElement.hidden = !model.top;
-    limit.innerHTML = model.cuts.map(v => `<option ${v === model.top ? "selected" : ""}>${v}</option>`).join("");
+    if (!all) limit.innerHTML = model.cuts.map(v => `<option ${v === model.top ? "selected" : ""}>${v}</option>`).join("");
     const slot = box.querySelector("[data-plots]");
     const available = model.plots.some(p => p.series.some(s => s.points.length));
     const save = box.querySelector("button");
     save.disabled = !available;
-    const key = legend([{label:"+ direction",color:SERIES()[0]},{label:"− direction",color:SERIES()[1]}]);
-    slot.innerHTML = !available ? '<div class="empty">No accepted points for this harmonic</div>' :
-      key + `<div class="sub">Dots show accepted samples. Solid lines show the report table before speed gain. Phase is unwrapped.</div>` +
+    const key = all ? "" :
+      legend([{label:"+ direction",color:SERIES()[0]},{label:"− direction",color:SERIES()[1]}]);
+    const caption = all ? model.caption + (model.missing.length ? " No accepted table points for "+model.missing.join(", ")+"." : "") :
+      "Dots show accepted samples. Solid lines show the report table before speed gain. Phase is unwrapped.";
+    const empty = all ? (visible.length ? "No accepted table points for this direction" : "Select a harmonic to compare") :
+      "No accepted points for this harmonic";
+    slot.innerHTML = !available ? `<div class="empty">${empty}</div>` :
+      key + `<div class="sub">${esc(caption)}</div>` +
       (model.top ? `<div class="small"><b>H${h} scatter at ${model.top} mm/s</b> · ${esc(model.notes.join("  /  "))}</div>
         <div class="sub">Last three planned speeds · ${h === 2 ? 25 : 35}% threshold. ${model.preview ? "Dashed lines preview the standard fade"+(model.extended ? " (faint) and "+model.name+" (bold)" : "")+". " : ""}Preview only. REFIT checks the motor and table limits.</div>` : "") +
       (model.boundaries.length ? `<div class="small"><b>Retain when replanning this motor</b> · ${model.boundaries.join(", ")} mm/s
@@ -2263,11 +2315,14 @@ function bindProfile(body, data, n) {
       (model.bad.length ? '<div class="warnbox">Some table points could not be displayed.</div>' : "") +
       `<div class="grid2">${model.plots.map(chart).join("")}</div>`;
     save.onclick = async () => {
-      try { await profilePng(model,`${n} · H${h} · ${data.session || "calibration"}${model.top ? ` · ${model.name} · ${model.top} mm/s` : ""}`); }
+      const label = all ? (Number(direction.value) > 0 ? "positive" : "negative") + " · " +
+        model.plots[0].series.map(s => s.name).join(" ") + " · " + (unit.value === "µm" ? "um" : "mrad") : "H"+h;
+      try { await profilePng(model,`${n} · ${label} · ${data.session || "calibration"}${model.top ? ` · ${model.name} · ${model.top} mm/s` : ""}`); }
       catch (e) { slot.insertAdjacentHTML("beforeend",'<div class="errbox">Could not export the profile image.</div>'); }
     };
     drawAll();
   }
+  direction.onchange = unit.onchange = orders.onchange = refresh;
   selector.onchange = limit.onchange = fade.onchange = refresh;
   refresh();
 }

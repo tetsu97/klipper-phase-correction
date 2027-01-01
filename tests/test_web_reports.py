@@ -354,6 +354,39 @@ test().catch(e => { console.error(e); process.exitCode = 1; });
 
 @unittest.skipUnless(NODE, "requires Node")
 class ProfilePreview(unittest.TestCase):
+    def test_overlay_accepted_table_points(self):
+        html = HTML.read_text(encoding="utf-8")
+        code = html[html.index("function profileOverlay("):
+                    html.index("async function profilePng(")]
+        code += html[html.index("function psRound("):
+                     html.index("// The helper's state for one motor")]
+        subprocess.run([NODE, "-"], input=code + r"""
+const assert = require("assert").strict, SERIES = () => ["a","b","c","d"];
+const hs = [1,2,4,8], rad = Math.PI/180;
+const st = {period_mm:.8, report:[
+  {h:1,dir:1,speed:30,ok:true}, {h:1,dir:1,speed:40,ok:false},
+  {h:1,dir:1,speed:50,ok:true}, {h:2,dir:1,speed:30.004,ok:true},
+  {h:2,dir:-1,speed:30,ok:true}, {h:4,dir:1,speed:30,ok:true}
+], tables:{
+  "1-pos":[[20,.01,179*rad],[30,.01,179*rad],[40,.008,-179*rad],
+           [50,.012,-178*rad],[55,.012,0],[60,0,0]],
+  "2-pos":[[30,.005,-1]], "2-neg":[[30,.006,2]], "4-pos":[[30,0,0]]
+}};
+const original = JSON.stringify(st), plus = profileOverlay(st,hs,1,"mrad");
+assert.deepEqual(plus.missing,["H4","H8"]);
+assert.deepEqual(plus.plots[0].series.map(s=>s.points),[[[30,10],[50,12]],[[30,5]]]);
+assert.ok(Math.abs(plus.plots[1].series[0].points[1][1]-182)<1e-8);
+const minus = profileOverlay(st,hs,-1,"µm",[2]);
+assert.deepEqual(minus.missing,[]);
+assert.equal(minus.plots[0].series[0].color,plus.plots[0].series[1].color);
+assert.ok(Math.abs(minus.plots[0].series[0].points[0][1]-.006*800/(2*Math.PI))<1e-9);
+assert.equal(minus.plots[1].series[0].points.length,1);
+assert.deepEqual(profileOverlay(st,hs,1,"mrad",[]).plots[0].series,[]);
+assert.equal(JSON.stringify(st),original);
+st.tables["1-pos"] = [[30,NaN,0]];
+assert.equal(profileOverlay(st,hs,1,"mrad",[1]).bad.length,1);
+""", text=True, check=True)
+
     def test_direction_stability_and_cutoff(self):
         html = HTML.read_text(encoding="utf-8")
         code = html[html.index("function profileEdge("):

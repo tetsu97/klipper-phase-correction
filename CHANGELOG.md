@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Compare all harmonics for one motor direction in **Correction by speed**.
+  Export amplitude and unwrapped phase together from existing
+  [calibration reports](docs/calibration.md#reusing-calibration-reports).
 * ROBUST H1 rechecks can compare a common sensor band when a higher
   order such as H8 is out of range. Keep the full applied correction
   and report excluded orders. Reject a comparison that loses coverage.

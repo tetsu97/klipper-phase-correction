@@ -612,3 +612,33 @@ geometric mean H2 amplitude ratio ON/OFF for complete pairs with matching
 motor, table ID, direction and speed. Values above 1 indicate an increase.
 Check absolute amplitudes and the noise floor before interpreting a ratio.
 The command never infers a file arm's identity from the active table ID.
+
+### Compare paired motor measurements
+
+Run the following command on a saved, undisturbed VERIFY report. Replace
+the two arm names with the exact values from its `arms` array. The first
+arm is the reference.
+
+```sh
+python3 tools/phase_bench/paired_bench.py verify.json off on \
+  --calibration calibration.json --profile > comparison.json
+```
+
+The comparison pairs by motor, direction, speed and repeat number.
+It reports H1, H2, total harmonic and broadband displacement in µm.
+A negative percentage means less displacement. A cell uses the geometric
+mean of paired ratios. Summary and direction statistics give equal weight
+to each usable cell, flag total increases above 10% and list the worst
+cell. Check the absolute levels, measurement noise and band before
+drawing conclusions. Missing, out-of-band and nonpositive values have no
+ratio. `paired_log_sd` measures scatter of the natural log ratios within
+a cell. It cannot establish repeatability across calibrations.
+
+The optional calibration input reports recorded cruise count, wall time
+between first and last logged cruises and ROBUST decisions separately.
+Use the same plan and a standard run to estimate extra motion. The tool
+does not infer which calibration produced a file arm. A rejected point
+needs an independent test of the competing table before it can count as
+a missed improvement. A separate OFF/ON report alone cannot show this.
+`--profile` measures offline CPU time and peak traced Python allocation
+including input parsing. It does not measure Klipper or MCU load.

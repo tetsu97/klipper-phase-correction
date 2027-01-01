@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Compare two recorded VERIFY arms by motor, speed and direction with
+  [paired_bench.py](tools/phase_bench/README.md#compare-paired-motor-measurements).
+  Reports include repeat scatter, regressions and the worst measured cell.
+
 * Add opt-in [directional H2 repair](docs/calibration.md#experimental-directional-h2-repair)
   for independent motors. `ROBUST_REPAIR=1` compares isolated probes and
   interpolation, then checks the target and surrounding speeds in new

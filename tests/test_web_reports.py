@@ -62,6 +62,15 @@ const result = robustQuality({robust:q, report:[{h:2,dir:1,speed:120,ok:true},
 assert.match(result,/last at 120 mm.s/);
 assert.match(result,/10.00 mrad · 90.0°/);
 assert.match(result,/width:25%/);
+const review = robustQuality({robust:{decision:"unchanged", endpoint_reviews:[
+  {speed:120, direction:-1, expected_um:.172, priority:"reserve", reasons:["<reserved>"]},
+  {speed:Infinity, direction:1, reasons:["invalid"]}, null]}});
+assert.match(review,/H2− endpoint at 120 mm.s.*0.172 µm.*reserve.*&lt;reserved&gt;/);
+assert.doesNotMatch(review,/invalid|<reserved>/);
+const limitedCard = robustQuality({robust:{...q,excluded_orders:[8, "<bad>"]}});
+assert.match(limitedCard,/Outside the common sensor band · H8/);
+assert.match(limitedCard,/H1, H2, H4/);
+assert.doesNotMatch(limitedCard,/<bad>/);
 assert.doesNotMatch(result,/500.00 mrad|Infinity/);
 assert.match(robustQuality({robust:{decision:"unchanged"}}), /No eligible point/);
 const reject = robustQuality({robust:{...q,decision:"unchanged",reason:"<x>",candidate:"<i>"}});

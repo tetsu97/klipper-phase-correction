@@ -8,6 +8,10 @@ from .signal_analysis import displacement_um
 REPEATS = 4
 
 
+class BandChanged(Exception):
+    """The actual capture lost a required order after planning."""
+
+
 def interruption(cal, m):
     if (m.name in getattr(cal, "_gap_warned", ())
             or getattr(cal, "stealth_seen", {}).get(m.name)):
@@ -25,6 +29,10 @@ def sample(cal, m, speed, sign, length, tabs, hs, arm, rep, order):
     cs = {h: models.lookup(tabs.get((h, d)), speed) for h in cal.hs_of(m)}
     z, noise = cal.run_at(m, speed, sign, length, cs, hs,
                           "robust_screen" if rep < 0 else "robust_verify")
+    cal.check_abort()
+    for h in hs:
+        if not m.measurable(h, speed):
+            raise BandChanged("lost H%d sensor coverage at %g mm/s" % (h, speed))
     disp = {h: displacement_um(z[h], h, speed, m.period) for h in hs}
     return (dict(stepper=m.name, speed=speed, dir=sign, arm=arm, rep=rep,
                  disp_h=disp, disp_harm=math.sqrt(sum(x*x for x in disp.values())),

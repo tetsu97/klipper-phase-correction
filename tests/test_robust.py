@@ -281,6 +281,72 @@ class Robust(run.Base):
             rows[i] = dict(rows[i], **patch)
             self.assertFalse(ends(rows), patch)
 
+    def test_directional_endpoint_reserve_gates(self):
+        plan = [80., 100., 120., 150.]
+        track = [dict(h=2, dir=1, speed=v, ok=v < 120, c=[.02, 0],
+                      d=[900, 0], G=[40000, 0], noise=1.,
+                      why="inconsistent probes") for v in plan]
+        self.assertFalse(candidates.ends(track, plan, run.PERIOD))
+        reviews = []
+        q, = candidates.ends(track, plan, run.PERIOD, directional=True,
+                             reviews=reviews)
+        self.assertTrue(q["reserve"])
+        self.assertEqual(reviews[0]["priority"], "reserve")
+        for i, patch in [(0, dict(c=[.016, 0])), (2, dict(noise=105.)),
+                         (2, dict(why="weak probe response")),
+                         (2, dict(G=[1, 0])), (2, dict(retried=True)),
+                         (2, dict(d=[300, 0])), (2, dict(weak_retry=True)),
+                         (2, dict(why="inconsistent probes twice")),
+                         (2, dict(noise=float("nan")))]:
+            rows = list(track)
+            rows[i] = dict(rows[i], **patch)
+            self.assertFalse(candidates.ends(rows, plan, run.PERIOD,
+                                             directional=True), patch)
+        reviews = []
+        self.assertFalse(candidates.ends(track, plan[:-1], run.PERIOD,
+                                         directional=True, reviews=reviews))
+        self.assertIn("no later planned speed", reviews[0]["reasons"])
+
+    def test_reserve_requires_paired_improvement(self):
+        for worse in (False, True):
+            cal = self.end_plant(worse=worse)
+            cal.robust = 2
+            point = cal.point_retry
+
+            def weaker(m, v, sign, length):
+                res = yield from point(m, v, sign, length)
+                if v == 120 and sign == -1:
+                    res[2]["G"] *= .5
+                return res
+            cal.point_retry = weaker
+            run.run(cal, {X: [80., 100., 120., 150.]})
+            pos, neg = cal.robust_results[X]["directions"]
+            self.assertNotIn("endpoint_reviews", pos)
+            self.assertEqual(neg["endpoint_reviews"][0]["priority"], "reserve")
+            self.assertEqual(neg["decision"], "unchanged" if worse else "accepted")
+            self.assertLessEqual(len(cal.extra), robust.max_strokes(cal))
+
+    def test_reserve_does_not_displace_flagged_interior(self):
+        cal = self.end_plant()
+        cal.robust = 2
+        point = cal.point_retry
+
+        def flagged(m, v, sign, length):
+            res = yield from point(m, v, sign, length)
+            if sign < 0:
+                if v == 120:
+                    res[2]["G"] *= .5
+                if v == 100:
+                    res[1]["c"] = .008 + 0j
+            return res
+        cal.point_retry = flagged
+        run.run(cal, {X: [80., 100., 120., 150.]})
+        neg = cal.robust_results[X]["directions"][1]
+        self.assertEqual((neg["harmonic"], neg["speed"]), (1, 100))
+        self.assertEqual(neg["endpoints"], 0)
+        self.assertIn("direction reserved for flagged point",
+                      neg["endpoint_reviews"][0]["reasons"])
+
     def test_preflight(self):
         pc = self.pc()
         self.assertFalse(run.construct(pc).robust)
@@ -768,13 +834,61 @@ class Robust(run.Base):
         self.assertEqual(high[1]["trigger"], "h2_residual")
         self.assertEqual(high[1]["status"], "recheck")
 
-    def test_skip_before_motion_when_band_is_missing(self):
-        cal = self.plant()
-        cal.motors[X].measurable = lambda h, v: h != 8 or v != 58
-        run.run(cal, PLAN)
-        log = cal.robust_results[X]
-        self.assertIn("H8 outside sensor band", log["reason"])
-        self.assertFalse(cal.extra)
+    def test_h1_uses_common_band_and_applies_full_table(self):
+        for limit in (410, 450):
+            cal = self.plant()
+            cal.motors[X].measurable = lambda h, v: h*v <= limit
+            stroke = cal.run_at
+            seen = set()
+
+            def observed(m, v, sgn, length, cs, active, kind=None):
+                if cal.p_total > 6:
+                    # Even a tapered-out track stays in the applied table.
+                    if kind in ("robust_screen", "robust_verify"):
+                        self.assertEqual(list(active), [1, 2, 4])
+                        seen.add(kind)
+                    self.assertIn(8, cs)
+                return stroke(m, v, sgn, length, cs, active, kind)
+            cal.run_at = observed
+            run.run(cal, PLAN)
+            log = cal.robust_results[X]
+            self.assertEqual(log["decision"], "accepted", log)
+            self.assertEqual(log["verified_orders"], [1, 2, 4])
+            self.assertEqual(log["excluded_orders"], [8])
+            self.assertEqual(seen, {"robust_screen", "robust_verify"})
+            refit = tables.refit(cal.pc.store, run.read(cal.pc, "sim"),
+                                 "table", [X])[0][X][0]
+            self.assertEqual(refit, cal.pc.store.tables[X])
+
+    def test_lost_coverage_after_planning_keeps_the_table(self):
+        for kind in ("robust_screen", "robust_verify", "repair_verify"):
+            cal = self.repair_plant() if kind == "repair_verify" else self.plant()
+            normal = cal.run_at
+            seen = []
+
+            def change(m, v, sgn, length, cs, active, stage=None, **kw):
+                result = normal(m, v, sgn, length, cs, active, stage, **kw)
+                if stage == kind and not seen:
+                    seen.append(v)
+                    m.measurable = lambda h, speed: h != 8
+                return result
+            cal.run_at = change
+            run.run(cal, PLAN)
+            result = cal.robust_results[X]
+            log = result["directions"][0] if "directions" in result else result
+            self.assertTrue(seen)
+            self.assertEqual(log["decision"], "unchanged")
+            self.assertIn("coverage", log["reason"])
+
+    def test_skip_before_motion_when_required_band_is_missing(self):
+        for order, missing in ((1, 1), (1, 2), (2, 8)):
+            cal = self.plant(order=order)
+            cal.robust_h2 = order == 2
+            cal.motors[X].measurable = lambda h, v: h != missing or v != 58
+            run.run(cal, PLAN)
+            log = cal.robust_results[X]
+            self.assertIn("H%d outside sensor band" % missing, log["reason"])
+            self.assertFalse(cal.extra)
 
     def test_incomplete_pairs_do_not_trigger_more_motion(self):
         rows = [dict(stepper=X, speed=v, rep=rep, dir=-1, arm=a, noise_h={1: .01},

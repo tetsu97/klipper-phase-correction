@@ -413,7 +413,10 @@ class Calibration(Runner):
         hs = self.hs_of(m)
         active = [h for h in hs if m.measurable(h, v)]
         fit = [h for h in active if targets is None or h in targets]
-        held = {h: base[h] for h in active if h not in fit and h in base}
+        # A targeted recheck holds the full correction, even where an
+        # upper order is beyond the sensor band. Only fit measured orders.
+        held = {h: base[h] for h in (hs if targets is not None else active)
+                if h not in fit and h in base}
         run = (length,) if length else ()
         probes = {h: [0j] + [probe * np.exp(
             probe_sign(hs, h) * 2j * math.pi * k / 3) for k in range(3)]

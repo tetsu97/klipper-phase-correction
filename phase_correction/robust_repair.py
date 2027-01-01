@@ -115,6 +115,8 @@ def _run(cal, m, plans, rows, tables, hs, point, log):
                and r["h"] == 2)
     held = {h: models.lookup(tables.get((h, d)), v) for h in hs if h != 2}
 
+    coverage = {s: [h for h in hs if m.measurable(h, s)] for s in lengths}
+
     def stroke(speed, cs, kind):
         cal.check_abort()
         log["strokes"] += 1
@@ -126,6 +128,8 @@ def _run(cal, m, plans, rows, tables, hs, point, log):
         reason = validation.interruption(cal, m)
         if reason:
             raise _Skip(reason)
+        if [h for h in hs if m.measurable(h, speed)] != coverage[speed]:
+            raise _Skip("sensor coverage changed at %g mm/s" % speed)
         return result
 
     bridge = profiles.continuous([p for p in tables[2, d]

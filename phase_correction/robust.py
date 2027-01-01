@@ -36,7 +36,20 @@ def check(cal):
             raise cal.gcmd.error("ROBUST needs H1 and all motor harmonics")
 
 
+def _common_orders(cal, m, hs, speeds, log):
+    # Freeze coverage before the probe. Each cruise updates the estimated
+    # sample rate. Do not silently drop orders in a later comparison.
+    active = [h for h in hs if all(m.measurable(h, s) for s in speeds)]
+    log["verified_orders"] = active
+    if len(active) != len(hs):
+        log["excluded_orders"] = [h for h in hs if h not in active]
+        cal.info("%s: ROBUST comparing %s in the common sensor band" %
+                 (m.name, ", ".join("H%d" % h for h in active)))
+    return active
+
+
 def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
+    active = _common_orders(cal, m, hs, lengths, log)
     order = q["h"]
     v, sign = q["speed"], q["dir"]
     d = int(sign > 0)
@@ -79,7 +92,7 @@ def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
             continue
         seen.add(tuple(trial[order, d]))
         cell, _ = validation.sample(
-            cal, m, v, sign, lengths[v], trial, hs, arm, -1, order)
+            cal, m, v, sign, lengths[v], trial, active, arm, -1, order)
         screened[arm] = cell["disp_harm"]
         trials[arm] = trial, c
     log["screen_um"] = screened
@@ -90,7 +103,7 @@ def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
     log["candidate"] = winner
     trial, c = trials[winner]
     residual = validation.verify(
-        cal, m, speeds, sign, lengths, hs, tables, trial, rng, log)
+        cal, m, speeds, sign, lengths, active, tables, trial, rng, log)
     if residual is None:
         return tables
     if abs(residual) >= min(abs(complex(*old["d"])), abs(complex(*old["resid"]))):
@@ -106,6 +119,7 @@ def _run(cal, m, plans, rows, tables, q, hs, log, lengths):
 
 def _end_run(cal, m, plans, rows, tables, q, hs, log, lengths):
     """Only a fresh fit may add a knot. Validate the rebuilt taper too."""
+    active = _common_orders(cal, m, hs, lengths, log)
     v, sign = q["speed"], q["dir"]
     d = int(sign > 0)
     old = next(x for x in rows if x["h"] == 2 and x["dir"] == sign
@@ -131,8 +145,6 @@ def _end_run(cal, m, plans, rows, tables, q, hs, log, lengths):
         return tables
     log["candidate"] = "endpoint"
     speeds = sorted(lengths)
-    active = [h for h in hs if all(m.measurable(h, s) for s in speeds)]
-    log["verified_orders"] = active
     rng = random.Random("%s/%s" % (cal.session, m.name))
     residual = validation.verify(
         cal, m, speeds, sign, lengths, active, tables, trial, rng, log)
@@ -174,8 +186,12 @@ def _verify_interpolation(cal, m, tables, hs, item, lengths):
         cal.progress(m.name, speed, sign, h2_stroke=stroke, h2_strokes=count)
 
     rng = random.Random("%s/%s/H2/%d" % (cal.session, m.name, sign))
-    residual = validation.verify(cal, m, sorted(lengths), sign, lengths, hs,
-                                 tables, trial, rng, log, progress=progress)
+    try:
+        residual = validation.verify(cal, m, sorted(lengths), sign, lengths, hs,
+                                     tables, trial, rng, log, progress=progress)
+    except validation.BandChanged as exc:
+        log["reason"] = str(exc)
+        residual = None
     cal.pc.idle()
     cal.set_group(m, {})
     cal.p_done += 1
@@ -195,7 +211,9 @@ def recheck(cal, m, plans, rows, tables):
         return repair(cal, m, plans, rows, tables, hs, checks)
     orders = (1, 2) if cal.robust_h2 else (1,)
     targets = [q for q in checks if q["h"] in orders and q["status"] == "recheck"]
-    ends = (candidates.ends(rows, [v for v, _ in plans], m.period)
+    reviews = []
+    ends = (candidates.ends(rows, [v for v, _ in plans], m.period,
+                            directional=cal.robust == 2, reviews=reviews)
             if cal.robust_end else [])
     results = []
     for sign in ((1, -1) if cal.robust == 2 else (None,)):
@@ -206,6 +224,13 @@ def recheck(cal, m, plans, rows, tables):
         if sign is not None:
             log["direction"] = sign
         if cal.robust_end:
+            for review in reviews:
+                if sign is not None and review["direction"] != sign:
+                    continue
+                log.setdefault("endpoint_reviews", []).append(review)
+                if review.get("priority") == "reserve" and flagged:
+                    review["reasons"].append("direction reserved for flagged point")
+                    endpoints = []
             log["endpoints"] = len(endpoints)
         results.append(log)
         # Use only a vacant direction. No fallback may replace a flagged trial.
@@ -265,7 +290,11 @@ def _recheck(cal, m, plans, rows, tables, hs, targets, ends, log):
     cal.p_total += 1
     cal.progress(m.name, v, sign)
     run = _end_run if log["trigger"] == "endpoint" else _run
-    new = run(cal, m, plans, rows, tables, q, hs, log, lengths)
+    try:
+        new = run(cal, m, plans, rows, tables, q, hs, log, lengths)
+    except validation.BandChanged as exc:
+        log["reason"] = str(exc)
+        new = tables
     cal.pc.idle()
     cal.set_group(m, {})
     cal.p_done += 1

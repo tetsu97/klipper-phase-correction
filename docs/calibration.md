@@ -1220,7 +1220,7 @@ adds no motion. It uses only the configured accelerometer.
    must show improvement in the harmonic total at all three speeds and in
    the selected order at the centre, with no increase in that order's
    estimated vibration on either flank.
-4. Keep the original value on missing bandwidth, detected disturbance,
+4. Keep the original value on missing required bandwidth, detected disturbance,
    unsuccessful repeat or insufficient evidence. The upper median of
    the candidate's measured centre residuals must also beat both the
    original residual and the uncorrected amplitude for that order.
@@ -1358,9 +1358,20 @@ change with a separate run over the affected interval before printing.
 `PHASE_CORRECTION_CALIBRATE ROBUST=1 ROBUST_H2=1` requires H1 and H2
 on every selected motor. Rank suspect H1 and H2 points together by
 absolute complex deviation in mrad. Skip points with missing knots,
-unplannable verification speeds or any configured harmonic outside the
-sensor band. Remeasure **at most one point per motor**, even if both
-orders are flagged. The other orders stay fixed.
+unplannable verification speeds or missing required bandwidth.
+Remeasure **at most one point per motor**, even if both orders are
+flagged. The other orders stay fixed.
+
+For H1 checks in either ROBUST mode, H1 and any configured H2 must be
+measurable at the target and both midpoints. The comparison uses the
+same orders at all three speeds. For example, when H8 leaves the sensor
+band, H1, H2 and H4 can still be scored together. Screening and paired
+checks apply the full table. The report lists the measured orders in
+`verified_orders` and any omitted orders in `excluded_orders`. A drop
+in measured bandwidth that loses a required order during comparison
+keeps the original point. A smaller in-band total cannot establish
+improvement outside that band. Interior H2 checks still require all
+configured orders.
 
 H2 also qualifies for a probe when the neighbour gap exceeds 15% but
 is at most 20% and the measured residual is at least 20% of the original
@@ -1383,6 +1394,21 @@ probes, below the normal 0.5 µm retry threshold but at least 0.15 µm
 and eight times the estimated noise. The measured gain times the last
 accepted correction must predict at least 0.35 µm of response. This
 estimate ranks candidates only. A later planned speed is required.
+
+With `ROBUST=2 ROBUST_H2=1 ROBUST_END=1`, a direction without a flagged
+interior point can use its spare check for a smaller predicted response.
+The previous two coefficients must agree within **15%** of the larger
+magnitude. Both the uncorrected H2 and predicted response must reach
+0.15 µm and eight times the measured noise. The other requirements
+still apply. This experimental reserve check can add motion within the
+existing budget. It does not relax the fit or acceptance tests.
+`ROBUST=1` keeps the 0.35 µm prediction threshold.
+
+For an inconsistent first point after the last accepted H2, the panel
+and `endpoint_reviews` list the direction, speed and screening reasons.
+A prediction is shown when enough data is available. The list describes
+eligibility for another measurement. See the separate decision for the
+result of the measurement.
 
 A fresh H2-only probe must pass the regular fit and residual checks.
 Paired verification compares the original table with the rebuilt table

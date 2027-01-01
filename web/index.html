@@ -1987,6 +1987,15 @@ function robustCard(st, q, direction) {
   const point = [1,2].includes(q.harmonic) && [1,-1].includes(q.direction) && Number.isFinite(q.speed);
   const title = point ? `H${q.harmonic}${q.direction > 0 ? "+" : "−"} at ${q.speed} mm/s` : "Local check";
   const review = !point && !accepted && Number.isFinite(q.h2_review?.speed) ? q.h2_review : null;
+  const endpointReviews = (Array.isArray(q.endpoint_reviews) ? q.endpoint_reviews : [])
+    .filter(r => Number.isFinite(r?.speed) && [1,-1].includes(r.direction) && Array.isArray(r.reasons))
+    .map(r => {
+      const why = r.reasons.filter(s => typeof s === "string").map(esc).join(" · ");
+      const prediction = Number.isFinite(r.expected_um) ? ` · predicted response ${fmt(r.expected_um,3)} µm` : "";
+      const priority = r.priority === "reserve" ? " · reserve" : "";
+      return `<div class="sub">H2${r.direction > 0 ? "+" : "−"} endpoint at ${r.speed} mm/s${prediction}${priority}${why ? " · " + why : ""}</div>`;
+    }).join("");
+  const excluded = Array.isArray(q.excluded_orders) ? q.excluded_orders.filter(Number.isInteger) : [];
   const residual = q.h2_residual;
   const hint = [residual?.speed, residual?.residual_um, residual?.threshold_um].every(Number.isFinite)
     ? `<p>H2 at ${residual.speed} mm/s warrants a repeat measurement. Residual ${fmt(residual.residual_um,3)} µm
@@ -2047,7 +2056,8 @@ function robustCard(st, q, direction) {
   return `<section class="card pc-quality pc-robust"><h3>ROBUST · ${direction ? direction + " · " : ""}${accepted ? "Accepted" : "Unchanged"}</h3>
     ${review ? `<p><b>H2 interpolation at ${review.speed} mm/s</b> · ${status}. Measured point kept.</p>`
       : `<p><b>${title}</b>${q.candidate ? " · " + esc(q.candidate) : ""}</p>`}
-    ${hint}
+    ${hint}${endpointReviews}
+    ${excluded.length ? `<p>Outside the common sensor band · ${excluded.map(h => "H"+h).join(", ")}. Full correction applied.</p>` : ""}
     ${reason ? `<p>${esc(reason)}</p>` : ""}${comparison}${repair}
     ${graph ? `<div class="sub">Local paired check · total displacement${orders.length ? " · "+orders.join(", ") : ""}
     ${Number.isInteger(paired.repeats) ? " · "+paired.repeats+" pairs per speed" : ""}</div>

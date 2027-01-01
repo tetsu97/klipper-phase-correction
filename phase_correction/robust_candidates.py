@@ -73,7 +73,8 @@ def plan(cal, m, tables, q, hs):
         if not length or why:
             return None, "cannot plan %g mm/s" % speed
         for h in hs:
-            if (not end or h in (1, 2)) and not m.measurable(h, speed):
+            required = h in (1, 2) or (not end and q["h"] != 1)
+            if required and not m.measurable(h, speed):
                 return None, "H%d outside sensor band at %g mm/s" % (h, speed)
         lengths[speed] = length
     return lengths, None
@@ -147,8 +148,12 @@ def h2_reviews(rows, checks, sign, period):
     return sorted(ranked, key=lambda x: (-x["score_um"], x["speed"]))
 
 
-def ends(rows, speeds, period):
-    """First failed H2 after two agreeing points. Never infer a missing row."""
+def ends(rows, speeds, period, *, directional=False, reviews=None):
+    """Report the first inconsistent H2 after the last accepted knot.
+
+    Keep the usual endpoint priority. A weaker prediction with two closely
+    agreeing neighbours may use a vacant directional slot only.
+    """
     from .calibrate import RETRY_MIN_UM
     out = []
     plan = sorted(set(speeds))
@@ -159,22 +164,53 @@ def ends(rows, speeds, period):
         if not good or len(track) != len(by_v):
             continue
         i = good[-1]
-        if i < 1 or i + 2 >= len(plan):
+        if i + 1 >= len(plan):
             continue
-        prev, left, v, right = plan[i-1:i+3]
-        a, b = by_v.get(prev), by_v[left]
+        left, v = plan[i:i+2]
         row = by_v.get(v)
-        if (not a or not a["ok"] or not row or row.get("retried")
-                or row.get("weak_retry") or row.get("why") != "inconsistent probes"):
+        if not row or row.get("why") not in (
+                "inconsistent probes", "inconsistent probes twice"):
             continue
-        c, last = complex(*a["c"]), complex(*b["c"])
-        if not c or not last or abs(c - last) > .35 * max(abs(c), abs(last)):
+        reasons = []
+        review = dict(direction=sign, speed=v, reasons=reasons)
+        if reviews is not None:
+            reviews.append(review)
+        if i + 2 >= len(plan):
+            reasons.append("no later planned speed")
+        if (row.get("retried") or row.get("weak_retry")
+                or row["why"] == "inconsistent probes twice"):
+            reasons.append("already retried")
+        prev = by_v.get(plan[i-1]) if i else None
+        a = quality._point(prev)
+        b = quality._point(by_v[left])
+        if not a or not b:
+            reasons.append("need two consecutive accepted H2 points")
             continue
-        noise = displacement_um(row["noise"], 2, v, period)
-        before = displacement_um(complex(*row["d"]), 2, v, period)
-        expected = displacement_um(complex(*row["G"]) * last, 2, v, period)
-        if max(.15, 8 * noise) <= before < RETRY_MIN_UM and expected >= .35:
-            out.append(dict(h=2, dir=sign, speed=v, trigger="endpoint",
-                            neighbours=[left, min(right, v * models.TAPER)],
-                            expected_um=expected))
+        gap = abs(a - b) / max(abs(a), abs(b))
+        review["gap"] = gap
+        if gap > .35:
+            reasons.append("previous H2 points disagree")
+        nz = row.get("noise")
+        d, gain = quality._vector(row, "d"), quality._vector(row, "G")
+        if not nz or not math.isfinite(nz) or nz < 0 or not d or not gain:
+            reasons.append("missing signal or noise estimate")
+            continue
+        noise = displacement_um(nz, 2, v, period)
+        before = displacement_um(d, 2, v, period)
+        expected = displacement_um(gain * b, 2, v, period)
+        review.update(before_um=before, expected_um=expected, noise_um=noise)
+        floor = max(.15, 8 * noise)
+        if before < floor:
+            reasons.append("H2 below signal threshold")
+        if before >= RETRY_MIN_UM:
+            reasons.append("in regular retry range")
+        reserve = expected < .35
+        if reserve and not (directional and gap <= .15 and expected >= floor):
+            reasons.append("predicted H2 response too small")
+        if reasons:
+            continue
+        review["priority"] = "reserve" if reserve else "normal"
+        out.append(dict(h=2, dir=sign, speed=v, trigger="endpoint",
+                        neighbours=[left, min(plan[i+2], v * models.TAPER)],
+                        expected_um=expected, reserve=reserve))
     return sorted(out, key=lambda x: -x["expected_um"])

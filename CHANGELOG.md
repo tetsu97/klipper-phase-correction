@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* ROBUST H1 rechecks can compare a common sensor band when a higher
+  order such as H8 is out of range. Keep the full applied correction
+  and report excluded orders. Reject a comparison that loses coverage.
+* Explain skipped H2 endpoints in the panel. With ROBUST=2 and
+  ROBUST_END enabled, allow a [reserve check](docs/calibration.md#experimental-h2-endpoint)
+  when the previous H2 points agree closely and the direction has no
+  flagged interior point. The paired acceptance criteria are unchanged.
+
 * Compare two recorded VERIFY arms by motor, speed and direction with
   [paired_bench.py](tools/phase_bench/README.md#compare-paired-motor-measurements).
   Reports include repeat scatter, regressions and the worst measured cell.

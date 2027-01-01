@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0-beta.7 (2027-01-01)
 
 * Compare all harmonics for one motor direction in **Correction by speed**.
   Export amplitude and unwrapped phase together from existing

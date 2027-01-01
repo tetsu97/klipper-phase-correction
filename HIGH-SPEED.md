@@ -1,7 +1,7 @@
-# High-speed CoreXY trials · 0.18.0-beta.6
+# High-speed CoreXY trials · 0.18.0-beta.7
 
 **Test an extended H1 profile without replacing your printing profile.**
-This beta adds explicit hold and end speeds for H1 and H2. Start with
+This beta includes explicit hold and end speeds for H1 and H2. Start with
 one independent motor on a standard CoreXY machine. The existing
 [Switchwire procedure](SWITCHWIRE.md) still uses its own speeds.
 
@@ -16,13 +16,13 @@ Keep Moonraker running for the installer’s print check.
 
 ```sh
 cd ~
-unzip klipper-phase-correction-0.18.0-beta.6.zip
-cd klipper-phase-correction-0.18.0-beta.6
+unzip klipper-phase-correction-0.18.0-beta.7.zip
+cd klipper-phase-correction-0.18.0-beta.7
 bash install.sh --no-moonraker --no-panel --no-matplotlib
 ```
 
 Restart the Klipper service while idle. Confirm `PHASE_CORRECTION_STATUS`
-shows **0.18.0-beta.6** before using the options below. Older versions
+shows **0.18.0-beta.7** before using the options below. Older versions
 may ignore parameters. This ZIP leaves the update manager and web panel
 alone. Keep the extracted folder in place. To roll back, uninstall the
 beta with the same uninstall command, reinstall from the original checkout
